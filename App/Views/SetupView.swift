@@ -1,49 +1,119 @@
 import SwiftUI
+import LocationContracts
 import AppModel
+
+enum DrivePinTarget: Equatable {
+    case origin
+    case destination
+}
 
 struct SetupView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Namespace private var modePillNamespace
+
     let model: LocationLabModel
 
+    @State private var holdLatitudeText = ""
+    @State private var holdLongitudeText = ""
+
+    @State private var originLatitudeText = ""
+    @State private var originLongitudeText = ""
+    @State private var destinationLatitudeText = ""
+    @State private var destinationLongitudeText = ""
+    @State private var activeDriveTarget: DrivePinTarget = .origin
+
+    @State private var gpxSegments: [[Coordinate]] = []
+    @State private var gpxSimplified = false
+
+    @State private var mapStyleOption: LabMapStyleOption = .standard
+    @State private var recenterToken = 0
+    @State private var showDiagnosticsSheet = false
+    @State private var isSheetCollapsed = false
+
+    private var isCompactHeight: Bool {
+        verticalSizeClass == .compact
+    }
+
+    private var activeGPXTrackIdentity: String? {
+        guard let document = model.state.gpxDocument,
+              let index = model.state.selectedGPXTrackIndex,
+              document.tracks.indices.contains(index) else { return nil }
+        return "\(document.originalSHA256)-\(index)"
+    }
+
+    private var mapSelectedCoordinate: Coordinate? {
+        switch model.state.mode {
+        case .hold:
+            return (try? CoordinateTextParser.parse(latitudeText: holdLatitudeText, longitudeText: holdLongitudeText))
+                ?? model.state.holdCoordinate
+        case .drive:
+            return try? CoordinateTextParser.parse(latitudeText: originLatitudeText, longitudeText: originLongitudeText)
+        case .gpx:
+            return nil
+        }
+    }
+
+    private var mapSecondaryCoordinate: Coordinate? {
+        guard model.state.mode == .drive else { return nil }
+        return try? CoordinateTextParser.parse(latitudeText: destinationLatitudeText, longitudeText: destinationLongitudeText)
+    }
+
+    private var mapRouteCoordinates: [Coordinate] {
+        guard model.state.mode == .drive, model.state.routeDataIsSynthetic else { return [] }
+        return model.state.routePlan?.vertices ?? []
+    }
+
+    private var mapGPXSegments: [[Coordinate]] {
+        guard model.state.mode == .gpx else { return [] }
+        return gpxSegments
+    }
+
+    private var mapAccessibilityID: String {
+        if model.state.mode == .gpx && !gpxSegments.isEmpty {
+            return "gpx-review-map"
+        }
+        return "preview-map"
+    }
+
+    private var hasMapTarget: Bool {
+        mapSelectedCoordinate != nil || mapSecondaryCoordinate != nil || !mapRouteCoordinates.isEmpty || !mapGPXSegments.isEmpty
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            modeSelector
-                .padding(.horizontal)
-                .padding(.top, 8)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    if let error = model.state.errorMessage {
-                        Text(error)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .accessibilityIdentifier("error-message")
-                    }
-                    if let notice = model.state.noticeMessage {
-                        Text(notice)
-                            .font(.footnote)
-                            .foregroundStyle(.orange)
-                            .accessibilityIdentifier("notice-message")
-                    }
-
-                    switch model.state.mode {
-                    case .hold:
-                        HoldView(model: model)
-                    case .drive:
-                        DrivingView(model: model)
-                    case .gpx:
-                        GPXImportView(model: model)
-                    }
-
-                    statusSection
-                    DiagnosticsView(model: model)
-                }
-                .padding()
+        ZStack {
+            if !isCompactHeight {
+                fullBleedMap
+                    .ignoresSafeArea()
             }
 
-            PlaybackPanel(model: model)
-                .padding([.horizontal, .bottom])
+            VStack(spacing: 0) {
+                topChrome
+                    .padding(.horizontal, 14)
+                    .padding(.top, 6)
+
+                if isCompactHeight {
+                    compactLandscapeBody
+                } else {
+                    portraitOverlayBody
+                }
+            }
         }
-        .navigationTitle("LocationLab")
+        .toolbar(.hidden, for: .navigationBar)
+        .sheet(isPresented: $showDiagnosticsSheet) {
+            DiagnosticsView(model: model)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .onAppear {
+            syncHoldFromModel()
+        }
+        .onChange(of: model.state.holdCoordinate) { _, _ in
+            syncHoldFromModel()
+        }
+        .task(id: activeGPXTrackIdentity) {
+            await loadSelectedGPXSegments()
+        }
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .active:
@@ -56,74 +126,430 @@ struct SetupView: View {
         }
     }
 
-    private var statusSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            switch model.state.executionMode {
-            case .preview:
-                Label("Preview only", systemImage: "eye")
-                    .font(.headline)
-                    .accessibilityIdentifier("preview-label")
-                Text("No physical device state, permissions, network routing, or current-location access is used on launch.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            case .deviceUnavailable(let reason):
-                Label("Device simulation unavailable", systemImage: "exclamationmark.triangle")
-                    .font(.headline)
-                    .accessibilityIdentifier("device-unavailable-label")
-                Text(reason)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Text("Use preview mode until signed hardware transport and independent observation gates pass.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            case .deviceEnabled:
-                Label("Device simulation enabled", systemImage: "iphone")
-                    .font(.headline)
-                Text("Physical restoration is never assumed without independent observation.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            case .deviceValidation(let consented):
-                Label("Unverified device validation", systemImage: "exclamationmark.shield")
-                    .font(.headline)
-                    .accessibilityIdentifier("device-validation-label")
-                Text(consented ? "Operator consent recorded for this authorized development validation run." : "Explicit operator consent is required before any device operation.")
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
+    private var fullBleedMap: some View {
+        MapScreen(
+            mode: model.state.mode,
+            selectedCoordinate: mapSelectedCoordinate,
+            secondaryCoordinate: mapSecondaryCoordinate,
+            plannedCoordinate: model.state.session.planned?.coordinate,
+            routeCoordinates: mapRouteCoordinates,
+            gpxSegments: mapGPXSegments,
+            allowsSelection: model.state.mode != .gpx,
+            accessibilityID: mapAccessibilityID,
+            mapStyleOption: mapStyleOption,
+            recenterToken: recenterToken
+        ) { coordinate in
+            handleMapTap(coordinate)
+        }
+    }
+
+    private var portraitOverlayBody: some View {
+        VStack(spacing: 10) {
+            Spacer(minLength: 8)
+
+            HStack {
+                Spacer()
+                VStack(spacing: 8) {
+                    if hasMapTarget {
+                        floatingMapButton(systemImage: "scope", label: "Recenter map") {
+                            recenterToken &+= 1
+                        }
+                    }
+                    floatingMapButton(systemImage: mapStyleOption.systemImage, label: mapStyleOption.accessibilityLabel) {
+                        withAnimation(LabDesign.snappySpring) {
+                            mapStyleOption = mapStyleOption.next
+                        }
+                    }
+                }
             }
+            .padding(.horizontal, 14)
+
+            if PlaybackPanel.shouldDisplay(for: model.state) {
+                PlaybackPanel(model: model)
+                    .padding(.horizontal, 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            controlSheet
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+        }
+        .animation(LabDesign.spring, value: PlaybackPanel.shouldDisplay(for: model.state))
+        .animation(LabDesign.spring, value: isSheetCollapsed)
+    }
+
+    private var compactLandscapeBody: some View {
+        HStack(spacing: 12) {
+            fullBleedMap
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.09), lineWidth: 0.75)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            ScrollView {
+                VStack(spacing: 10) {
+                    if PlaybackPanel.shouldDisplay(for: model.state) {
+                        PlaybackPanel(model: model)
+                    }
+                    controlCardContent
+                        .padding(14)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(.primary.opacity(0.08), lineWidth: 0.75)
+                        )
+                }
+                .padding(.bottom, 8)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+    }
+
+    private var topChrome: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                segmentedModeBar
+                Button {
+                    showDiagnosticsSheet = true
+                } label: {
+                    Image(systemName: "info.circle")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 40, height: 40)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(Circle().strokeBorder(.primary.opacity(0.09), lineWidth: 0.75))
+                        .shadow(color: .black.opacity(0.1), radius: 8, x: 0, y: 3)
+                }
+                .accessibilityLabel("Status and diagnostics")
+                .accessibilityIdentifier("diagnostics-button")
+            }
+
+            statusStrip
 
             if model.state.recoveryRestoreRequired {
-                Label("Previous device session unresolved", systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
-                    .accessibilityIdentifier("recovery-warning")
-                Text("Use Restore Actual Location to clear it. Preview remains synthetic and does not reconcile the device marker.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text("Previous device session unresolved")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.orange)
+                        .accessibilityIdentifier("recovery-warning")
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.orange.opacity(0.35), lineWidth: 1))
             }
 
-            Label("Device simulation (not verified)", systemImage: "lock.shield")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            if let error = model.state.errorMessage {
+                alertPill(text: error, systemImage: "exclamationmark.circle.fill", tint: .red, identifier: "error-message")
+            }
+            if let notice = model.state.noticeMessage {
+                alertPill(text: notice, systemImage: "bell.fill", tint: .orange, identifier: "notice-message")
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private var modeSelector: some View {
-        HStack(spacing: 8) {
-            modeButton(title: "Hold", mode: .hold, identifier: "mode-hold")
-            modeButton(title: "Drive", mode: .drive, identifier: "mode-drive")
-            modeButton(title: "GPX", mode: .gpx, identifier: "mode-gpx")
+    private var segmentedModeBar: some View {
+        HStack(spacing: 4) {
+            modeSegment(title: "Hold", icon: "mappin.and.ellipse", mode: .hold, identifier: "mode-hold")
+            modeSegment(title: "Drive", icon: "car.fill", mode: .drive, identifier: "mode-drive")
+            modeSegment(title: "GPX", icon: "point.topleft.down.curvedto.point.bottomright.up", mode: .gpx, identifier: "mode-gpx")
         }
-        .frame(maxWidth: .infinity)
+        .padding(4)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(.primary.opacity(0.09), lineWidth: 0.75))
+        .shadow(color: .black.opacity(0.12), radius: 12, x: 0, y: 4)
     }
 
-    private func modeButton(title: String, mode: AppMode, identifier: String) -> some View {
-        Button(title) { model.selectMode(mode) }
-            .buttonStyle(.borderedProminent)
-            .tint(model.state.mode == mode ? .blue : .gray)
-            .accessibilityIdentifier(identifier)
+    private func modeSegment(title: String, icon: String, mode: AppMode, identifier: String) -> some View {
+        let isSelected = model.state.mode == mode
+        return Button {
+            withAnimation(LabDesign.spring) {
+                isSheetCollapsed = false
+                model.selectMode(mode)
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.caption.weight(.semibold))
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+            }
+            .foregroundStyle(isSelected ? .white : .primary)
             .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background {
+                if isSelected {
+                    Capsule()
+                        .fill(mode == .gpx ? Color.orange : Color.blue)
+                        .matchedGeometryEffect(id: "active-mode-pill", in: modePillNamespace)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private var statusStrip: some View {
+        HStack(spacing: 6) {
+            executionStatusPill
+            Spacer(minLength: 4)
+            LabStatusPill(
+                text: DiagnosticsView.trafficStatusText(for: model.state.trafficPresentation),
+                systemImage: trafficIcon,
+                tint: trafficTint,
+                identifier: "traffic-status"
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var executionStatusPill: some View {
+        switch model.state.executionMode {
+        case .preview:
+            LabStatusPill(text: "Preview only", systemImage: "eye.fill", tint: .blue, identifier: "preview-label")
+        case .deviceUnavailable:
+            LabStatusPill(text: "Device simulation unavailable", systemImage: "exclamationmark.triangle.fill", tint: .orange, identifier: "device-unavailable-label")
+        case .deviceEnabled:
+            LabStatusPill(text: "Device simulation enabled", systemImage: "iphone", tint: .green)
+        case .deviceValidation(let consented):
+            LabStatusPill(
+                text: "Unverified device validation",
+                systemImage: "exclamationmark.shield.fill",
+                tint: consented ? .orange : .red,
+                identifier: "device-validation-label"
+            )
+        }
+    }
+
+    private var trafficIcon: String {
+        switch model.state.trafficPresentation {
+        case .unavailable: return "antenna.radiowaves.left.and.right.slash"
+        case .synthetic: return "waveform.path.ecg"
+        case .estimated: return "car.2.fill"
+        case .stale: return "clock.badge.exclamationmark"
+        case .modeled: return "chart.line.uptrend.xyaxis"
+        }
+    }
+
+    private var trafficTint: Color {
+        switch model.state.trafficPresentation {
+        case .unavailable: return .secondary
+        case .synthetic, .modeled: return .blue
+        case .estimated: return .green
+        case .stale: return .orange
+        }
+    }
+
+    private var controlSheet: some View {
+        LabFloatingCard {
+            VStack(spacing: 0) {
+                Button {
+                    withAnimation(LabDesign.spring) {
+                        isSheetCollapsed.toggle()
+                    }
+                } label: {
+                    VStack(spacing: 4) {
+                        Capsule()
+                            .fill(.secondary.opacity(0.35))
+                            .frame(width: 36, height: 4)
+                        if isSheetCollapsed {
+                            Text(collapsedSheetLabel)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 8)
+                    .padding(.bottom, isSheetCollapsed ? 10 : 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isSheetCollapsed ? "Expand controls" : "Collapse controls")
+
+                if !isSheetCollapsed {
+                    ViewThatFits(in: .vertical) {
+                        controlCardContent
+                            .padding(.horizontal, 16)
+                            .padding(.top, 4)
+                            .padding(.bottom, 16)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        ScrollView(showsIndicators: false) {
+                            controlCardContent
+                                .padding(.horizontal, 16)
+                                .padding(.top, 4)
+                                .padding(.bottom, 16)
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(maxHeight: sheetMaxHeight)
+                    }
+                }
+            }
+        }
+    }
+
+    private var sheetMaxHeight: CGFloat {
+        let base: CGFloat = PlaybackPanel.shouldDisplay(for: model.state) ? 260 : 380
+        switch model.state.mode {
+        case .hold: return base
+        case .drive: return min(base + 50, 430)
+        case .gpx: return min(base + 60, 440)
+        }
+    }
+
+    private var collapsedSheetLabel: String {
+        switch model.state.mode {
+        case .hold: return "Hold Controls"
+        case .drive: return "Route Controls"
+        case .gpx: return "GPX Replay Controls"
+        }
+    }
+
+    @ViewBuilder
+    private var controlCardContent: some View {
+        switch model.state.mode {
+        case .hold:
+            HoldView(
+                model: model,
+                latitudeText: $holdLatitudeText,
+                longitudeText: $holdLongitudeText
+            )
+        case .drive:
+            DrivingView(
+                model: model,
+                originLatitude: $originLatitudeText,
+                originLongitude: $originLongitudeText,
+                destinationLatitude: $destinationLatitudeText,
+                destinationLongitude: $destinationLongitudeText,
+                activeTarget: $activeDriveTarget
+            )
+        case .gpx:
+            GPXImportView(
+                model: model,
+                mapPreviewSimplified: gpxSimplified
+            )
+        }
+    }
+
+    private func floatingMapButton(systemImage: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 40, height: 40)
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(Circle().strokeBorder(.primary.opacity(0.09), lineWidth: 0.75))
+                .shadow(color: .black.opacity(0.12), radius: 8, x: 0, y: 3)
+        }
+        .accessibilityLabel(label)
+    }
+
+    private func alertPill(text: String, systemImage: String, tint: Color, identifier: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: systemImage)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(tint)
+            Text(text)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(tint)
+                .multilineTextAlignment(.leading)
+                .accessibilityIdentifier(identifier)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tint.opacity(0.3), lineWidth: 1))
+    }
+
+    private func handleMapTap(_ coordinate: Coordinate) {
+        let lat = String(format: "%.6f", coordinate.latitude)
+        let lon = String(format: "%.6f", coordinate.longitude)
+        switch model.state.mode {
+        case .hold:
+            holdLatitudeText = lat
+            holdLongitudeText = lon
+            try? model.setHoldCoordinate(latitudeText: lat, longitudeText: lon)
+        case .drive:
+            let originValid = (try? CoordinateTextParser.parse(latitudeText: originLatitudeText, longitudeText: originLongitudeText)) != nil
+            if activeDriveTarget == .origin || !originValid {
+                originLatitudeText = lat
+                originLongitudeText = lon
+                activeDriveTarget = .destination
+            } else {
+                destinationLatitudeText = lat
+                destinationLongitudeText = lon
+            }
+            try? model.setRouteEndpoints(
+                originLatitudeText: originLatitudeText,
+                originLongitudeText: originLongitudeText,
+                destinationLatitudeText: destinationLatitudeText,
+                destinationLongitudeText: destinationLongitudeText
+            )
+        case .gpx:
+            break
+        }
+    }
+
+    private func syncHoldFromModel() {
+        if let coordinate = model.state.holdCoordinate {
+            let current = try? CoordinateTextParser.parse(latitudeText: holdLatitudeText, longitudeText: holdLongitudeText)
+            if current != coordinate {
+                holdLatitudeText = String(format: "%.6f", coordinate.latitude)
+                holdLongitudeText = String(format: "%.6f", coordinate.longitude)
+            }
+        }
+    }
+
+    private func loadSelectedGPXSegments() async {
+        guard let document = model.state.gpxDocument,
+              let index = model.state.selectedGPXTrackIndex,
+              document.tracks.indices.contains(index) else {
+            gpxSegments = []
+            gpxSimplified = false
+            return
+        }
+        let track = document.tracks[index]
+        gpxSegments = []
+        gpxSimplified = false
+
+        let worker = Task.detached(priority: .userInitiated) { () throws -> [[Coordinate]] in
+            var loaded: [[Coordinate]] = []
+            loaded.reserveCapacity(track.segments.count)
+            for segment in track.segments {
+                try Task.checkCancellation()
+                var coordinates: [Coordinate] = []
+                coordinates.reserveCapacity(segment.points.count)
+                for point in segment.points {
+                    try Task.checkCancellation()
+                    coordinates.append(point.coordinate)
+                }
+                loaded.append(coordinates)
+            }
+            return loaded
+        }
+
+        let loaded: [[Coordinate]]
+        do {
+            loaded = try await withTaskCancellationHandler {
+                try await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+        } catch {
+            return
+        }
+        guard !Task.isCancelled else { return }
+        gpxSegments = loaded
+        gpxSimplified = loaded.count > MapDisplayLimits.maximumRenderedGPXSegments ||
+            loaded.reduce(0) { $0 + $1.count } > MapDisplayLimits.maximumRenderedGPXPoints
     }
 }
