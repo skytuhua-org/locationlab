@@ -1,0 +1,37 @@
+{
+  "fixtureType": "synthetic-not-provider-data",
+  "schema": "Mapbox-Directions-like offline fixture; coordinates are longitude,latitude",
+  "code": "Ok",
+  "routes": [
+    {
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [[0, 0], [0.01, 0], [0.02, 0], [0.02, 0.001]]
+      },
+      "duration": 305,
+      "legs": [
+        {
+          "annotation": {
+            "distance": [1112, 1112],
+            "duration": [45, 240],
+            "speed": [24.7, 4.6],
+            "congestion": ["low", "severe"],
+            "maxspeed": [
+              {"speed": 60, "unit": "mph"},
+              {"speed": 90, "unit": "km/h"}
+            ]
+          }
+        },
+        {
+          "annotation": {
+            "distance": [111.2],
+            "duration": [20],
+            "speed": [5.5],
+            "congestion": ["moderate"],
+            "maxspeed": [{"unknown": true}]
+          }
+        }
+      ]
+    }
+  ]
+}

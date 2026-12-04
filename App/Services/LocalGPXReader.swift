@@ -11,8 +11,8 @@ struct LocalGPXReader: Sendable {
     static let maximumBytes = 25 * 1024 * 1024
 
     func read(url: URL) async throws -> Data {
-        do {
-            return try await Task.detached(priority: .userInitiated) {
+        guard url.isFileURL else { throw LocalGPXReaderError.unreadable }
+        let worker = Task.detached(priority: .userInitiated) {
                 try Task.checkCancellation()
                 let accessingScope = url.startAccessingSecurityScopedResource()
                 defer {
@@ -30,17 +30,22 @@ struct LocalGPXReader: Sendable {
                 var bytes = Data()
                 while true {
                     try Task.checkCancellation()
-                    let chunk = handle.readData(ofLength: 64 * 1024)
-                    if chunk.isEmpty { break }
+                    guard let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty else { break }
                     if bytes.count + chunk.count > Self.maximumBytes {
                         throw LocalGPXReaderError.tooLarge
                     }
                     bytes.append(chunk)
                 }
                 return bytes
-            }.value
+        }
+        do {
+            return try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
         } catch is CancellationError {
             throw LocalGPXReaderError.cancelled
+        } catch let error as LocalGPXReaderError {
+            throw error
+        } catch {
+            throw LocalGPXReaderError.unreadable
         }
     }
 }

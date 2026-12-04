@@ -19,6 +19,7 @@ public final class LocationLabModel {
     @ObservationIgnored private var compileWorker: Task<Timeline, Error>?
     @ObservationIgnored private var routeEpoch: UInt64 = 0
     @ObservationIgnored private var activeRouteOperationID: UInt64?
+    @ObservationIgnored private var activeDrivingOperationID: UInt64?
     @ObservationIgnored private var routeProviderWorker: Task<RoutePlan, Error>?
     @ObservationIgnored private var routeCompileWorker: Task<DrivingResult, Error>?
     @ObservationIgnored public let refreshCoordinator: RouteRefreshCoordinator?
@@ -88,7 +89,10 @@ public final class LocationLabModel {
             guard epoch == sessionEpoch, activeHoldOperationID == operationID else { return }
             state.session = snapshot
             state.activeSessionKind = isInactive(snapshot.phase) ? .none : .hold
+            state.activeTimeline = nil
         } catch {
+            guard epoch == sessionEpoch, activeHoldOperationID == operationID else { return }
+            await refreshSnapshot()
             guard epoch == sessionEpoch, activeHoldOperationID == operationID else { return }
             state.errorMessage = AppErrorPresentation.message(for: error)
         }
@@ -99,6 +103,7 @@ public final class LocationLabModel {
     }
 
     public func importGPX(_ data: Data) async {
+        guard state.canRequestNewSession else { return }
         guard data.count <= Self.maximumGPXImportBytes else {
             state.errorMessage = "GPX files larger than 25 MiB are not supported."
             return
@@ -108,6 +113,8 @@ public final class LocationLabModel {
         draftEpoch &+= 1
         let epoch = draftEpoch
         state.isImportingGPX = true
+        state.isCompilingGPX = false
+        state.compiledGPXTimeline = nil
         state.errorMessage = nil
 
         let importer = dependencies.importer
@@ -146,7 +153,10 @@ public final class LocationLabModel {
             return
         }
         draftEpoch &+= 1
-        compileWorker?.cancel()
+        cancelImportAndCompileWorkers()
+        state.isImportingGPX = false
+        state.isCompilingGPX = false
+        state.canUseGeneratedTiming = document.diagnostics.contains { $0.code == .missingTimestamp && $0.trackIndex == index }
         state.selectedGPXTrackIndex = index
         state.compiledGPXTimeline = nil
         state.errorMessage = nil
@@ -157,14 +167,18 @@ public final class LocationLabModel {
             state.errorMessage = "Choose an available imported waypoint."
             return
         }
-        state.holdCoordinate = document.waypoints[index].coordinate
+        let coordinate = document.waypoints[index].coordinate
+        cancelDraftOperations()
+        state.holdCoordinate = coordinate
+        state.holdLatitudeText = String(coordinate.latitude)
+        state.holdLongitudeText = String(coordinate.longitude)
         state.mode = .hold
         state.errorMessage = nil
     }
 
     public func compileGPX(mode: GPXTimingMode, gapPolicy: GapPolicy) async {
         if case .constantSpeed(let speed) = mode, !Self.isValidGPXSpeed(speed) {
-            state.errorMessage = "Enter a finite generated speed greater than zero meters per second."
+            state.errorMessage = "Enter a finite generated speed greater than zero and at most 100 meters per second."
             return
         }
         guard let document = state.gpxDocument,
@@ -174,7 +188,9 @@ public final class LocationLabModel {
             return
         }
 
-        compileWorker?.cancel()
+        cancelImportAndCompileWorkers()
+        state.isImportingGPX = false
+        state.compiledGPXTimeline = nil
         draftEpoch &+= 1
         let epoch = draftEpoch
         let track = document.tracks[trackIndex]
@@ -253,7 +269,11 @@ public final class LocationLabModel {
             guard epoch == sessionEpoch, activeGPXOperationID == operationID else { return }
             state.session = snapshot
             state.activeSessionKind = isInactive(snapshot.phase) ? .none : .gpx
+            state.activeTimeline = isInactive(snapshot.phase) ? nil : timeline
+            state.activeTimelineRevision = snapshot.timelineRevision
         } catch {
+            guard epoch == sessionEpoch, activeGPXOperationID == operationID else { return }
+            await refreshSnapshot()
             guard epoch == sessionEpoch, activeGPXOperationID == operationID else { return }
             state.errorMessage = AppErrorPresentation.message(for: error)
         }
@@ -387,6 +407,8 @@ public final class LocationLabModel {
             return
         }
         await refreshSnapshot()
+        guard state.routePlan == plan, state.drivingResult == result, state.routeRequest == request,
+              state.routeStartConfirmed, state.mode == .drive else { return }
         guard canStartNewSession() else { return }
         guard executionAllowsStart() else { return }
 
@@ -394,32 +416,36 @@ public final class LocationLabModel {
         let epoch = sessionEpoch
         nextOperationID &+= 1
         let operationID = nextOperationID
-        activeRouteOperationID = operationID
+        activeDrivingOperationID = operationID
         state.isStarting = true
         state.errorMessage = nil
         state.clearOutcomeMessage = nil
 
         do {
             try await dependencies.session.start(result.timeline, playbackRate: 1)
-            guard epoch == sessionEpoch, activeRouteOperationID == operationID else { return }
+            guard epoch == sessionEpoch, activeDrivingOperationID == operationID else { return }
             let snapshot = await dependencies.session.snapshot()
-            guard epoch == sessionEpoch, activeRouteOperationID == operationID else { return }
+            guard epoch == sessionEpoch, activeDrivingOperationID == operationID else { return }
             state.session = snapshot
             state.activeSessionKind = isInactive(snapshot.phase) ? .none : .driving
             if !isInactive(snapshot.phase) {
                 state.activeRouteRequest = request
                 state.activeRoutePlan = plan
+                state.activeTimeline = result.timeline
+                state.activeTimelineRevision = snapshot.timelineRevision
                 if state.trafficRefreshOptIn {
-                    refreshCoordinator?.start(route: plan, request: request, sessionGeneration: snapshot.generation)
+                    refreshCoordinator?.start(route: plan, request: request, sessionGeneration: snapshot.generation, timeline: result.timeline, revision: snapshot.timelineRevision)
                 }
             }
         } catch {
-            guard epoch == sessionEpoch, activeRouteOperationID == operationID else { return }
+            guard epoch == sessionEpoch, activeDrivingOperationID == operationID else { return }
+            await refreshSnapshot()
+            guard epoch == sessionEpoch, activeDrivingOperationID == operationID else { return }
             state.errorMessage = AppErrorPresentation.message(for: error)
         }
-        if epoch == sessionEpoch, activeRouteOperationID == operationID {
+        if epoch == sessionEpoch, activeDrivingOperationID == operationID {
             state.isStarting = false
-            activeRouteOperationID = nil
+            activeDrivingOperationID = nil
         }
     }
 
@@ -430,7 +456,7 @@ public final class LocationLabModel {
         if enabled {
             if state.activeSessionKind == .driving, state.session.phase == .running,
                let route = state.activeRoutePlan, let request = state.activeRouteRequest {
-                refreshCoordinator?.start(route: route, request: request, sessionGeneration: state.session.generation)
+                refreshCoordinator?.start(route: route, request: request, sessionGeneration: state.session.generation, timeline: state.activeTimeline, revision: state.activeTimelineRevision)
             }
         } else {
             refreshCoordinator?.stop()
@@ -474,9 +500,13 @@ public final class LocationLabModel {
     }
 
     public func stop() async {
+        guard !state.isStopping else { return }
         sessionEpoch &+= 1
+        let epoch = sessionEpoch
         draftEpoch &+= 1
         activeHoldOperationID = nil
+        activeDrivingOperationID = nil
+        refreshCoordinator?.stop()
         activeGPXOperationID = nil
         cancelImportAndCompileWorkers()
         cancelRouteOperations()
@@ -488,8 +518,10 @@ public final class LocationLabModel {
 
         let outcome = await dependencies.session.stopAndClear()
         let snapshot = await dependencies.session.snapshot()
+        guard epoch == sessionEpoch else { return }
         state.session = snapshot
         state.activeSessionKind = .none
+        state.activeTimeline = nil
         refreshCoordinator?.stop()
         state.activeRouteRequest = nil
         state.activeRoutePlan = nil
@@ -498,11 +530,17 @@ public final class LocationLabModel {
     }
 
     public func refreshSnapshot() async {
+        let epoch = sessionEpoch
         let snapshot = await dependencies.session.snapshot()
+        guard epoch == sessionEpoch else { return }
         state.session = snapshot
         if let refreshCoordinator {
             if let updatedRoute = refreshCoordinator.updatedRoutePlan, state.activeSessionKind == .driving {
                 state.activeRoutePlan = updatedRoute
+                if let timeline = refreshCoordinator.updatedTimeline, let revision = refreshCoordinator.updatedRevision {
+                    state.activeTimeline = timeline
+                    state.activeTimelineRevision = revision
+                }
             }
             switch refreshCoordinator.status {
             case .inactive, .scheduled:
@@ -522,7 +560,7 @@ public final class LocationLabModel {
     }
 
     private func canStartNewSession() -> Bool {
-        guard state.activeSessionKind == .none else {
+        guard !state.isStarting, !state.isStopping, state.activeSessionKind == .none else {
             state.errorMessage = AppErrorPresentation.activeSession
             return false
         }
@@ -583,11 +621,11 @@ public final class LocationLabModel {
     }
 
     private func isInactive(_ phase: SessionPhase) -> Bool {
-        phase == .idle || phase == .stopped
+        phase == .idle || phase == .stopped || phase == .unknown
     }
 
     private static func isValidGPXSpeed(_ speed: Double) -> Bool {
-        speed.isFinite && speed > 0
+        speed.isFinite && speed > 0 && speed <= 100
     }
 }
 

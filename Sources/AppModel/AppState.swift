@@ -40,6 +40,8 @@ public struct AppState: Equatable, Sendable {
     public internal(set) var holdLongitudeText: String
     public internal(set) var holdCoordinate: Coordinate?
     public internal(set) var session: SessionSnapshot
+    public internal(set) var activeTimeline: Timeline? = nil
+    public internal(set) var activeTimelineRevision: UInt64 = 0
     public internal(set) var activeSessionKind: ActiveSessionKind
     public internal(set) var isStarting: Bool
     public internal(set) var isStopping: Bool
@@ -161,6 +163,7 @@ public struct AppState: Equatable, Sendable {
     }
 
     public var canRequestNewSession: Bool {
-        activeSessionKind == .none && !hasUnresolvedUnknownStop && !deviceIsUnavailable
+        activeSessionKind == .none && !hasUnresolvedUnknownStop && !deviceIsUnavailable &&
+        !isStarting && !isStopping && (session.phase == .idle || session.phase == .stopped)
     }
 }

@@ -153,7 +153,7 @@ struct GPXImportView: View {
                         let data = try await reader.read(url: url)
                         fileMessage = nil
                         await model.importGPX(data)
-                    } catch is CancellationError {
+                    } catch LocalGPXReaderError.cancelled {
                         fileMessage = nil
                     } catch {
                         fileMessage = "The selected file could not be read locally."
@@ -181,6 +181,7 @@ struct GPXImportView: View {
     }
 
     private func formatDuration(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0, seconds.rounded() < Double(Int.max) else { return "Unavailable" }
         let totalSeconds = Int(seconds.rounded())
         return "\(totalSeconds / 60) min \(totalSeconds % 60) s"
     }

@@ -16,11 +16,11 @@ let package = Package(
         .target(name: "ReplayCore", dependencies: ["LocationContracts"]),
         .target(name: "DrivingCore", dependencies: ["LocationContracts"]),
         .target(name: "DeviceRuntime", dependencies: ["LocationContracts"]),
-        .target(name: "AppModel", dependencies: ["LocationContracts"]),
+        .target(name: "AppModel", dependencies: ["LocationContracts", "DeviceRuntime"]),
         .testTarget(name: "LocationContractsTests", dependencies: ["LocationContracts"]),
         .testTarget(name: "ReplayCoreTests", dependencies: ["ReplayCore", "LocationContracts"]),
         .testTarget(name: "DrivingCoreTests", dependencies: ["DrivingCore", "LocationContracts"]),
         .testTarget(name: "DeviceRuntimeTests", dependencies: ["DeviceRuntime", "LocationContracts"]),
-        .testTarget(name: "AppModelTests", dependencies: ["AppModel", "LocationContracts"])
+        .testTarget(name: "AppModelTests", dependencies: ["AppModel", "LocationContracts", "ReplayCore", "DrivingCore", "DeviceRuntime"])
     ]
 )

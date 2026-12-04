@@ -7,6 +7,7 @@ struct PlaybackPanel: View {
     let model: LocationLabModel
 
     private var shouldShow: Bool {
+        if model.state.isStarting || model.state.isStopping { return true }
         switch model.state.session.phase {
         case .idle, .stopped:
             return model.state.clearOutcomeMessage != nil || model.state.session.phase == .unknown
@@ -48,10 +49,20 @@ struct PlaybackPanel: View {
                     .foregroundStyle(.secondary)
 
                 if model.state.session.phase == .running || model.state.session.phase == .paused || model.state.session.phase == .awaitingBoundaryConfirmation {
-                    Text("Leg \(model.state.session.legIndex + 1), elapsed \(Int(model.state.session.legElapsedSeconds)) s. Gaps are not counted as active replay time.")
+                    Text("Leg \(model.state.session.legIndex + 1), elapsed \(String(format: "%.0f", model.state.session.legElapsedSeconds)) s. Gaps are not counted as active replay time.")
                         .font(.caption)
                     if let speed = model.state.session.planned?.modeledSpeedMPS {
                         Text(String(format: "Modeled speed: %.1f m/s", speed))
+                            .font(.caption)
+                    } else {
+                        Text("Modeled speed: unavailable").font(.caption)
+                    }
+                    if let timeline = model.state.activeTimeline,
+                       model.state.activeTimelineRevision == model.state.session.timelineRevision,
+                       timeline.legs.indices.contains(model.state.session.legIndex) {
+                        let elapsed = timeline.legs.prefix(model.state.session.legIndex).reduce(0.0) { $0 + $1.durationSeconds }
+                            + model.state.session.legElapsedSeconds
+                        Text(String(format: "Remaining active time: %.0f s", max(0, timeline.durationSeconds - elapsed)))
                             .font(.caption)
                     }
                 }
@@ -85,11 +96,11 @@ struct PlaybackPanel: View {
                 Button {
                     Task { await model.stop() }
                 } label: {
-                    Label(model.state.session.isPreviewOnly ? "Stop Preview" : "Restore Actual Location", systemImage: "stop.fill")
+                    Label((model.state.session.isPreviewOnly || model.state.executionMode == .preview) ? "Stop Preview" : "Restore Actual Location", systemImage: "stop.fill")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(model.state.session.isPreviewOnly ? .blue : .red)
+                .tint((model.state.session.isPreviewOnly || model.state.executionMode == .preview) ? .blue : .red)
                 .disabled(model.state.isStopping)
                 .accessibilityIdentifier("stop-session")
             }

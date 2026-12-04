@@ -15,6 +15,12 @@ struct DrivingView: View {
         (try? CoordinateTextParser.parse(latitudeText: destinationLatitude, longitudeText: destinationLongitude)) != nil
     }
 
+    private var reviewedEndpointsMatch: Bool {
+        endpointsAreValid &&
+        (try? CoordinateTextParser.parse(latitudeText: originLatitude, longitudeText: originLongitude)) == model.state.routeRequest?.origin &&
+        (try? CoordinateTextParser.parse(latitudeText: destinationLatitude, longitudeText: destinationLongitude)) == model.state.routeRequest?.destination
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Review a synthetic preview route before starting. No road or traffic provider is live in this build.")
@@ -22,12 +28,12 @@ struct DrivingView: View {
                 .foregroundStyle(.secondary)
 
             MapScreen(
-                selectedCoordinate: model.state.originCoordinate,
-                secondaryCoordinate: model.state.destinationCoordinate,
+                selectedCoordinate: try? CoordinateTextParser.parse(latitudeText: originLatitude, longitudeText: originLongitude),
+                secondaryCoordinate: try? CoordinateTextParser.parse(latitudeText: destinationLatitude, longitudeText: destinationLongitude),
                 routeCoordinates: model.state.routeDataIsSynthetic ? (model.state.routePlan?.vertices ?? []) : [],
                 gpxCoordinates: []
             ) { coordinate in
-                if model.state.originCoordinate == nil {
+                if (try? CoordinateTextParser.parse(latitudeText: originLatitude, longitudeText: originLongitude)) == nil {
                     originLatitude = String(format: "%.7f", coordinate.latitude)
                     originLongitude = String(format: "%.7f", coordinate.longitude)
                 } else {
@@ -100,7 +106,7 @@ struct DrivingView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!model.state.routeStartConfirmed || !model.state.canRequestNewSession)
+                .disabled(!reviewedEndpointsMatch || !model.state.routeStartConfirmed || !model.state.canRequestNewSession)
                 .accessibilityIdentifier("start-driving")
             }
         }
@@ -135,6 +141,7 @@ struct DrivingView: View {
     }
 
     private func formatDuration(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0, seconds.rounded() < Double(Int.max) else { return "Unavailable" }
         let totalSeconds = Int(seconds.rounded())
         return "\(totalSeconds / 60) min \(totalSeconds % 60) s"
     }

@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import LocationContracts
+import DeviceRuntime
 
 
 public enum RouteRefreshStatus: Equatable, Sendable {
@@ -26,6 +27,8 @@ public struct RouteRefreshConfiguration: Equatable, Sendable {
 public final class RouteRefreshCoordinator {
     public private(set) var status: RouteRefreshStatus = .inactive
     public private(set) var updatedRoutePlan: RoutePlan?
+    public private(set) var updatedTimeline: Timeline?
+    public private(set) var updatedRevision: UInt64?
 
     @ObservationIgnored private let routing: any RoutingProvider
     @ObservationIgnored private let driving: any DrivingCompiling
@@ -52,19 +55,24 @@ public final class RouteRefreshCoordinator {
         self.configuration = configuration
     }
 
-    public func start(route: RoutePlan, request: RouteRequest, sessionGeneration: UInt64) {
-        guard configuration.intervalSeconds.isFinite, configuration.intervalSeconds >= 60,
+    public func start(route: RoutePlan, request: RouteRequest, sessionGeneration: UInt64, timeline: Timeline? = nil, revision: UInt64? = nil) {
+        guard configuration.intervalSeconds.isFinite, configuration.intervalSeconds >= 60, configuration.intervalSeconds <= 86_400,
               configuration.leadSeconds.isFinite, configuration.leadSeconds > 0,
               route.policy.simulationAuthorized else { return }
+        let previousWorker = worker
         cancelWorker()
         generation &+= 1
         activeSessionGeneration = sessionGeneration
         activeRequest = request
         activeRoute = route
         updatedRoutePlan = route
+        updatedTimeline = timeline
+        updatedRevision = revision
         status = .scheduled
         let operation = generation
         worker = Task { [weak self] in
+            await previousWorker?.value
+            guard !Task.isCancelled else { return }
             await self?.run(operation: operation)
         }
     }
@@ -76,7 +84,7 @@ public final class RouteRefreshCoordinator {
 
     public func resume() {
         guard let route = activeRoute, let request = activeRequest else { return }
-        start(route: updatedRoutePlan ?? route, request: request, sessionGeneration: activeSessionGeneration)
+        start(route: updatedRoutePlan ?? route, request: request, sessionGeneration: activeSessionGeneration, timeline: updatedTimeline, revision: updatedRevision)
     }
 
     public func stop() {
@@ -85,18 +93,22 @@ public final class RouteRefreshCoordinator {
         activeSessionGeneration = 0
         activeRequest = nil
         activeRoute = nil
+        updatedRoutePlan = nil
+        updatedTimeline = nil
+        updatedRevision = nil
         status = .inactive
     }
 
     private func cancelWorker() {
         worker?.cancel()
-        worker = nil
     }
 
     private func run(operation: UInt64) async {
         guard configuration.intervalSeconds.isFinite, configuration.intervalSeconds > 0 else { return }
         let interval = UInt64(configuration.intervalSeconds * 1_000_000_000)
-        var deadline = await clock.nowNanoseconds() &+ interval
+        let initial = await clock.nowNanoseconds().addingReportingOverflow(interval)
+        guard !initial.overflow else { status = .stale; return }
+        var deadline = initial.partialValue
 
         while !Task.isCancelled, operation == generation {
             do {
@@ -104,6 +116,7 @@ public final class RouteRefreshCoordinator {
                 guard !Task.isCancelled, operation == generation else { return }
                 guard let request = activeRequest, let currentRoute = updatedRoutePlan ?? activeRoute else { return }
                 let snapshot = await session.snapshot()
+                guard !Task.isCancelled, operation == generation else { return }
                 guard snapshot.phase == .running, snapshot.generation == activeSessionGeneration else {
                     status = .stale
                     return
@@ -112,10 +125,7 @@ public final class RouteRefreshCoordinator {
                 do {
                     let newRoute = try await routing.route(request)
                     guard operation == generation, !Task.isCancelled else { return }
-                    guard newRoute.policy.simulationAuthorized else {
-                        status = .stale
-                        continue
-                    }
+                    guard newRoute.policy.simulationAuthorized else { throw ContractError.notAuthorized }
                     guard newRoute.geometryVersion == currentRoute.geometryVersion, newRoute.vertices == currentRoute.vertices else {
                         status = .routeChanged
                         return
@@ -127,8 +137,9 @@ public final class RouteRefreshCoordinator {
                 }
 
                 let now = await clock.nowNanoseconds()
-                deadline = deadline &+ interval
-                while deadline <= now { deadline = deadline &+ interval }
+                let next = now.addingReportingOverflow(interval)
+                guard !next.overflow else { status = .stale; return }
+                deadline = next.partialValue
             } catch {
                 return
             }
@@ -137,29 +148,43 @@ public final class RouteRefreshCoordinator {
 
     private func applyRefresh(route: RoutePlan, operation: UInt64) async throws {
         let firstAnchor = try await session.drivingSpliceAnchor(leadSeconds: configuration.leadSeconds)
-        try await compileAndSubmit(route: route, anchor: firstAnchor, operation: operation)
-        guard operation == generation, !Task.isCancelled else { return }
-        updatedRoutePlan = route
-        status = .refreshed(retrievedAt: route.retrievedAt)
+        do {
+            try await compileAndSubmit(route: route, anchor: firstAnchor, operation: operation)
+        } catch ContractError.staleProposal {
+            guard operation == generation, !Task.isCancelled else { throw ContractError.cancelled }
+            let retryAnchor = try await session.drivingSpliceAnchor(leadSeconds: configuration.leadSeconds)
+            try await compileAndSubmit(route: route, anchor: retryAnchor, operation: operation)
+        }
     }
 
     private func compileAndSubmit(route: RoutePlan, anchor: DrivingSpliceAnchor, operation: UInt64) async throws {
         let compiler = driving
         let profile = try VehicleProfile()
-        let suffix = try await Task.detached(priority: .userInitiated) {
+        let task = Task.detached(priority: .userInitiated) {
             try compiler.compileRemaining(route: route, profile: profile, anchor: anchor.frame)
-        }.value
+        }
+        let suffix = try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
         guard operation == generation, !Task.isCancelled else { throw ContractError.cancelled }
-        do {
-            try await session.replaceDrivingRemainder(anchor: anchor, suffix: suffix)
-        } catch ContractError.staleProposal {
-            guard operation == generation, !Task.isCancelled else { throw ContractError.cancelled }
-            let retryAnchor = try await session.drivingSpliceAnchor(leadSeconds: configuration.leadSeconds)
-            let retrySuffix = try await Task.detached(priority: .userInitiated) {
-                try compiler.compileRemaining(route: route, profile: profile, anchor: retryAnchor.frame)
-            }.value
-            guard operation == generation, !Task.isCancelled else { throw ContractError.cancelled }
-            try await session.replaceDrivingRemainder(anchor: retryAnchor, suffix: retrySuffix)
+        let nextRevision = anchor.revision.addingReportingOverflow(1)
+        guard !nextRevision.overflow else { throw ContractError.invalidTimeline }
+        var candidate: Timeline?
+        if let timeline = updatedTimeline {
+            guard updatedRevision == anchor.revision, timeline.legs.count == 1 else { throw ContractError.staleProposal }
+            let leg = try SessionTimelineSplicer.splice(oldLeg: timeline.legs[0], anchorFrame: anchor.frame, suffix: suffix)
+            candidate = try Timeline(source: .generatedDriving, legs: [leg])
+        }
+        try await session.replaceDrivingRemainder(anchor: anchor, suffix: suffix)
+        // Once the runtime commits, cancellation must not hide that committed revision.
+        guard activeRequest != nil, activeSessionGeneration == anchor.generation else { return }
+        updatedRoutePlan = route
+        updatedTimeline = candidate
+        updatedRevision = nextRevision.partialValue
+        if operation == generation, !Task.isCancelled {
+            status = .refreshed(retrievedAt: route.retrievedAt)
         }
     }
 }
