@@ -4,7 +4,7 @@ use idevice::dvt::remote_server::{Channel, RemoteServerClient};
 use idevice::pairing_file::PairingFile;
 use idevice::provider::{IdeviceProvider, RsdProvider, TcpProvider};
 use idevice::rsd::RsdHandshake;
-use idevice::usbmuxd::{Connection, UsbmuxdAddr};
+use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdDevice};
 use idevice::{IdeviceError, IdeviceService, ReadWrite};
 use plist::Value;
 use std::error::Error;
@@ -48,14 +48,21 @@ async fn serve_usb() -> HelperResult<()> {
     let mux_address = UsbmuxdAddr::from_env_var()?;
     let mut mux = mux_address.connect(0).await?;
     let devices = mux.get_devices().await?;
-    let device = devices
-        .iter()
-        .find(|device| device.connection_type == Connection::Usb)
-        .or(devices.first())
-        .cloned()
-        .ok_or(IdeviceError::DeviceNotFound)?;
+    let device = single_usb_device(&devices)?;
     let provider = device.to_provider(mux_address, "LocationLabValidation");
     serve_with_provider(&provider).await
+}
+
+fn single_usb_device(devices: &[UsbmuxdDevice]) -> HelperResult<UsbmuxdDevice> {
+    let usb_devices: Vec<&UsbmuxdDevice> = devices
+        .iter()
+        .filter(|device| device.connection_type == Connection::Usb)
+        .collect();
+    match usb_devices.as_slice() {
+        [device] => Ok((*device).clone()),
+        [] => Err("no USB-connected device; attach exactly one authorized device".into()),
+        _ => Err("multiple USB-connected devices; attach exactly one authorized device".into()),
+    }
 }
 
 async fn serve_tcp(device_ip: &str, pairing_path: &str) -> HelperResult<()> {
@@ -224,4 +231,46 @@ async fn write_operation_result(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    fn device(connection_type: Connection, device_id: u32) -> UsbmuxdDevice {
+        UsbmuxdDevice {
+            connection_type,
+            udid: format!("synthetic-{device_id}"),
+            device_id,
+        }
+    }
+
+    #[test]
+    fn single_usb_device_accepts_exactly_one_usb_device() {
+        let devices = vec![
+            device(
+                Connection::Network(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10))),
+                7,
+            ),
+            device(Connection::Usb, 8),
+        ];
+        let selected = single_usb_device(&devices).expect("one USB device");
+        assert_eq!(selected.device_id, 8);
+    }
+
+    #[test]
+    fn single_usb_device_rejects_network_only_devices() {
+        let devices = vec![device(
+            Connection::Network(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10))),
+            7,
+        )];
+        assert!(single_usb_device(&devices).is_err());
+    }
+
+    #[test]
+    fn single_usb_device_rejects_multiple_usb_devices() {
+        let devices = vec![device(Connection::Usb, 7), device(Connection::Usb, 8)];
+        assert!(single_usb_device(&devices).is_err());
+    }
 }
