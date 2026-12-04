@@ -136,7 +136,11 @@ public final class RouteRefreshCoordinator {
                 }
 
                 let now = await clock.nowNanoseconds()
-                let next = now.addingReportingOverflow(interval)
+                let elapsedSinceDeadline = now >= deadline ? now - deadline : 0
+                let intervalsToAdvance = elapsedSinceDeadline / interval + 1
+                let advancement = intervalsToAdvance.multipliedReportingOverflow(by: interval)
+                guard !advancement.overflow else { status = .stale; return }
+                let next = deadline.addingReportingOverflow(advancement.partialValue)
                 guard !next.overflow else { status = .stale; return }
                 deadline = next.partialValue
             } catch {
