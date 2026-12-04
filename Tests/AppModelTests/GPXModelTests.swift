@@ -194,6 +194,46 @@ final class GPXModelTests: XCTestCase {
         XCTAssertNil(model.state.errorMessage)
     }
 
+    func testParentCancellationDoesNotPublishCompiledGPX() async {
+        let importer = FakeImporter(result: .success(fixtureDocument()))
+        let replay = FakeReplayCompiler()
+        let gate = BlockingGate()
+        replay.setGate(gate)
+        replay.setRecordedResult(.success(fixtureTimeline(source: .recordedGPX)))
+        let model = makeModel(importer: importer, replay: replay)
+        await model.importGPX(Data("gpx".utf8))
+        model.selectTrack(index: 0)
+
+        let task = Task { await model.compileGPX(mode: .recorded, gapPolicy: .pauseAtBoundary) }
+        for _ in 0..<100 where replay.recordedCalls().isEmpty { await Task.yield() }
+        XCTAssertEqual(replay.recordedCalls().count, 1)
+
+        task.cancel()
+        gate.open()
+        await task.value
+
+        XCTAssertNil(model.state.compiledGPXTimeline)
+        XCTAssertFalse(model.state.isCompilingGPX)
+    }
+
+    func testParentCancellationDoesNotPublishImport() async {
+        let importer = FakeImporter(result: .success(fixtureDocument(trackCount: 2)))
+        let gate = BlockingGate()
+        importer.setGate(gate)
+        let model = makeModel(importer: importer)
+
+        let task = Task { await model.importGPX(Data("cancelled".utf8)) }
+        for _ in 0..<100 where importer.parseCount() == 0 { await Task.yield() }
+        XCTAssertEqual(importer.parseCount(), 1)
+
+        task.cancel()
+        gate.open()
+        await task.value
+
+        XCTAssertNil(model.state.gpxDocument)
+        XCTAssertFalse(model.state.isImportingGPX)
+    }
+
     func testInvalidSpeedRejected() async {
         let session = FakeSession()
         let importer = FakeImporter(result: .success(fixtureDocument()))

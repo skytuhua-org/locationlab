@@ -153,6 +153,36 @@ final class RouteModelTests: XCTestCase {
         XCTAssertEqual(driving.compileCalls().count, 0)
     }
 
+    func testParentCancellationDoesNotPublishRoute() async throws {
+        let routing = FakeRoutingProvider()
+        let gate = AsyncGate()
+        await routing.setGate(gate)
+        await routing.pushResponse(.success(fixtureRoutePlan()))
+        let driving = FakeDrivingCompiler()
+        driving.setCompileResult(.success(fixtureDrivingResult()))
+        let model = makeModel(routing: routing, driving: driving)
+        try setEndpoints(on: model)
+
+        let calculateTask = Task { await model.calculateRoute() }
+        var requestCount = 0
+        for _ in 0..<100 {
+            requestCount = await routing.requestCount()
+            if requestCount > 0 { break }
+            await Task.yield()
+        }
+        XCTAssertEqual(requestCount, 1)
+
+        calculateTask.cancel()
+        await gate.open()
+        await calculateTask.value
+
+        XCTAssertNil(model.state.routePlan)
+        XCTAssertNil(model.state.drivingResult)
+        XCTAssertFalse(model.state.isCalculatingRoute)
+        XCTAssertFalse(model.state.isCompilingRoute)
+        XCTAssertEqual(driving.compileCalls().count, 0)
+    }
+
     func testDrivingStartsAtOneX() async throws {
         let session = FakeSession()
         let routing = FakeRoutingProvider()
