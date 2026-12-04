@@ -91,9 +91,18 @@ Conclusion: distribution eligibility is **not established**. No channel has been
 
 ## CI evidence
 
-The previous PR-head pull-request run passed required checks before the final integration/evidence update: [run 47288064746](https://github.com/skytuhua-org/locationlab/actions/runs/47288064746), with `package-tests` and `ios-build` successful. That run is historical and does not cover this final integrated head.
+Historical validated implementation commit CI evidence before the final integration/evidence update:
 
-The final PR head will receive a new required-check run after push. Because a commit cannot contain the result of a future check run on itself, the exact final head SHA and final run URLs/counts are recorded in the PR body/handoff rather than recursively rewritten into this file. Required check names `package-tests` and `ios-build` are preserved. CI still uses no secrets, signing materials, hardware, provider credentials or upload permission.
+| Check/workflow evidence | Result | Exact facts |
+|---|---|---|
+| Pull-request workflow run | SUCCESS | [run 47292655534](https://github.com/skytuhua-org/locationlab/actions/runs/47292655534), validated implementation commit `c1b28e3e21446a587bfe01e25edeb923c3695ffa` |
+| Required `package-tests` job | SUCCESS | [job 144905430758](https://github.com/skytuhua-org/locationlab/actions/runs/47292655534/job/144905430758); `RELEASE_SCRIPT_VALIDATION_OK`; `XCTEST_COUNT_OK label=Swift package XCTest executed=265 failures=0` |
+| Required `ios-build` job | SUCCESS | [job 144905431341](https://github.com/skytuhua-org/locationlab/actions/runs/47292655534/job/144905431341); `RELEASE_SCRIPT_VALIDATION_OK`; unsigned Debug and Release builds succeeded; four artifact inspections ended `ARTIFACT_INSPECT_OK` with `device_family=1`; UI tests `XCTEST_COUNT_OK label=integrated simulator UI XCTest executed=10 failures=0` |
+| CI toolchain recorded by job | RECORDED | macOS 15.8.2 build 24H232; Xcode 16.4 build 16F6; Swift 6.1.2; XcodeGen 2.49.0; dedicated CI simulator iPhone 17/iOS 26.2 |
+| Earlier pre-repair pull-request run | SUCCESS but superseded | [run 47288064746](https://github.com/skytuhua-org/locationlab/actions/runs/47288064746), head `3e3925bbdeba0ee208163a45a3b5bcd879ef4a89`; superseded by maintainer fixes and newer runs |
+| Intermediate evidence-only head runs | CANCELLED by branch concurrency | heads `d88610981082756241b9dcfb59e73ae03afea696` runs [47291638702](https://github.com/skytuhua-org/locationlab/actions/runs/47291638702) and [47291633457](https://github.com/skytuhua-org/locationlab/actions/runs/47291633457) were cancelled when newer head `c1b28e3e21446a587bfe01e25edeb923c3695ffa` was pushed; no failure was observed |
+
+Those runs are historical and do not cover the final integrated head containing Launch C plus the multi-bundle parser repair. The final PR head will receive a new required-check run after push. Because a commit cannot contain the result of a future check run on itself, the exact final head SHA and final run URLs/counts are recorded in the PR body/handoff rather than recursively rewritten into this file. Required check names `package-tests` and `ios-build` are preserved. CI still uses no secrets, signing materials, hardware, provider credentials or upload permission.
 
 ## Release decision
 
