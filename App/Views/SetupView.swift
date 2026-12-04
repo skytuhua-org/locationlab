@@ -86,7 +86,6 @@ struct SetupView: View {
                 fullBleedMap
                     .ignoresSafeArea()
             }
-            .scrollDismissesKeyboard(.immediately)
 
             VStack(spacing: 0) {
                 topChrome
@@ -204,6 +203,7 @@ struct SetupView: View {
                 }
                 .padding(.bottom, 8)
             }
+            .scrollDismissesKeyboard(.immediately)
             .frame(maxWidth: .infinity)
         }
         .padding(.horizontal, 14)
@@ -389,6 +389,7 @@ struct SetupView: View {
                                 .padding(.top, 4)
                                 .padding(.bottom, 16)
                         }
+                        .scrollDismissesKeyboard(.immediately)
                         .scrollBounceBehavior(.basedOnSize)
                         .frame(maxHeight: sheetMaxHeight)
                     }
