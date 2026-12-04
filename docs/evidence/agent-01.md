@@ -1,5 +1,7 @@
 # Agent 01 evidence: GPX import and replay compiler
 
+> **Phase 1 archived.** Historical agent report for the initial implementation. Subsequent maintainer corrections and integrated CI are recorded in [integrated-preview.md](integrated-preview.md). This report does not establish current release readiness.
+
 Date: 2026-12-03. Branch: `agent/01-gpx-replay`. Worktree: one isolated clone at `/Users/devin/repos/locationlab-agent1`.
 
 ## Scope verification

@@ -1,5 +1,7 @@
 # Agent 03: device runtime, session scheduler, observer and physical test gates
 
+> **Phase 1 archived.** Historical initial-phase instructions, retained for provenance and applicable technical requirements. The four original implementation PRs have merged. Do not dispatch or republish from this archived plan; follow the current [release readiness](../RELEASE-READINESS.md) and launch workstreams instead.
+
 **Branch:** `agent/03-device-runtime`
 **Goal:** Implement an independently testable, monotonic playback runtime, an honest preview backend, a narrow authorized device-development adapter and an independent receiver.
 **Status:** No physical iPhone, iOS build, signing credentials, or validated developer connection supplied. Offline work proceeds; hardware-dependent work remains blocked until evidence exists.

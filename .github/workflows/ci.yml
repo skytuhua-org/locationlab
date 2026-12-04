@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main, 'agent/**']
+    branches: [main, 'agent/**', 'launch/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -22,7 +22,7 @@ jobs:
         run: Scripts/test.sh
   ios-build:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,6 +30,10 @@ jobs:
       - name: Install generator
         run: brew install xcodegen
       - name: Show toolchain
-        run: xcodebuild -version && xcodegen version
-      - name: Build simulator targets (unsigned)
+        run: xcodebuild -version && xcodebuild -showsdks && swift --version && xcodegen version
+      - name: Build simulator targets (unsigned Debug)
         run: Scripts/build-ios.sh
+      - name: Build simulator targets (unsigned Release)
+        run: BUILD_CONFIGURATION=Release Scripts/build-ios.sh
+      - name: Integrated simulator UI tests
+        run: Scripts/test-ios-ci.sh

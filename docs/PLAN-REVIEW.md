@@ -1,5 +1,7 @@
 # Four-agent implementation plan readiness review
 
+> **Phase 1 archived.** Historical initial-phase instructions, retained for provenance and applicable technical requirements. The four original implementation PRs have merged. Do not dispatch or republish from this archived plan; follow the current [release readiness](RELEASE-READINESS.md) and launch workstreams instead.
+
 Reviewed baseline: `eae97635ec80dadc64f5fc47480c6f1907b8df7a`.
 Scope: all four original agent plans, shared Swift contracts, module stubs, package/project/test configuration, coordination rules, research and evidence gates. This is a planning correction, not feature implementation.
 

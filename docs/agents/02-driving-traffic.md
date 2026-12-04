@@ -1,5 +1,7 @@
 # Agent 02: road routes, traffic estimates, and driving timeline
 
+> **Phase 1 archived.** Historical initial-phase instructions, retained for provenance and applicable technical requirements. The four original implementation PRs have merged. Do not dispatch or republish from this archived plan; follow the current [release readiness](../RELEASE-READINESS.md) and launch workstreams instead.
+
 **Branch:** `agent/02-driving-traffic`
 **Goal:** Convert authorized road-route geometry and edge-specific timing into a constrained, deterministic driving timeline; implement refresh suffix compilation.
 **Status:** No live provider authorized or integrated. Offline synthetic route work is not blocked.

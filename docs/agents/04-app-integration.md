@@ -1,5 +1,7 @@
 # Agent 04: native iPhone interface, application orchestration and integration
 
+> **Phase 1 archived.** Historical initial-phase instructions, retained for provenance and applicable technical requirements. The four original implementation PRs have merged. Do not dispatch or republish from this archived plan; follow the current [release readiness](../RELEASE-READINESS.md) and launch workstreams instead.
+
 **Branch:** `agent/04-app-integration`
 **Goal:** Build a usable SwiftUI app with explicit hold, traffic-route and GPX workflows, truthful preview/device status, and deterministic app-model tests. Integrate actual concrete modules only after agents 01-03 merge.
 **Status:** No validated real device backend or provider permission yet. Build offline preview with injected fakes immediately; do not wait on those gates.

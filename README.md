@@ -1,46 +1,64 @@
 # LocationLab
 
-Native iPhone location-simulation research and development project for authorized testing on devices you own. Intended modes: hold a selected coordinate, follow a road route with estimated traffic-aware timing, and replay a local GPX track at recorded speed. **This initial commit is a scaffold, not a working GPS changer.** There is no validated device injection, live routing or completed iOS app yet.
+Native Swift iPhone location-simulation research and development for authorized testing on devices you own or administer.
+
+**Current milestone: integrated offline preview.** The GPX importer, recorded/generated timeline compiler, driving compiler, monotonic session runtime, SwiftUI application and independent observer are merged. The application runs the actual shared Swift modules through a preview backend. It does not currently change a physical iPhone's system location. The route shown by the preview is synthetic, not live road routing or traffic.
+
+[![CI](https://github.com/skytuhua-org/locationlab/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/skytuhua-org/locationlab/actions/workflows/ci.yml)
 
 ## Start here
 
-Read [AGENTS.md](AGENTS.md), [the current parallel plan](docs/PARALLEL-IMPLEMENTATION.md), and [the shared contracts](docs/CONTRACTS.md). The previous [research](docs/research/2026-12-03-research-and-design.md) explains the design decisions and sources; its original sequential plan is historical and is superseded by the current branch ownership and Swift contracts.
+| Document | Purpose |
+|---|---|
+| [Release readiness](docs/RELEASE-READINESS.md) | Current gate status, launch scope and owner decisions |
+| [iOS installation and signing](docs/IOS-INSTALLATION.md) | Build and run the preview on a Mac or authorized iPhone; distribution prerequisites |
+| [Launch workstreams](docs/launch/README.md) | Four parallel assignments, branch boundaries, integration order |
+| [Agent operating contract](AGENTS.md) | Rules for all implementation workers |
+| [Shared contracts](docs/CONTRACTS.md) | Swift interfaces, invariants and validation |
+| [Maintainer integration evidence](docs/evidence/integrated-preview.md) | Merged implementation PRs and verified CI |
+| [Changelog](CHANGELOG.md) | Changes and remaining limitations |
 
-| Agent | Workstream | Plan |
-|---|---|---|
-| 01 | GPX import and recorded timeline compilation | [Agent 01](docs/agents/01-gpx-replay.md) |
-| 02 | Route normalization, motion, traffic and replanning | [Agent 02](docs/agents/02-driving-traffic.md) |
-| 03 | Device bridge, session runtime, observer and hardware gates | [Agent 03](docs/agents/03-device-runtime.md) |
-| 04 | Native UI, application model, refresh orchestration and integration | [Agent 04](docs/agents/04-app-integration.md) |
+## Current capabilities
 
-## Local development
+- **Hold:** select a coordinate and run a preview session.
+- **GPX:** local file import, strict recorded timing or explicitly selected generated speed, segment-boundary confirmation, pause/resume and clear.
+- **Drive:** route normalization and constrained motion/timeline generation with synthetic inputs; refresh orchestration and suffix validation exist but live provider activation is blocked.
+- **Device:** bounded transport adapter, health/recovery contracts and independent observer are implemented. No validated native transport or supported physical-device combination is established.
 
-Swift 6.0+ is required. Package tests run without iOS hardware, signing, secrets or provider credentials:
+Package tests and unsigned simulator builds passed on the integrated main baseline `74f6faf0b75e915f1677446e55aa57e34b0ee833`: [CI run 47276972374](https://github.com/skytuhua-org/locationlab/actions/runs/47276972374), 259 XCTest cases, zero failures. This is not a physical-device, integrated UI-test or release certification.
+
+## Build locally
+
+Requires macOS, Swift 6, a compatible Xcode installation and XcodeGen 2.42+.
 
 ```sh
+git clone https://github.com/skytuhua-org/locationlab.git
+cd locationlab
 Scripts/test.sh
-```
-
-For the iOS simulator app and observer, use macOS with Xcode 16 or newer and XcodeGen 2.42+ (`brew install xcodegen`). Deployment target iOS 17.0 is a compilation floor only. Xcode 26+ is preferred for modern physical devices; select a version that supports the exact target OS. The Xcode project is generated, not committed.
-
-```sh
+brew install xcodegen
 Scripts/generate-xcode.sh
 open LocationLab.xcodeproj
 Scripts/build-ios.sh
-# For UI tests, pick a simulator from xcrun simctl list devices available:
-SIMULATOR_ID=<uuid> Scripts/test-ios.sh
+BUILD_CONFIGURATION=Release Scripts/build-ios.sh
+# On a dedicated simulator or CI machine:
+Scripts/test-ios-ci.sh
 ```
 
-The scaffold does not require a paid developer account for simulator builds. Configure signing locally for device builds; do not commit personal team IDs, provisioning profiles or secrets. Before real-device use, see [device support matrix](docs/device-matrix.md). Before live traffic, see [provider policy review](docs/provider-policy-review.md).
+The Xcode project is generated and intentionally not committed. The iOS 17.0 deployment target is a compile floor, not a physical compatibility claim. Use Xcode 26+ for the current App Store Connect SDK requirements; select a toolchain that supports the device's exact OS. See [installation](docs/IOS-INSTALLATION.md) for signing and Developer Mode.
 
-## Parallel development
+## Launch backlog
 
-Exactly four implementation branches start from the same scaffold commit. Use `Scripts/worktrees.sh` from a clean `main` checkout after publication; it creates separate directories in `.worktrees/` so concurrent agents do not share a working tree. Each agent reads only its assignment plus the common documents, implements test-first, and opens one or more draft PRs against `main`. No agent merges its own changes or edits another workstream's files without a separate approved contract change.
+| Workstream | Issue | Plan |
+|---|---|---|
+| A. Authorized device transport and physical validation | [#10](https://github.com/skytuhua-org/locationlab/issues/10) | [Device validation](docs/launch/01-device-validation.md) |
+| B. Real road routing and provider approval | [#11](https://github.com/skytuhua-org/locationlab/issues/11) | [Routing](docs/launch/02-routing.md) |
+| C. Production app integration and hardening | [#12](https://github.com/skytuhua-org/locationlab/issues/12) | [App integration](docs/launch/03-app-integration.md) |
+| D. Signing, QA and release engineering | [#13](https://github.com/skytuhua-org/locationlab/issues/13) | [Release engineering](docs/launch/04-release-engineering.md) |
 
-The maintainer integrates in order 01, 02, 03, 04; 01-03 can be reviewed independently. Agent 04 keeps the app compiling against dependency injection fakes until the other modules are merged. Device and provider gates may remain blocked while offline preview/core work proceeds.
+Four implementation workers maximum. The original [parallel plan](docs/PARALLEL-IMPLEMENTATION.md) and [plan audit](docs/PLAN-REVIEW.md) are historical records of the merged phase. Do not start a new implementation from the original bootstrap branches. Use the current launch plan.
 
-## Publication / license
+## Safety and distribution
 
-Planned GitHub repository: `skytuhua-org/locationlab` (public). This starter includes `Scripts/publish.sh` for a GitHub CLI-authenticated organization administrator. It creates the remote only if the name is available, pushes the scaffold and four branches, opens four workstream issues, and attempts branch protection. Inspect the public contents before using it. Do not publish a second copy or overwrite an existing repository. See [publication instructions](docs/PUBLISH.md).
+Use only authorized devices and approved provider content. Do not defeat integrity checks, misrepresent software-generated locations as physical presence, or publish private traces, credentials or pairing data. No real-device compatibility or live-traffic claim is approved. The first intended physical milestone is a development-signed validation build, not a public App Store release. See [device matrix](docs/device-matrix.md), [provider policy review](docs/provider-policy-review.md), [security](SECURITY.md) and [license inventory](docs/third-party-notices.md).
 
-A public repository is not automatically open source. Repository license is pending owner decision; no third-party application code is copied or bundled. See [third-party notices](docs/third-party-notices.md) and [security rules](SECURITY.md).
+The public GitHub repository is already established. Do not rerun the historical publication script. Public visibility is not an open-source license; repository licensing and binary distribution remain owner decisions.
