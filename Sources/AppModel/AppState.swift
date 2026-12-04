@@ -31,7 +31,7 @@ public enum TrafficPresentation: Equatable, Sendable {
 
 public enum GPXTimingMode: Equatable, Sendable {
     case recorded
-    case constantSpeed(metersPerSecond: Double)
+    case dynamicSpeed(maximumMetersPerSecond: Double)
 }
 
 public struct AppState: Equatable, Sendable {

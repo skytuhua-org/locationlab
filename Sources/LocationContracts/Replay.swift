@@ -47,4 +47,8 @@ public protocol GPXImporting: Sendable { func parse(_ data: Data) throws -> GPXD
 public protocol RecordedTrackCompiling: Sendable {
     func compile(_ track: GPXTrack, gapPolicy: GapPolicy) throws -> Timeline
     func compileConstantSpeed(_ track: GPXTrack, metersPerSecond: Double, gapPolicy: GapPolicy) throws -> Timeline
+    /// Generates deterministic geometry-dependent timing. The input is a maximum speed;
+    /// curved or turning sections are slower, straight sections may reach it, and selected
+    /// sharp turns include brief synthetic red-light-style dwell stops.
+    func compileDynamicSpeed(_ track: GPXTrack, maximumMetersPerSecond: Double, gapPolicy: GapPolicy) throws -> Timeline
 }

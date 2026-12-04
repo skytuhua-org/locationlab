@@ -325,6 +325,108 @@ final class RecordedTrackCompilerTests: XCTestCase {
         XCTAssertEqual(track, original)
     }
 
+    func testDynamicSpeedSlowsTurningEdgesAndStopsAtSelectedSharpTurns() throws {
+        let track = ReplayTestFixtures.track(segments: [[
+            ReplayTestFixtures.point(0, 0),
+            ReplayTestFixtures.point(0, 0.01),
+            ReplayTestFixtures.point(0, 0.02),
+            ReplayTestFixtures.point(0.001, 0.02),
+            ReplayTestFixtures.point(0.001, 0.0202)
+        ]])
+
+        let timeline = try compiler.compileDynamicSpeed(track, maximumMetersPerSecond: 20, gapPolicy: .pauseAtBoundary)
+        let knots = timeline.legs[0].knots
+        let speeds = try knots.map { try XCTUnwrap($0.modeledSpeedMPS) }
+
+        XCTAssertEqual(speeds[0], 20, accuracy: 0.000_001)
+        XCTAssertLessThan(speeds[2], 8)
+        XCTAssertLessThan(speeds[3], 8)
+        XCTAssertTrue(speeds.allSatisfy { $0 >= 0 && $0 <= 20 })
+
+        let originalCoordinates = track.segments[0].points.map(\.coordinate)
+        XCTAssertEqual(knots.count, originalCoordinates.count + 1)
+        let stopPairs = zip(knots, knots.dropFirst()).filter { first, second in
+            first.coordinate == second.coordinate && first.distanceMeters == second.distanceMeters
+        }
+        XCTAssertEqual(stopPairs.count, 1)
+        let stopPair = try XCTUnwrap(stopPairs.first)
+        XCTAssertEqual(stopPair.0.coordinate, try Coordinate(latitude: 0, longitude: 0.02))
+        XCTAssertEqual(stopPair.1.elapsedSeconds - stopPair.0.elapsedSeconds, 6, accuracy: 0.000_001)
+        XCTAssertEqual(stopPair.0.modeledSpeedMPS, 0)
+        XCTAssertEqual(stopPair.1.modeledSpeedMPS, 0)
+        var compressedCoordinates: [Coordinate] = []
+        for coordinate in knots.map(\.coordinate) where compressedCoordinates.last != coordinate {
+            compressedCoordinates.append(coordinate)
+        }
+        XCTAssertEqual(compressedCoordinates, originalCoordinates)
+    }
+
+    func testDynamicSpeedDetectsCurvatureInDenseGPXSamples() throws {
+        let radiusMeters = 500.0
+        let curvedPoints = (0...18).map { step in
+            let theta = Double(step) * 5 * .pi / 180
+            let latitude = radiusMeters * (1 - cos(theta)) / Coordinate.earthRadiusMeters * 180 / .pi
+            let longitude = radiusMeters * sin(theta) / Coordinate.earthRadiusMeters * 180 / .pi
+            return ReplayTestFixtures.point(latitude, longitude)
+        }
+        let curvedTrack = ReplayTestFixtures.track(segments: [curvedPoints])
+        let straightTrack = ReplayTestFixtures.track(segments: [[
+            ReplayTestFixtures.point(0, 0),
+            ReplayTestFixtures.point(0, 0.004),
+            ReplayTestFixtures.point(0, 0.008)
+        ]])
+
+        let curved = try compiler.compileDynamicSpeed(curvedTrack, maximumMetersPerSecond: 20, gapPolicy: .pauseAtBoundary)
+        let straight = try compiler.compileDynamicSpeed(straightTrack, maximumMetersPerSecond: 20, gapPolicy: .pauseAtBoundary)
+        let curvedMiddleSpeed = try XCTUnwrap(curved.legs[0].knots[9].modeledSpeedMPS)
+        let straightSpeed = try XCTUnwrap(straight.legs[0].knots[0].modeledSpeedMPS)
+
+        XCTAssertEqual(straightSpeed, 20, accuracy: 0.000_001)
+        XCTAssertLessThan(curvedMiddleSpeed, straightSpeed)
+    }
+
+    func testDynamicSpeedEdgeTimesMatchAssignedGeometrySpeeds() throws {
+        let track = ReplayTestFixtures.track(segments: [[
+            ReplayTestFixtures.point(0, 0),
+            ReplayTestFixtures.point(0, 0.01),
+            ReplayTestFixtures.point(0, 0.02),
+            ReplayTestFixtures.point(0.001, 0.02)
+        ]])
+
+        let timeline = try compiler.compileDynamicSpeed(track, maximumMetersPerSecond: 20, gapPolicy: .pauseAtBoundary)
+        let knots = timeline.legs[0].knots
+        for index in 0..<(knots.count - 1) {
+            let elapsed = knots[index + 1].elapsedSeconds - knots[index].elapsedSeconds
+            let distance = knots[index + 1].distanceMeters - knots[index].distanceMeters
+            let speed = try XCTUnwrap(knots[index].modeledSpeedMPS)
+            guard distance > 0, speed > 0 else { continue }
+            XCTAssertEqual(elapsed, distance / speed, accuracy: 0.000_001)
+        }
+    }
+
+    func testDynamicSpeedRejectsInvalidMaximumAndPreservesSegmentBoundaries() throws {
+        let first = [
+            ReplayTestFixtures.point(0, 0, timestamp: ReplayTestFixtures.date(0)),
+            ReplayTestFixtures.point(0, 0.001, timestamp: ReplayTestFixtures.date(20))
+        ]
+        let second = [
+            ReplayTestFixtures.point(1, 1, timestamp: ReplayTestFixtures.date(70)),
+            ReplayTestFixtures.point(1, 1.001, timestamp: ReplayTestFixtures.date(80))
+        ]
+        let track = ReplayTestFixtures.track(segments: [first, second])
+        for speed in [0.0, -1, .nan, .infinity, 100.000_001] {
+            XCTAssertThrowsError(try compiler.compileDynamicSpeed(track, maximumMetersPerSecond: speed, gapPolicy: .pauseAtBoundary)) { error in
+                XCTAssertEqual(error as? ReplayError, .invalidSpeed)
+            }
+        }
+
+        let timeline = try compiler.compileDynamicSpeed(track, maximumMetersPerSecond: 20, gapPolicy: .pauseAtBoundary)
+        XCTAssertEqual(timeline.source, .generatedGPX)
+        XCTAssertEqual(timeline.legs.count, 2)
+        XCTAssertEqual(try XCTUnwrap(timeline.legs[1].sourceGapBeforeSeconds), 50, accuracy: 0.000_001)
+        XCTAssertEqual(timeline.legs[1].knots[0].coordinate, second[0].coordinate)
+    }
+
     func testCancellationDuringLargeCompilation() {
         let points = (0..<20_000).map {
             ReplayTestFixtures.point(0, Double($0) * 0.000_001)
