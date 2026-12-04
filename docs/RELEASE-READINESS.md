@@ -5,8 +5,8 @@ Status updated December 3, 2026. This document is the source of truth for the ne
 ## Current baseline
 
 - Repository: skytuhua-org/locationlab; protected main; four implementation PRs merged.
-- Integrated commit: [74f6faf0b75e915f1677446e55aa57e34b0ee833](https://github.com/skytuhua-org/locationlab/commit/74f6faf0b75e915f1677446e55aa57e34b0ee833).
-- Verified main CI: [47276972374](https://github.com/skytuhua-org/locationlab/actions/runs/47276972374), package-tests 259/259 XCTest cases, ios-build successful, both app and observer unsigned simulator targets.
+- Current main includes Apple MapKit street-following drive geometry, compact map-first controls, dynamic GPX speed/red-light-style synthetic stops, the persistent host-controlled transport helper and the local development-IPA packaging helper.
+- Exact candidate CI evidence must be attached for the immutable release-candidate SHA. Do not rely on this document as a substitute for the candidate run.
 - Product state: native SwiftUI preview, actual Swift core modules, Apple MapKit street-following drive geometry where available, deterministic synthetic routing in automated UI tests, preview backend. The observer can independently receive Core Location samples on an authorized device but no physical observation has been validated.
 
 ## Release scope and gates
@@ -29,7 +29,7 @@ For the first personal-development milestone, an owner may explicitly accept a l
 
 ## Distribution decision
 
-The first practical target is **a development-signed build installed through Xcode on an iPhone owned/authorized by the operator**, with a separate observer. Do not assume an App Store app can set system-wide location through ordinary Core Location APIs. The current repo contains a transport interface, not a supported native implementation. Validate the authorized development interface before integrating any dependency or entitlement.
+The first practical target is **a development-signed build installed through Xcode on an iPhone owned/authorized by the operator**, controlled by the Mac host helper and independently observed where required. Do not assume an App Store app can set system-wide location through ordinary Core Location APIs. The host transport is implemented but not physically validated; validate the authorized development interface before claiming any supported device combination.
 
 TestFlight/App Store distribution is a separate product/policy gate, not the next automatic step after a simulator build. Apple requires public APIs used for their intended purposes, complete device-tested functionality and appropriate background services. If a proposed implementation depends on developer-only or private services or unapproved entitlements, do not submit or hide it. A genuinely preview-only public app is a different explicitly scoped product decision.
 

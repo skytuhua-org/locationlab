@@ -2,7 +2,7 @@
 
 Native Swift iPhone location-simulation research and development for authorized testing on devices you own or administer.
 
-**Current milestone: integrated offline preview.** The GPX importer, recorded/generated timeline compiler, driving compiler, monotonic session runtime, SwiftUI application and independent observer are merged. The application runs the actual shared Swift modules through a preview backend. It does not currently change a physical iPhone's system location. The route shown by the preview is synthetic, not live road routing or traffic.
+**Current milestone: integrated preview with owner-approved Apple Maps routing.** The GPX importer, recorded/generated timeline compiler, driving compiler, monotonic session runtime, SwiftUI application, host-controlled device transport helper and independent observer are merged. The application runs the actual shared Swift modules through a preview backend. It does not currently change a physical iPhone's system location. Drive geometry uses Apple Maps directions where available; automated tests use deterministic synthetic routing, and no live-traffic claim is approved.
 
 [![CI](https://github.com/skytuhua-org/locationlab/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/skytuhua-org/locationlab/actions/workflows/ci.yml)
 
@@ -22,10 +22,10 @@ Native Swift iPhone location-simulation research and development for authorized 
 
 - **Hold:** select a coordinate and run a preview session.
 - **GPX:** local file import, strict recorded timing or explicitly selected geometry-dependent dynamic generated speed with synthetic red-light-style stops, segment-boundary confirmation, pause/resume and clear.
-- **Drive:** route normalization and constrained motion/timeline generation with synthetic inputs; refresh orchestration and suffix validation exist but live provider activation is blocked.
-- **Device:** bounded transport adapter, health/recovery contracts and independent observer are implemented. No validated native transport or supported physical-device combination is established.
+- **Drive:** street-following Apple Maps route geometry where available plus constrained motion/timeline generation; traffic remains modeled/not live. Refresh orchestration and suffix validation exist but live-traffic activation is blocked.
+- **Device:** bounded transport contracts, a persistent host-controlled helper and independent observer are implemented. No physical-device combination is validated; cable/pairing/Developer Mode/signing prerequisites remain external blockers.
 
-The integrated launch content at `e0673474014d71e6ddfd412fb096e96057fb9776` passed 312/312 Swift package XCTest cases and 30/30 integrated simulator UI/hosted XCTest cases across the sharded jobs in [CI run 47395319805](https://github.com/skytuhua-org/locationlab/actions/runs/47395319805); unsigned Debug/Release simulator builds also passed. This is not a physical-device or release certification.
+Main-branch CI runs the Swift package tests, unsigned Debug/Release simulator builds, reusable test-product build, hosted platform tests and sharded simulator UI tests. Exact release-candidate evidence must be recorded for the immutable candidate SHA rather than inferred from this overview. Green CI is not a physical-device or release certification.
 
 ## Build locally
 
@@ -46,16 +46,9 @@ Scripts/test-ios-ci.sh
 
 The Xcode project is generated and intentionally not committed. The iOS 17.0 deployment target is a compile floor, not a physical compatibility claim. Use Xcode 26+ for the current App Store Connect SDK requirements; select a toolchain that supports the device's exact OS. See [installation](docs/IOS-INSTALLATION.md) for signing and Developer Mode.
 
-## Launch backlog
+## Launch status
 
-| Workstream | Issue | Plan |
-|---|---|---|
-| A. Authorized device transport and physical validation | [#10](https://github.com/skytuhua-org/locationlab/issues/10) | [Device validation](docs/launch/01-device-validation.md) |
-| B. Real road routing and provider approval | [#11](https://github.com/skytuhua-org/locationlab/issues/11) | [Routing](docs/launch/02-routing.md) |
-| C. Production app integration and hardening | [#12](https://github.com/skytuhua-org/locationlab/issues/12) | [App integration](docs/launch/03-app-integration.md) |
-| D. Signing, QA and release engineering | [#13](https://github.com/skytuhua-org/locationlab/issues/13) | [Release engineering](docs/launch/04-release-engineering.md) |
-
-Four implementation workers maximum. The original [parallel plan](docs/PARALLEL-IMPLEMENTATION.md) and [plan audit](docs/PLAN-REVIEW.md) are historical records of the merged phase. Do not start a new implementation from the original bootstrap branches. Use the current launch plan.
+Initial implementation workstreams are merged. Remaining release risk is concentrated in physical hardware validation, signing/distribution approval, and any optional live-traffic scope. Use [release readiness](docs/RELEASE-READINESS.md) as the current gate source rather than the historical workstream table.
 
 ## Safety and distribution
 
