@@ -84,4 +84,14 @@ For an eligible distribution build:
 - For TestFlight/App Store only if eligible: create the app record in App Store Connect, prepare app icon/screenshots, accurate metadata, support and privacy URLs, data disclosures, review notes, and applicable privacy manifests. Validate the archive and install the exact candidate. TestFlight is not a way around review or platform rules.
 - Do not upload, distribute, tag or publish an IPA until owner approval and [G8 sign-off](RELEASE-READINESS.md).
 
+### Local development IPA helper
+
+After the operator adds their own Apple account in Xcode and knows the 10-character team identifier, a local development archive/IPA can be produced without writing account-specific values into the repository:
+
+```sh
+DEVELOPMENT_TEAM=ABCDE12345 Scripts/archive-development-ipa.sh LocationLab
+```
+
+The helper performs a physical-device Release archive, exports a development IPA under `.build/ipa-development-LocationLab`, and runs the repository artifact inspection. It refuses to overwrite existing output paths. `ARCHIVE_PATH` and `EXPORT_PATH` may be set to alternate local paths. The script does not bypass Apple signing, register a device by itself, install the IPA, validate physical behavior or make the artifact suitable for public distribution. A development IPA can install only on devices registered to the selected team and must be installed through Apple-authorized tooling. Keep `.xcarchive`, `.ipa`, provisioning profiles, certificates and keys out of Git.
+
 No signed archive, provisioning setup or upload has been completed by the integrated preview milestone. Automated CI has no signing secrets and never submits apps.
