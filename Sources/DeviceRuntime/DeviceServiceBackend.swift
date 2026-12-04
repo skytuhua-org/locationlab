@@ -32,6 +32,8 @@ public actor DeviceServiceBackend: LocationBackend, BackendHealthReporting {
     private let clock: any MonotonicClock
     private var prepared = false
     private var closed = false
+    private var closing = false
+    private var closeEpoch: UInt64 = 0
     private var quarantined = false
     private var operationID: UInt64 = 0
     private var operationInProgress = false
@@ -45,9 +47,14 @@ public actor DeviceServiceBackend: LocationBackend, BackendHealthReporting {
     public func prepare() async throws -> BackendCapabilities {
         try await acquireOperation()
         defer { releaseOperation() }
+        let epoch = closeEpoch
+        prepared = false
         do {
             let preparation = try await bounded(timeoutNanoseconds: 15_000_000_000) {
                 try await self.transport.prepare()
+            }
+            guard epoch == closeEpoch, !closing, !Task.isCancelled else {
+                throw ContractError.disconnected
             }
             guard preparation.authorizedDevice, preparation.locationServiceAvailable else {
                 throw RuntimeError.backendUnavailable
@@ -61,9 +68,10 @@ public actor DeviceServiceBackend: LocationBackend, BackendHealthReporting {
     }
 
     public func setCoordinate(_ coordinate: Coordinate, sequence: UInt64) async throws -> EmissionReceipt {
-        guard prepared, !closed else { throw ContractError.disconnected }
         try await acquireOperation()
         defer { releaseOperation() }
+        guard prepared, !closed else { throw ContractError.disconnected }
+        let epoch = closeEpoch
         guard operationID < UInt64.max else {
             quarantined = true
             throw RuntimeError.sequenceOverflow
@@ -74,6 +82,7 @@ public actor DeviceServiceBackend: LocationBackend, BackendHealthReporting {
             let acknowledgement = try await bounded(timeoutNanoseconds: 3_000_000_000) {
                 try await self.transport.setCoordinate(coordinate, operationID: transportOperationID)
             }
+            guard epoch == closeEpoch, !closing else { throw ContractError.disconnected }
             return EmissionReceipt(sequence: sequence, serviceAcknowledged: acknowledgement.acknowledged)
         } catch {
             throw mapped(error)
@@ -81,13 +90,15 @@ public actor DeviceServiceBackend: LocationBackend, BackendHealthReporting {
     }
 
     public func clear() async throws -> StopOutcome {
-        guard prepared, !closed else { return .notActive }
         try await acquireOperation()
         defer { releaseOperation() }
+        guard prepared, !closed else { return .notActive }
+        let epoch = closeEpoch
         do {
             let acknowledgement = try await bounded(timeoutNanoseconds: 3_000_000_000) {
                 try await self.transport.clear()
             }
+            guard epoch == closeEpoch, !closing else { return .unknown }
             if acknowledgement.acknowledged {
                 prepared = false
                 return .serviceAcknowledged
@@ -101,9 +112,12 @@ public actor DeviceServiceBackend: LocationBackend, BackendHealthReporting {
     }
 
     public func disconnect() async {
-        guard !closed else { return }
+        guard !closed, !closing else { return }
+        closing = true
+        closeEpoch &+= 1
         closed = true
         prepared = false
+        defer { closing = false }
         do {
             try await bounded(timeoutNanoseconds: 2_000_000_000) {
                 await self.transport.close()
@@ -136,12 +150,14 @@ public actor DeviceServiceBackend: LocationBackend, BackendHealthReporting {
             quarantined = true
             return ContractError.timedOut
         }
+        if let contractError = error as? ContractError { return contractError }
         if let runtimeError = error as? RuntimeError { return runtimeError }
         return RuntimeError.backendUnavailable
     }
 
     private func acquireOperation() async throws {
-        guard !quarantined else { throw RuntimeError.backendUnavailable }
+        guard !quarantined, !closing else { throw RuntimeError.backendUnavailable }
+        try Task.checkCancellation()
         guard operationWaiters.count < 16 else { throw RuntimeError.operationInProgress }
         if !operationInProgress {
             operationInProgress = true
@@ -149,6 +165,13 @@ public actor DeviceServiceBackend: LocationBackend, BackendHealthReporting {
         }
         await withCheckedContinuation { continuation in
             operationWaiters.append(continuation)
+        }
+        // A queued caller may have been cancelled or the channel quarantined
+        // while the previous operation was suspended. Transfer the lease onward.
+        guard !quarantined, !closing, !Task.isCancelled else {
+            releaseOperation()
+            if Task.isCancelled { throw CancellationError() }
+            throw RuntimeError.backendUnavailable
         }
     }
 

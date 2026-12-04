@@ -61,7 +61,9 @@ func boundedOperation<Success: Sendable>(
     timeoutNanoseconds: UInt64,
     operation: @escaping @Sendable () async throws -> Success
 ) async throws -> Success {
+    try Task.checkCancellation()
     let start = await clock.nowNanoseconds()
+    try Task.checkCancellation()
     let deadline = SessionTiming.clampedAdd(start, timeoutNanoseconds)
     let outcome = RaceOutcome<Success>()
     let tasks = RaceTasks()
@@ -71,8 +73,14 @@ func boundedOperation<Success: Sendable>(
             Task { await outcome.register(continuation) }
             let operationTask = Task {
                 do {
+                    try Task.checkCancellation()
                     let value = try await operation()
-                    await outcome.finish(with: .success(value))
+                    let completedAt = await clock.nowNanoseconds()
+                    if completedAt > deadline {
+                        await outcome.finish(with: .failure(ContractError.timedOut))
+                    } else {
+                        await outcome.finish(with: .success(value))
+                    }
                     await tasks.cancelTimer()
                 } catch {
                     await outcome.finish(with: .failure(error))

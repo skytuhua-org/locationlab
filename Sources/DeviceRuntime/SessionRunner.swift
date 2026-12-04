@@ -61,6 +61,8 @@ public actor SessionRunner: SessionControlling {
     private var writeToken: UInt64 = 0
     private var nextSequence: UInt64 = 0
     private var pauseInProgress = false
+    // Startup and boundary writes must be drained just like the periodic writer.
+    private var controlTask: Task<Void, Error>?
     private var activeStopTask: Task<StopOutcome, Never>?
     private var lastStopOutcome: StopOutcome?
     private var healthTask: Task<Void, Never>?
@@ -69,6 +71,7 @@ public actor SessionRunner: SessionControlling {
     deinit {
         producerTask?.cancel()
         writerTask?.cancel()
+        controlTask?.cancel()
         healthTask?.cancel()
         activeStopTask?.cancel()
     }
@@ -91,31 +94,29 @@ public actor SessionRunner: SessionControlling {
     }
 
     public func snapshot() async -> SessionSnapshot {
+        let now = await clock.nowNanoseconds()
+        // Read a coherent state only after the suspension point. In particular a
+        // stop, pause or splice may have won while the clock was being read.
         var effectiveElapsed = elapsedAnchorSeconds
         var effectivePlanned = plannedFrame
-
-        if phase == .running,
-           let timeline,
-           legIndex < timeline.legs.count,
+        if phase == .running, !pauseInProgress,
+           let timeline, legIndex < timeline.legs.count,
            let origin = monotonicOriginNanoseconds {
             let leg = timeline.legs[legIndex]
-            let now = await clock.nowNanoseconds()
-            if phase == .running, monotonicOriginNanoseconds == origin {
-                let lastWake = lastSchedulerWakeNanoseconds ?? origin
-                if producerActive && now > lastWake && now - lastWake > RuntimePolicy.schedulerStallNanoseconds {
-                    applySchedulerStall()
-                    effectiveElapsed = elapsedAnchorSeconds
-                    effectivePlanned = plannedFrame
-                } else {
-                    effectiveElapsed = SessionTiming.elapsedSeconds(
-                        anchorSeconds: elapsedAnchorSeconds,
-                        originNanoseconds: origin,
-                        nowNanoseconds: now,
-                        playbackRate: playbackRate,
-                        durationSeconds: leg.durationSeconds
-                    )
-                    effectivePlanned = leg.frame(at: effectiveElapsed)
-                }
+            let lastWake = lastSchedulerWakeNanoseconds ?? origin
+            if producerActive && now > lastWake && now - lastWake > RuntimePolicy.schedulerStallNanoseconds {
+                applySchedulerStall()
+                effectiveElapsed = elapsedAnchorSeconds
+                effectivePlanned = plannedFrame
+            } else {
+                effectiveElapsed = SessionTiming.elapsedSeconds(
+                    anchorSeconds: elapsedAnchorSeconds,
+                    originNanoseconds: origin,
+                    nowNanoseconds: now,
+                    playbackRate: playbackRate,
+                    durationSeconds: leg.durationSeconds
+                )
+                effectivePlanned = leg.frame(at: effectiveElapsed)
             }
         }
 
@@ -201,6 +202,7 @@ public actor SessionRunner: SessionControlling {
     }
 
     public func confirmNextLeg() async throws {
+        guard controlTask == nil else { throw RuntimeError.operationInProgress }
         guard SessionTransition.canConfirmNextLeg(from: phase) else { throw RuntimeError.invalidSessionState }
         guard let timeline, legIndex + 1 < timeline.legs.count else { throw RuntimeError.invalidSessionState }
         let confirmGeneration = generation
@@ -209,6 +211,19 @@ public actor SessionRunner: SessionControlling {
         plannedFrame = firstFrame
         message = "Starting the confirmed track segment."
 
+        let task = Task { [self] in
+            try await performConfirmation(timeline: timeline, nextIndex: nextIndex,
+                                          firstFrame: firstFrame, confirmGeneration: confirmGeneration)
+        }
+        controlTask = task
+        defer { if generation == confirmGeneration { controlTask = nil } }
+        try await task.value
+    }
+
+    private func performConfirmation(timeline: Timeline, nextIndex: Int,
+                                     firstFrame: PlaybackFrame, confirmGeneration: UInt64) async throws {
+        guard generation == confirmGeneration, phase == .awaitingBoundaryConfirmation,
+              !Task.isCancelled else { throw ContractError.cancelled }
         do {
             let sequence = try reserveSequence()
             let receipt = try await boundedOperation(
@@ -241,6 +256,9 @@ public actor SessionRunner: SessionControlling {
                 startProducer(generation: confirmGeneration, origin: now)
             }
         } catch {
+            if isTimeoutOrInconsistent(error), generation == confirmGeneration || phase == .stopping {
+                channelQuarantined = true
+            }
             if generation == confirmGeneration, phase == .awaitingBoundaryConfirmation {
                 markUnknown(message: "The confirmed segment outcome is uncertain.")
             }
@@ -267,7 +285,7 @@ public actor SessionRunner: SessionControlling {
 
     public func drivingSpliceAnchor(leadSeconds: Double) async throws -> DrivingSpliceAnchor {
         guard leadSeconds.isFinite, leadSeconds > 0 else { throw RuntimeError.invalidSplice }
-        guard phase == .running,
+        guard phase == .running, !pauseInProgress, producerActive,
               let timeline,
               timeline.source == .generatedDriving,
               legIndex == 0,
@@ -279,8 +297,7 @@ public actor SessionRunner: SessionControlling {
         let now = await clock.nowNanoseconds()
         guard generation == anchorGeneration,
               timelineRevision == anchorRevision,
-              phase == .running,
-              self.timeline == timeline,
+              phase == .running, !pauseInProgress, producerActive,
               let elapsed = runningElapsedSeconds(now: now) else {
             throw ContractError.staleProposal
         }
@@ -288,14 +305,16 @@ public actor SessionRunner: SessionControlling {
         let leg = timeline.legs[0]
         guard target.isFinite, target < leg.durationSeconds else { throw RuntimeError.invalidSplice }
         let frame = leg.frame(at: target)
-        guard let speed = frame.modeledSpeedMPS, speed.isFinite, speed >= 0 else {
+        guard frame.distanceMeters > 0,
+              let speed = frame.modeledSpeedMPS, speed.isFinite, speed > 0 else {
             throw RuntimeError.invalidSplice
         }
         return DrivingSpliceAnchor(generation: anchorGeneration, revision: anchorRevision, frame: frame)
     }
 
     public func replaceDrivingRemainder(anchor: DrivingSpliceAnchor, suffix: TimelineLeg) async throws {
-        guard phase == .running,
+        guard phase == .running, !pauseInProgress, producerActive,
+              timelineRevision < UInt64.max,
               generation == anchor.generation,
               timelineRevision == anchor.revision,
               let oldTimeline = timeline,
@@ -316,8 +335,7 @@ public actor SessionRunner: SessionControlling {
         let now = await clock.nowNanoseconds()
         guard generation == anchor.generation,
               timelineRevision == anchor.revision,
-              phase == .running,
-              timeline == oldTimeline,
+              phase == .running, !pauseInProgress, producerActive,
               let elapsed = runningElapsedSeconds(now: now),
               elapsed < anchor.frame.elapsedSeconds else {
             throw ContractError.staleProposal
@@ -332,6 +350,7 @@ public actor SessionRunner: SessionControlling {
 
     private func validateCanBegin() throws {
         if recoveryRequired || phase == .unknown { throw RuntimeError.recoveryRequired }
+        guard controlTask == nil else { throw RuntimeError.operationInProgress }
         guard phase != .stopping else { throw RuntimeError.invalidSessionState }
         guard SessionTransition.canBeginSession(from: phase) else { throw RuntimeError.invalidSessionState }
     }
@@ -365,6 +384,19 @@ public actor SessionRunner: SessionControlling {
         phase = .preparing
         message = "Preparing the location session."
 
+        let task = Task { [self] in
+            try await performStartup(sessionTimeline: sessionTimeline, firstFrame: firstFrame,
+                                     sessionGeneration: sessionGeneration)
+        }
+        controlTask = task
+        defer { if generation == sessionGeneration { controlTask = nil } }
+        try await task.value
+    }
+
+    private func performStartup(sessionTimeline: Timeline?, firstFrame: PlaybackFrame,
+                                sessionGeneration: UInt64) async throws {
+        guard generation == sessionGeneration, phase == .preparing,
+              !Task.isCancelled else { throw ContractError.cancelled }
         do {
             possibleServiceEffects = true
             let preparedCapabilities = try await boundedOperation(
@@ -373,7 +405,7 @@ public actor SessionRunner: SessionControlling {
             ) { [backend] in
                 try await backend.prepare()
             }
-            guard generation == sessionGeneration, phase == .preparing else { throw ContractError.cancelled }
+            guard generation == sessionGeneration, phase == .preparing, !Task.isCancelled else { throw ContractError.cancelled }
             guard preparedCapabilities.canSetCoordinate else { throw RuntimeError.backendUnavailable }
             capabilities = preparedCapabilities
             backendPrepared = true
@@ -404,6 +436,7 @@ public actor SessionRunner: SessionControlling {
             let firstLeg = sessionTimeline.legs[0]
             if firstLeg.durationSeconds == 0 {
                 completeAcceptedEndpoint(finalFrame: firstFrame)
+                await startHealthMonitor(generation: sessionGeneration)
             } else {
                 monotonicOriginNanoseconds = now
                 lastSchedulerWakeNanoseconds = now
@@ -413,17 +446,17 @@ public actor SessionRunner: SessionControlling {
                 await startHealthMonitor(generation: sessionGeneration)
             }
         } catch {
-            if isTimeoutOrInconsistent(error) {
+            if isTimeoutOrInconsistent(error), generation == sessionGeneration || phase == .stopping {
                 channelQuarantined = true
             }
             if generation == sessionGeneration, phase == .preparing {
-                await reconcileFailedStartup()
+                await reconcileFailedStartup(generation: sessionGeneration)
             }
             throw error
         }
     }
 
-    private func reconcileFailedStartup() async {
+    private func reconcileFailedStartup(generation startupGeneration: UInt64) async {
         var outcome: StopOutcome = .unknown
         if !channelQuarantined, backendPrepared {
             outcome = (try? await boundedOperation(
@@ -433,12 +466,14 @@ public actor SessionRunner: SessionControlling {
                 try await backend.clear()
             }) ?? .unknown
         }
+        guard generation == startupGeneration, phase == .preparing else { return }
         _ = try? await boundedOperation(
             clock: clock,
             timeoutNanoseconds: RuntimePolicy.disconnectTimeoutNanoseconds
         ) { [backend] in
             await backend.disconnect()
         }
+        guard generation == startupGeneration, phase == .preparing else { return }
         backendPrepared = false
 
         switch outcome {
@@ -450,6 +485,7 @@ public actor SessionRunner: SessionControlling {
             message = "The failed session was cleared before activation."
         case .unknown:
             phase = .unknown
+            recoveryRequired = true
             message = "The first device write outcome is uncertain."
         }
     }
@@ -470,9 +506,11 @@ public actor SessionRunner: SessionControlling {
             } catch {
                 return
             }
-            guard generation == producerGeneration, phase == .running, producerActive else { return }
+            guard !Task.isCancelled, generation == producerGeneration, phase == .running,
+                  producerActive, monotonicOriginNanoseconds == origin else { return }
             let now = await clock.nowNanoseconds()
-            guard generation == producerGeneration, phase == .running, producerActive else { return }
+            guard !Task.isCancelled, generation == producerGeneration, phase == .running,
+                  producerActive, monotonicOriginNanoseconds == origin else { return }
 
             let lastWake = lastSchedulerWakeNanoseconds ?? origin
             if now > lastWake && now - lastWake > RuntimePolicy.schedulerStallNanoseconds {
@@ -676,6 +714,7 @@ public actor SessionRunner: SessionControlling {
         producerActive = false
         pendingWrite = nil
         writerTask?.cancel()
+        controlTask?.cancel()
         healthTask?.cancel()
         healthTask = nil
     }
@@ -683,6 +722,19 @@ public actor SessionRunner: SessionControlling {
     private func finishStop() async -> StopOutcome {
         var outcome: StopOutcome?
         var drainUncertain = false
+
+        if let controlTask {
+            do {
+                try await boundedOperation(clock: clock, timeoutNanoseconds: RuntimePolicy.drainTimeoutNanoseconds) {
+                    _ = await controlTask.result
+                }
+            } catch {
+                controlTask.cancel()
+                drainUncertain = true
+                channelQuarantined = true
+            }
+        }
+        self.controlTask = nil
 
         if let writerTask {
             do {
@@ -695,6 +747,7 @@ public actor SessionRunner: SessionControlling {
             } catch {
                 writerTask.cancel()
                 drainUncertain = true
+                channelQuarantined = true
             }
         }
         self.writerTask = nil
@@ -728,7 +781,7 @@ public actor SessionRunner: SessionControlling {
                             try await backend.clear()
                         }
                     } catch {
-                        channelQuarantined = true
+                        if (error as? ContractError) == .timedOut { channelQuarantined = true }
                         outcome = .unknown
                     }
                 } else {
@@ -746,6 +799,7 @@ public actor SessionRunner: SessionControlling {
             }
             backendPrepared = false
         } catch {
+            channelQuarantined = true
             outcome = .unknown
         }
 
@@ -763,6 +817,7 @@ public actor SessionRunner: SessionControlling {
                 : "The session is stopped."
         case .unknown:
             phase = .unknown
+            recoveryRequired = true
             message = "The final device state is unknown."
         }
         activeStopTask = nil
@@ -773,7 +828,8 @@ public actor SessionRunner: SessionControlling {
         healthTask?.cancel()
         guard let reporting = backend as? any BackendHealthReporting else { return }
         let stream = await reporting.healthEvents()
-        guard generation == sessionGeneration else { return }
+        guard generation == sessionGeneration, phase != .stopping,
+              phase != .stopped, phase != .unknown else { return }
         healthTask = Task { [weak self] in
             for await event in stream {
                 await self?.handleHealthEvent(event, generation: sessionGeneration)
@@ -845,6 +901,7 @@ public actor SessionRunner: SessionControlling {
         monotonicOriginNanoseconds = nil
         lastSchedulerWakeNanoseconds = nil
         phase = .unknown
+        recoveryRequired = true
         message = staticMessage
     }
 }

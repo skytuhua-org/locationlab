@@ -282,6 +282,60 @@ final class SessionFailureTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(snapshot.phase, .stopped)
     }
 
+    func testStopWhileFirstWriteIgnoresCancellationCannotClearEarly() async throws {
+        let clock = ManualClock()
+        let backend = RecordingBackend(clock: clock)
+        await backend.configure(set: .manualIgnoringCancellation)
+        let runner = SessionRunner(clock: clock, backend: backend)
+        let start = Task { try await runner.hold(runtimeCoordinate()) }
+        let pending = await pumpUntil { await backend.pendingSetCount() == 1 }
+        XCTAssertTrue(pending)
+        let stop = Task { await runner.stopAndClear() }
+        _ = await pumpUntil { await snapshotIsPhase(runner, .stopping) }
+        await assertBackendClearCount(backend, 0)
+        try await clock.advance(by: 3_000_000_001)
+        let outcome = await stop.value
+        XCTAssertEqual(outcome, .unknown)
+        await assertBackendClearCount(backend, 0)
+        _ = await backend.completeNextSet()
+        await expectAsyncThrows { try await start.value }
+        let final = await runner.snapshot()
+        XCTAssertEqual(final.phase, .unknown)
+    }
+
+    func testDuplicateBoundaryConfirmationCannotOverlap() async throws {
+        let clock = ManualClock()
+        let backend = RecordingBackend(clock: clock)
+        let runner = SessionRunner(clock: clock, backend: backend)
+        try await runner.start(runtimeTwoLegTimeline(firstDuration: 1, secondDuration: 1), playbackRate: 1)
+        try await advanceAndSettle(clock: clock, nanoseconds: 1_000_000_000)
+        let boundary = await pumpUntil { await snapshotIsPhase(runner, .awaitingBoundaryConfirmation) }
+        XCTAssertTrue(boundary)
+        await backend.configure(set: .manual)
+        let first = Task { try await runner.confirmNextLeg() }
+        let pending = await pumpUntil { await backend.pendingSetCount() == 1 }
+        XCTAssertTrue(pending)
+        await expectAsyncThrows { try await runner.confirmNextLeg() }
+        _ = await backend.completeNextSet()
+        try await first.value
+        let maximum = await backend.maximumInFlightWrites()
+        XCTAssertEqual(maximum, 1)
+    }
+
+    func testFailedClearCanBeRetriedWithoutSettingCoordinate() async throws {
+        let backend = RecordingBackend()
+        let runner = SessionRunner(clock: ManualClock(), backend: backend)
+        try await runner.hold(runtimeCoordinate())
+        await backend.configure(clear: .fail(.clearFailed))
+        let first = await runner.stopAndClear()
+        XCTAssertEqual(first, .unknown)
+        await backend.configure(clear: .outcome(.serviceAcknowledged))
+        let second = await runner.stopAndClear()
+        XCTAssertEqual(second, .serviceAcknowledged)
+        await assertBackendSetCount(backend, 1)
+        await assertBackendPrepareCount(backend, 2)
+    }
+
     func testStopIsIdempotent() async throws {
         let backend = RecordingBackend()
         let runner = SessionRunner(clock: ManualClock(), backend: backend)

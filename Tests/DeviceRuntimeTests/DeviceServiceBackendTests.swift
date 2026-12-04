@@ -108,6 +108,23 @@ final class DeviceServiceBackendTests: XCTestCase, @unchecked Sendable {
         }
     }
 
+    func testQueuedSetCannotReuseQuarantinedChannel() async throws {
+        let clock = ManualClock()
+        let transport = FakeDeveloperTransport(clock: clock)
+        await transport.setDelayNanoseconds(4_000_000_000)
+        let backend = DeviceServiceBackend(transport: transport, clock: clock)
+        _ = try await backend.prepare()
+        let first = Task { try await backend.setCoordinate(try runtimeCoordinate(), sequence: 0) }
+        let registered = await pumpUntil { await clock.waiterCount() >= 2 }
+        XCTAssertTrue(registered)
+        let second = Task { try await backend.setCoordinate(try runtimeCoordinate(), sequence: 1) }
+        try await clock.advance(by: 3_000_000_000)
+        await expectAsyncThrows { try await first.value }
+        await expectAsyncThrows { try await second.value }
+        let calls = await transport.recordedCalls()
+        XCTAssertEqual(calls, [.prepare, .set(1)])
+    }
+
     func testDisconnectIdempotent() async throws {
         let transport = FakeDeveloperTransport()
         let backend = DeviceServiceBackend(transport: transport, clock: ManualClock())
