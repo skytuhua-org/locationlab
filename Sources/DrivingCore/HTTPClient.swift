@@ -51,6 +51,10 @@ public struct URLSessionHTTPClient: HTTPClient {
             throw error
         } catch is CancellationError {
             throw ContractError.cancelled
+        } catch let error as URLError {
+            if error.code == .cancelled || Task.isCancelled { throw ContractError.cancelled }
+            if error.code == .timedOut { throw ContractError.timedOut }
+            throw DrivingError.transportFailure
         } catch {
             if Task.isCancelled { throw ContractError.cancelled }
             throw DrivingError.transportFailure

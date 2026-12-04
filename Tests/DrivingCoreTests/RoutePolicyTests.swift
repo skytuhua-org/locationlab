@@ -89,6 +89,20 @@ final class RoutePolicyTests: XCTestCase, @unchecked Sendable {
         }
     }
 
+    func testNonTrafficProfileUsesNonLiveEstimate() async throws {
+        let client = FakeHTTPClient(behavior: .response(HTTPResponse(statusCode: 200, data: Data(syntheticMapboxJSON().utf8))))
+        let configuration = try MapboxConfiguration(
+            credential: "token",
+            approvedHost: "api.mapbox.com",
+            profile: "mapbox/driving",
+            policy: testPolicy(),
+            now: { Date(timeIntervalSince1970: 1_700_000_123) }
+        )
+        let provider = MapboxRoutingProvider(configuration: configuration, httpClient: client)
+        let route = try await provider.route(request())
+        XCTAssertTrue(route.annotations.allSatisfy { $0.provenance == .nonLiveEstimate })
+    }
+
     func testHTTPStatusMapping() async throws {
         for (status, expected) in [(401, DrivingError.providerUnauthorized), (403, DrivingError.providerUnauthorized), (429, DrivingError.providerRateLimited), (500, DrivingError.providerFailure)] {
             let client = FakeHTTPClient(behavior: .response(HTTPResponse(statusCode: status, data: Data())))

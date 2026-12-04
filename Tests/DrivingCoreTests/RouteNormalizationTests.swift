@@ -160,6 +160,10 @@ final class RouteNormalizationTests: XCTestCase, @unchecked Sendable {
         XCTAssertNil(route.annotations[2].speedLimitMPS)
     }
 
+    func testUnknownSpeedLimit() throws {
+        try testUnknownSpeedIsNil()
+    }
+
     func testMalformedCoordinateAndNon200() throws {
         let badCoordinates = syntheticMapboxJSON(coordinates: "[[0,0],[0.01,95]]")
         XCTAssertThrowsError(try RouteNormalizer.normalize(data: Data(badCoordinates.utf8), retrievedAt: Date(), policy: testPolicy())) {

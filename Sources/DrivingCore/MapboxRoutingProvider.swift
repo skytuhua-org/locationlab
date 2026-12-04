@@ -91,10 +91,12 @@ public struct MapboxRoutingProvider: RoutingProvider {
         switch response.statusCode {
         case 200..<300:
             do {
+                let provenance: TrafficProvenance = configuration.profile == "mapbox/driving-traffic" ? .estimatedTraffic : .nonLiveEstimate
                 return try RouteNormalizer.normalize(
                     data: response.data,
                     retrievedAt: configuration.now(),
-                    policy: configuration.policy
+                    policy: configuration.policy,
+                    provenance: provenance
                 )
             } catch let error as DrivingError {
                 throw error
