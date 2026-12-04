@@ -60,8 +60,10 @@ struct SetupView: View {
     }
 
     private var mapRouteCoordinates: [Coordinate] {
-        guard model.state.mode == .drive, model.state.routeDataIsSynthetic else { return [] }
-        return model.state.routePlan?.vertices ?? []
+        guard model.state.mode == .drive,
+              let plan = model.state.routePlan,
+              plan.policy.simulationAuthorized else { return [] }
+        return plan.vertices
     }
 
     private var mapGPXSegments: [[Coordinate]] {
@@ -74,6 +76,10 @@ struct SetupView: View {
             return "gpx-review-map"
         }
         return "preview-map"
+    }
+
+    private var sessionPollingID: String {
+        "\(scenePhase)-\(PlaybackPanel.shouldDisplay(for: model.state))"
     }
 
     private var hasMapTarget: Bool {
@@ -107,12 +113,20 @@ struct SetupView: View {
         }
         .onAppear {
             syncHoldFromModel()
+            syncDriveFromModel()
         }
         .onChange(of: model.state.holdCoordinate) { _, _ in
             syncHoldFromModel()
         }
         .task(id: activeGPXTrackIdentity) {
             await loadSelectedGPXSegments()
+        }
+        .task(id: sessionPollingID) {
+            guard scenePhase == .active, PlaybackPanel.shouldDisplay(for: model.state) else { return }
+            while !Task.isCancelled {
+                await model.refreshSnapshot()
+                try? await Task.sleep(for: .milliseconds(250))
+            }
         }
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
@@ -164,17 +178,12 @@ struct SetupView: View {
             }
             .padding(.horizontal, 14)
 
-            if PlaybackPanel.shouldDisplay(for: model.state) {
-                PlaybackPanel(model: model)
-                    .padding(.horizontal, 12)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
             controlSheet
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
         }
         .animation(LabDesign.spring, value: PlaybackPanel.shouldDisplay(for: model.state))
+        .animation(LabDesign.spring, value: PlaybackPanel.ownsSheet(for: model.state))
         .animation(LabDesign.spring, value: isSheetCollapsed)
     }
 
@@ -190,10 +199,7 @@ struct SetupView: View {
 
             ScrollView {
                 VStack(spacing: 10) {
-                    if PlaybackPanel.shouldDisplay(for: model.state) {
-                        PlaybackPanel(model: model)
-                    }
-                    controlCardContent
+                    sheetContent
                         .padding(14)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .overlay(
@@ -377,17 +383,17 @@ struct SetupView: View {
 
                 if !isSheetCollapsed {
                     ViewThatFits(in: .vertical) {
-                        controlCardContent
-                            .padding(.horizontal, 16)
-                            .padding(.top, 4)
-                            .padding(.bottom, 16)
+                        sheetContent
+                            .padding(.horizontal, 14)
+                            .padding(.top, 2)
+                            .padding(.bottom, 12)
                             .fixedSize(horizontal: false, vertical: true)
 
                         ScrollView(showsIndicators: false) {
-                            controlCardContent
-                                .padding(.horizontal, 16)
-                                .padding(.top, 4)
-                                .padding(.bottom, 16)
+                            sheetContent
+                                .padding(.horizontal, 14)
+                                .padding(.top, 2)
+                                .padding(.bottom, 12)
                         }
                         .scrollDismissesKeyboard(.immediately)
                         .scrollBounceBehavior(.basedOnSize)
@@ -399,19 +405,34 @@ struct SetupView: View {
     }
 
     private var sheetMaxHeight: CGFloat {
-        let base: CGFloat = PlaybackPanel.shouldDisplay(for: model.state) ? 260 : 380
         switch model.state.mode {
-        case .hold: return base
-        case .drive: return min(base + 50, 430)
-        case .gpx: return min(base + 60, 440)
+        case .hold: return 340
+        case .drive: return 360
+        case .gpx: return 400
         }
     }
 
     private var collapsedSheetLabel: String {
+        if PlaybackPanel.ownsSheet(for: model.state) { return "Session Controls" }
         switch model.state.mode {
         case .hold: return "Hold Controls"
         case .drive: return "Route Controls"
         case .gpx: return "GPX Replay Controls"
+        }
+    }
+
+    @ViewBuilder
+    private var sheetContent: some View {
+        if PlaybackPanel.shouldDisplay(for: model.state) {
+            VStack(alignment: .leading, spacing: 10) {
+                PlaybackPanel(model: model)
+                if !PlaybackPanel.ownsSheet(for: model.state) {
+                    Divider()
+                    controlCardContent
+                }
+            }
+        } else {
+            controlCardContent
         }
     }
 
@@ -498,6 +519,23 @@ struct SetupView: View {
             )
         case .gpx:
             break
+        }
+    }
+
+    private func syncDriveFromModel() {
+        if let coordinate = model.state.originCoordinate {
+            let current = try? CoordinateTextParser.parse(latitudeText: originLatitudeText, longitudeText: originLongitudeText)
+            if current != coordinate {
+                originLatitudeText = String(format: "%.6f", coordinate.latitude)
+                originLongitudeText = String(format: "%.6f", coordinate.longitude)
+            }
+        }
+        if let coordinate = model.state.destinationCoordinate {
+            let current = try? CoordinateTextParser.parse(latitudeText: destinationLatitudeText, longitudeText: destinationLongitudeText)
+            if current != coordinate {
+                destinationLatitudeText = String(format: "%.6f", coordinate.latitude)
+                destinationLongitudeText = String(format: "%.6f", coordinate.longitude)
+            }
         }
     }
 
