@@ -1,6 +1,6 @@
 # Launch A device validation evidence
 
-Status date: December 4, 2026 UTC. Issue: #10. This is an A1 feasibility record only. No physical device write was attempted, no pairing credential was used, no native dependency is integrated, and no device is supported yet.
+Status date: December 4, 2026 UTC. Issue: #10. This record covers the A1 feasibility review, offline adapter hardening, simulator development validation, observer evidence, and the deferred physical-device compile/operator probe. No physical device write was attempted, no pairing credential was used, no native dependency is integrated into the app, and no device is supported yet.
 
 ## A1 feasibility review
 
@@ -55,7 +55,47 @@ Additional source inspection after the first evidence commit found that the DVT 
 
 ## Offline adapter hardening in this continuation
 
-No native dependency was integrated. The existing `DeviceServiceBackend` adapter was hardened so that closing the transport while prepare or a coordinate write is in flight quarantines that backend; the service-side effect of the interrupted operation is unknown, so reuse could otherwise hide a stale write. New synthetic tests cover close-during-prepare and close-during-write behavior. These tests validate adapter failure semantics only and are not native transport evidence.
+No physical-device write was performed. The existing `DeviceServiceBackend` adapter was hardened so that closing the transport while prepare or a coordinate write is in flight quarantines that backend; the service-side effect of the interrupted operation is unknown, so reuse could otherwise hide a stale write. Synthetic tests cover close-during-prepare and close-during-write behavior. These tests validate adapter failure semantics only and are not native transport evidence.
+
+## Simulator development transport added in this continuation
+
+`SimctlDeveloperTransport` is a host-side development transport for Apple simulators only. It uses `/usr/bin/xcrun simctl` to verify a booted simulator, set a fixed latitude/longitude, and clear the simulated location. It does not run inside an iOS app process and cannot prove physical hardware behavior. It exists to exercise the real backend contracts and recovery semantics against Apple tooling while the physical iPhone transport remains blocked.
+
+The process-backed runner applies a 2.5 second watchdog and terminates the child process when the calling task is cancelled. Synthetic tests cover booted/shutdown preparation, exact set/clear arguments, nonzero command failure, invalid device identifier rejection, and a live booted-simulator integration path. The live path is opt-in through `LIVE_SIMCTL_DEVICE_ID` and uses only a synthetic coordinate.
+
+## Persistent physical-device host helper added in this continuation
+
+The one-shot C operator probe is superseded and must not be used as a transport. Its reconnect-per-command shape conflicted with the upstream requirement that the location-simulation connection remain open.
+
+`tools/location-helper` now contains a pinned Rust host helper using upstream `idevice` directly at revision `49e95846aede47a819177fcd51fcfbf92f1087a1`. The helper keeps the CoreDeviceProxy tunnel, RSD connection, remote-server client, and LocationSimulation channel open for the lifetime of one operator-controlled process. USB mode uses usbmuxd-provided pairing records and intentionally does not print a device identifier. It requires exactly one USB-connected authorized device and fails closed when zero or multiple USB devices are present; it never falls back to a network device. TCP mode remains available for an explicitly supplied network address and classic pairing file. Remote-pairing mode uses an operator-generated `RpPairingFile`, discovers the target device `_remotepairing` service port through Bonjour when visible, and falls back to the operator/default port 49152; the cable-free pairing subcommand can advertise this Mac as a pairable host for iOS/iPadOS 27+ device-initiated pairing. Pairing output is a credential, must remain local/private, and is never committed. It is built with `Scripts/build-location-helper.sh`; `Cargo.lock` and `rust-toolchain.toml` are committed for dependency/toolchain reproducibility. The helper does not embed pairing material, device identifiers, credentials or private traces.
+
+Process protocol, one line in and one line out:
+
+```text
+locationlab-location-helper serve usb
+locationlab-location-helper serve tcp <device-ip> <pairing-file>
+locationlab-location-helper serve rp <device-ip> <rp-pairing-file> [port]
+locationlab-location-helper pair <rp-pairing-output>
+stdout: ready
+stdin:  set <latitude> <longitude>
+stdout: set-service-acknowledged | set-transport-complete | set-error transport-failed
+stdin:  clear
+stdout: clear-service-acknowledged | clear-transport-complete | clear-error transport-failed
+stdin:  close
+stdout: closed
+```
+
+The helper treats only an empty DVT method reply as `service-acknowledged`. A nonempty or uninterpreted reply is `transport-complete`, never acknowledgement. This is stricter than the reviewed upstream FFI, which reads but discards the reply. Because no physical device exists in this environment, the exact physical reply shape remains unvalidated and must be confirmed on authorized hardware before release activation. Compilation does not certify device compatibility; the remote-pairing discovery/port behavior, cable-free pairing flow, service reply shape and physical behavior are all unvalidated until authorized hardware is available.
+
+`IdevicePersistentTransport` adapts this persistent process to `DeveloperTransport`. It never converts process completion or transport completion into service acknowledgement. Protocol errors, transport failures and I/O failures invalidate and close the persistent session instead of silently reusing a channel whose service-side state may be uncertain. `ProcessPersistentCommandSession` keeps stdin/stdout open across writes, rejects multiline commands, closes the child on cancellation of the backend operation, and terminates the helper if graceful close does not finish promptly. It must not block indefinitely in `Process.waitUntilExit`; close uses bounded termination/SIGKILL behavior instead. Synthetic process tests prove one process can serve prepare, multiple writes and clear, that USB and remote-pairing modes pass the correct helper arguments, and that repeated prepare/close cycles do not deadlock; they are not physical evidence.
+
+The cable-free pairable-host command now reuses an existing remote-pairing file when present and writes a newly generated host identity before advertising. Its advertised mDNS identity key is derived from the persisted host signing key, so restarting the advertisement does not silently change host identity. The pairing file remains a private local credential and is never committed.
+
+`locationlab-host` is a macOS-only operator validation executable product in the Swift package. It composes `SessionRunner`, `DeviceServiceBackend`, and `IdevicePersistentTransport` without changing release app activation. It supports `hold` and dynamic-GPX validation over USB or remote-pairing helper modes, requires bounded coordinates/durations/rates, waits for acknowledged writes, clears the service afterward, and exits nonzero unless clear is service-acknowledged. It is intended for authorized host-controlled validation only; it is not embedded in or distributed with the iOS app.
+
+## Independent observer simulator validation
+
+Simulator-only validation (not physical evidence) was performed on a booted iPhone 17 simulator running iOS 26.5. `LocationObserver` was installed, permission was granted through the UI, fixed and moving `simctl` locations were injected, and receiver samples showed `simulated=true, accessory=false`. Initial validation exposed a stale failure-status defect: the UI kept showing a location-update failure after valid samples resumed. Focused regression of the correction passed: clear reproduced failure, reinjection cleared it, movement produced continuous samples (final observed count 62), Stop prevented further sample growth, and final Stop no longer displayed active-update status. The integrated branch now uses the mainline observer implementation that keeps update failure state separate from permission state and clears it when valid samples arrive or recording stops. Concrete simulator identifiers are redacted.
 
 ## Validation performed for this record
 
@@ -65,7 +105,12 @@ No native dependency was integrated. The existing `DeviceServiceBackend` adapter
 - Post-change `swift test --filter DeviceRuntimeTests`: PASS, 72 tests, 0 failures.
 - Post-change `Scripts/test.sh`: PASS, 303 tests, 0 failures.
 - Ten consecutive `swift test --filter DeviceServiceBackendTests` runs: PASS, 10/10 runs, 0 failures.
-- Unsigned Debug simulator build: PASS, `BUILD SUCCEEDED`, unsigned/adhoc artifact inspection passed. Unsigned Release simulator build: PASS, `BUILD SUCCEEDED`, unsigned/adhoc artifact inspection passed. Integrated simulator UI/hosted tests: PASS, 26 tests, 0 failures.
-- Physical/device/provider validation: NOT RUN — no authorized physical device, pairing credential, signing identity or approved native build exists in this environment.
+- Pre-simulator-transport unsigned Debug/Release simulator builds and 26 integrated simulator UI/hosted tests: PASS. Post-simulator-transport unsigned Debug/Release simulator builds: PASS, `BUILD SUCCEEDED`, artifact inspection passed.
+- Simulator transport validation before the final main merge: XCTest reported 309 total cases with 1 intentionally skipped opt-in live test and 0 failures, so the validator counts 308 non-skipped executed cases. Maintainer reran the opt-in live test with `LIVE_SIMCTL_DEVICE_ID` set to a booted local simulator identifier; `testLiveBootedSimulatorWhenRequested` passed through `DeviceServiceBackend` set/clear/disconnect. The concrete simulator identifier is intentionally redacted from public evidence.
+- Final post-merge validation on commit `3293709921e0e56d9201504c0b106368c5f90c45`: `Scripts/test.sh` PASS with validator-corrected count 317 non-skipped package tests, 0 failures; Debug/Release unsigned simulator builds PASS with artifact inspection.
+- Persistent helper compile validation: `cargo check` and `Scripts/build-location-helper.sh` (`cargo build --release --locked` in `tools/location-helper`) pass locally at the pinned upstream revision using Rust/Cargo 1.100.1. Current local helper SHA-256 `570e9e6b22c496157a971fddf0f2ebbf08b3a667c49dad9709c898bc12ab468a`; the binary is not committed. Rust helper unit validation PASS, 3 tests, 0 failures for exactly-one-USB selection, network-only rejection and multiple-USB rejection; `cargo fmt --check` PASS. Swift protocol/process tests pass locally; exact counts are recorded in the PR.
+- Session-invalidation correction validation: red `swift test --filter IdevicePersistentTransportTests` executed 7 tests with the two intended close-count failures; green rerun PASS, 7 tests, 0 failures. Final `Scripts/test.sh` PASS with validator-corrected count 332 non-skipped package tests, 0 failures after merging current main; Debug/Release unsigned simulator builds PASS with artifact inspection.
+- Host-validation and cable-free continuation validation: `swift test` PASS, 333 reported package tests with 1 intentional skip and 0 failures (332 non-skipped executions); `ProcessPersistentCommandSessionTests` PASS, 4 tests including a 20-cycle close regression; `cargo test --locked` PASS, 3 tests; `Scripts/build-location-helper.sh` PASS; Debug unsigned simulator builds PASS with artifact inspection. The host validation executable was smoke-tested against a synthetic local helper for both hold and dynamic-GPX paths. These are process/protocol validations only, not physical evidence.
+- Physical/device/provider validation: NOT RUN — this Mac currently has only simulated iPhone devices visible and zero valid signing identities. No physical device, pairing credential, signing identity or approved physical native build exists in this environment. The persistent helper has not been used against hardware and must not yet be represented as validated physical-device support.
 
 The exact final commit SHA and CI links belong in the pull request because a commit cannot portably contain its own hash.
