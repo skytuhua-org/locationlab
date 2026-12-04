@@ -39,6 +39,7 @@ struct SetupView: View {
                 }
                 .padding()
             }
+            .scrollDismissesKeyboard(.immediately)
 
             PlaybackPanel(model: model)
                 .padding([.horizontal, .bottom])
