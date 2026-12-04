@@ -17,10 +17,25 @@ public final class LocationLabModel {
     @ObservationIgnored private var activeGPXOperationID: UInt64?
     @ObservationIgnored private var importWorker: Task<GPXDocument, Error>?
     @ObservationIgnored private var compileWorker: Task<Timeline, Error>?
+    @ObservationIgnored private var routeEpoch: UInt64 = 0
+    @ObservationIgnored private var activeRouteOperationID: UInt64?
+    @ObservationIgnored private var routeProviderWorker: Task<RoutePlan, Error>?
+    @ObservationIgnored private var routeCompileWorker: Task<DrivingResult, Error>?
 
-    public init(dependencies: AppDependencies, executionMode: ExecutionMode = .preview, mode: AppMode = .hold) {
+    public init(
+        dependencies: AppDependencies,
+        executionMode: ExecutionMode = .preview,
+        mode: AppMode = .hold,
+        routingEnabled: Bool = true,
+        routingIsSynthetic: Bool = true
+    ) {
         self.dependencies = dependencies
-        self.state = AppState(mode: mode, executionMode: executionMode)
+        self.state = AppState(
+            mode: mode,
+            executionMode: executionMode,
+            routingEnabled: routingEnabled,
+            routeDataIsSynthetic: routingIsSynthetic
+        )
     }
 
     public func selectMode(_ mode: AppMode) {
@@ -237,6 +252,162 @@ public final class LocationLabModel {
         }
     }
 
+    public func setRouteEndpoints(
+        originLatitudeText: String,
+        originLongitudeText: String,
+        destinationLatitudeText: String,
+        destinationLongitudeText: String
+    ) throws {
+        let origin = try CoordinateTextParser.parse(latitudeText: originLatitudeText, longitudeText: originLongitudeText)
+        let destination = try CoordinateTextParser.parse(latitudeText: destinationLatitudeText, longitudeText: destinationLongitudeText)
+        let changed = origin != state.originCoordinate || destination != state.destinationCoordinate
+        if changed {
+            cancelRouteOperations()
+            state.routePlan = nil
+            state.drivingResult = nil
+            state.routeRequest = nil
+            state.routeStartConfirmed = false
+            state.trafficPresentation = .unavailable
+        }
+        state.originLatitudeText = originLatitudeText
+        state.originLongitudeText = originLongitudeText
+        state.destinationLatitudeText = destinationLatitudeText
+        state.destinationLongitudeText = destinationLongitudeText
+        state.originCoordinate = origin
+        state.destinationCoordinate = destination
+        state.errorMessage = nil
+    }
+
+    public func calculateRoute() async {
+        guard state.mode == .drive else { return }
+        guard state.routingEnabled else {
+            state.errorMessage = AppErrorPresentation.notAuthorized
+            return
+        }
+        guard let origin = state.originCoordinate, let destination = state.destinationCoordinate else {
+            state.errorMessage = "Choose origin and destination coordinates before calculating a route."
+            return
+        }
+
+        cancelRouteOperations()
+        let epoch = routeEpoch
+        nextOperationID &+= 1
+        let operationID = nextOperationID
+        activeRouteOperationID = operationID
+
+        let request = RouteRequest(origin: origin, destination: destination)
+        state.routeRequest = request
+        state.routePlan = nil
+        state.drivingResult = nil
+        state.routeStartConfirmed = false
+        state.trafficPresentation = .unavailable
+        state.isCalculatingRoute = true
+        state.errorMessage = nil
+
+        let provider = dependencies.routing
+        let providerWorker = Task.detached(priority: .userInitiated) {
+            try await provider.route(request)
+        }
+        routeProviderWorker = providerWorker
+
+        do {
+            let plan = try await providerWorker.value
+            guard epoch == routeEpoch, activeRouteOperationID == operationID else { return }
+            guard plan.policy.simulationAuthorized else { throw ContractError.notAuthorized }
+            guard plan.vertices.count >= 2, !plan.geometryVersion.isEmpty else { throw ContractError.invalidResponse }
+
+            state.isCompilingRoute = true
+            let compiler = dependencies.driving
+            let profile = try VehicleProfile()
+            let compileWorker = Task.detached(priority: .userInitiated) {
+                try Task.checkCancellation()
+                let result = try compiler.compile(route: plan, profile: profile)
+                try Task.checkCancellation()
+                return result
+            }
+            routeCompileWorker = compileWorker
+            let result = try await compileWorker.value
+            guard epoch == routeEpoch, activeRouteOperationID == operationID else { return }
+            guard result.timeline.source == .generatedDriving else { throw ContractError.invalidResponse }
+
+            state.routePlan = plan
+            state.drivingResult = result
+            state.trafficPresentation = trafficPresentation(for: plan)
+        } catch {
+            guard epoch == routeEpoch, activeRouteOperationID == operationID else { return }
+            state.routePlan = nil
+            state.drivingResult = nil
+            state.trafficPresentation = .unavailable
+            if error is CancellationError {
+                state.errorMessage = nil
+            } else {
+                state.errorMessage = AppErrorPresentation.message(for: error)
+            }
+        }
+        if epoch == routeEpoch, activeRouteOperationID == operationID {
+            state.isCalculatingRoute = false
+            state.isCompilingRoute = false
+            routeProviderWorker = nil
+            routeCompileWorker = nil
+            activeRouteOperationID = nil
+        }
+    }
+
+    public func confirmDrivingStartAtOrigin() {
+        guard state.routePlan != nil, state.drivingResult != nil else { return }
+        state.routeStartConfirmed = true
+        state.errorMessage = nil
+    }
+
+    public func startDriving() async {
+        guard let plan = state.routePlan, let result = state.drivingResult, let request = state.routeRequest else {
+            if state.errorMessage != AppErrorPresentation.notAuthorized {
+                state.errorMessage = "Calculate and review a route before starting."
+            }
+            return
+        }
+        guard state.routeStartConfirmed else {
+            state.errorMessage = "Confirm that the route starts at the selected origin before starting."
+            return
+        }
+        guard plan.policy.simulationAuthorized, result.timeline.source == .generatedDriving else {
+            state.errorMessage = AppErrorPresentation.notAuthorized
+            return
+        }
+        await refreshSnapshot()
+        guard canStartNewSession() else { return }
+        guard executionAllowsStart() else { return }
+
+        sessionEpoch &+= 1
+        let epoch = sessionEpoch
+        nextOperationID &+= 1
+        let operationID = nextOperationID
+        activeRouteOperationID = operationID
+        state.isStarting = true
+        state.errorMessage = nil
+        state.clearOutcomeMessage = nil
+
+        do {
+            try await dependencies.session.start(result.timeline, playbackRate: 1)
+            guard epoch == sessionEpoch, activeRouteOperationID == operationID else { return }
+            let snapshot = await dependencies.session.snapshot()
+            guard epoch == sessionEpoch, activeRouteOperationID == operationID else { return }
+            state.session = snapshot
+            state.activeSessionKind = isInactive(snapshot.phase) ? .none : .driving
+            if !isInactive(snapshot.phase) {
+                state.activeRouteRequest = request
+                state.activeRoutePlan = plan
+            }
+        } catch {
+            guard epoch == sessionEpoch, activeRouteOperationID == operationID else { return }
+            state.errorMessage = AppErrorPresentation.message(for: error)
+        }
+        if epoch == sessionEpoch, activeRouteOperationID == operationID {
+            state.isStarting = false
+            activeRouteOperationID = nil
+        }
+    }
+
     public func pause() async {
         await dependencies.session.pause()
         await refreshSnapshot()
@@ -266,6 +437,7 @@ public final class LocationLabModel {
         activeHoldOperationID = nil
         activeGPXOperationID = nil
         cancelImportAndCompileWorkers()
+        cancelRouteOperations()
         state.isStarting = false
         state.isImportingGPX = false
         state.isCompilingGPX = false
@@ -276,6 +448,8 @@ public final class LocationLabModel {
         let snapshot = await dependencies.session.snapshot()
         state.session = snapshot
         state.activeSessionKind = .none
+        state.activeRouteRequest = nil
+        state.activeRoutePlan = nil
         state.clearOutcomeMessage = AppErrorPresentation.stopOutcomeMessage(outcome)
         state.isStopping = false
     }
@@ -315,6 +489,7 @@ public final class LocationLabModel {
     private func cancelDraftOperations() {
         draftEpoch &+= 1
         cancelImportAndCompileWorkers()
+        cancelRouteOperations()
         state.isImportingGPX = false
         state.isCompilingGPX = false
     }
@@ -324,6 +499,28 @@ public final class LocationLabModel {
         compileWorker?.cancel()
         importWorker = nil
         compileWorker = nil
+    }
+
+    private func cancelRouteOperations() {
+        routeEpoch &+= 1
+        activeRouteOperationID = nil
+        routeProviderWorker?.cancel()
+        routeCompileWorker?.cancel()
+        routeProviderWorker = nil
+        routeCompileWorker = nil
+        state.isCalculatingRoute = false
+        state.isCompilingRoute = false
+    }
+
+    private func trafficPresentation(for plan: RoutePlan) -> TrafficPresentation {
+        if state.routeDataIsSynthetic { return .synthetic }
+        if plan.annotations.isEmpty || plan.annotations.contains(where: { $0.provenance == .unknown }) {
+            return .unavailable
+        }
+        if plan.annotations.allSatisfy({ $0.provenance == .estimatedTraffic }) {
+            return .estimated(retrievedAt: plan.retrievedAt)
+        }
+        return .modeled
     }
 
     private func isInactive(_ phase: SessionPhase) -> Bool {

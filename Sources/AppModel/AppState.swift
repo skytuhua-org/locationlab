@@ -53,6 +53,22 @@ public struct AppState: Equatable, Sendable {
     public internal(set) var isImportingGPX: Bool
     public internal(set) var isCompilingGPX: Bool
     public internal(set) var canUseGeneratedTiming: Bool
+    public internal(set) var originLatitudeText: String
+    public internal(set) var originLongitudeText: String
+    public internal(set) var destinationLatitudeText: String
+    public internal(set) var destinationLongitudeText: String
+    public internal(set) var originCoordinate: Coordinate?
+    public internal(set) var destinationCoordinate: Coordinate?
+    public internal(set) var routeRequest: RouteRequest?
+    public internal(set) var routePlan: RoutePlan?
+    public internal(set) var drivingResult: DrivingResult?
+    public internal(set) var activeRouteRequest: RouteRequest?
+    public internal(set) var activeRoutePlan: RoutePlan?
+    public internal(set) var isCalculatingRoute: Bool
+    public internal(set) var isCompilingRoute: Bool
+    public internal(set) var routeStartConfirmed: Bool
+    public internal(set) var routingEnabled: Bool
+    public internal(set) var routeDataIsSynthetic: Bool
 
     public init(
         mode: AppMode = .hold,
@@ -73,7 +89,23 @@ public struct AppState: Equatable, Sendable {
         compiledGPXTimeline: Timeline? = nil,
         isImportingGPX: Bool = false,
         isCompilingGPX: Bool = false,
-        canUseGeneratedTiming: Bool = false
+        canUseGeneratedTiming: Bool = false,
+        originLatitudeText: String = "",
+        originLongitudeText: String = "",
+        destinationLatitudeText: String = "",
+        destinationLongitudeText: String = "",
+        originCoordinate: Coordinate? = nil,
+        destinationCoordinate: Coordinate? = nil,
+        routeRequest: RouteRequest? = nil,
+        routePlan: RoutePlan? = nil,
+        drivingResult: DrivingResult? = nil,
+        activeRouteRequest: RouteRequest? = nil,
+        activeRoutePlan: RoutePlan? = nil,
+        isCalculatingRoute: Bool = false,
+        isCompilingRoute: Bool = false,
+        routeStartConfirmed: Bool = false,
+        routingEnabled: Bool = true,
+        routeDataIsSynthetic: Bool = true
     ) {
         self.mode = mode
         self.executionMode = executionMode
@@ -94,6 +126,22 @@ public struct AppState: Equatable, Sendable {
         self.isImportingGPX = isImportingGPX
         self.isCompilingGPX = isCompilingGPX
         self.canUseGeneratedTiming = canUseGeneratedTiming
+        self.originLatitudeText = originLatitudeText
+        self.originLongitudeText = originLongitudeText
+        self.destinationLatitudeText = destinationLatitudeText
+        self.destinationLongitudeText = destinationLongitudeText
+        self.originCoordinate = originCoordinate
+        self.destinationCoordinate = destinationCoordinate
+        self.routeRequest = routeRequest
+        self.routePlan = routePlan
+        self.drivingResult = drivingResult
+        self.activeRouteRequest = activeRouteRequest
+        self.activeRoutePlan = activeRoutePlan
+        self.isCalculatingRoute = isCalculatingRoute
+        self.isCompilingRoute = isCompilingRoute
+        self.routeStartConfirmed = routeStartConfirmed
+        self.routingEnabled = routingEnabled
+        self.routeDataIsSynthetic = routeDataIsSynthetic
     }
 
     public var claimsRealDevice: Bool {
