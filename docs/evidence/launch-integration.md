@@ -4,7 +4,7 @@ Issue: #12. Branch: `launch/03-app-integration`. Accepted launch base: `273c4635
 
 ## Candidate
 
-Exact candidate SHA: `TBD-final-commit`
+Exact test-execution revision: `3d222e8bfbf21bbaf4bf38d1f392c974bf9c7ded`. The pull request records the final branch head; any later evidence-only commit does not change the tested implementation.
 
 Changed public AppModel API:
 
