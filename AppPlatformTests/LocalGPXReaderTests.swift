@@ -71,6 +71,17 @@ final class LocalGPXReaderTests: XCTestCase {
         XCTAssertEqual(scope.counts().stop, 0)
     }
 
+    func testReadsExactlyMaximumBytesAndBalancesSecurityScope() async throws {
+        let scope = RecordingSecurityScope()
+        let url = try writeFile(name: "exact-cap.gpx", size: LocalGPXReader.maximumBytes)
+
+        let data = try await LocalGPXReader(securityScope: scope).read(url: url)
+
+        XCTAssertEqual(data.count, LocalGPXReader.maximumBytes)
+        XCTAssertEqual(scope.counts().start, 1)
+        XCTAssertEqual(scope.counts().stop, 1)
+    }
+
     func testOversizedFileFailsClosedAndBalancesSecurityScope() async throws {
         let scope = RecordingSecurityScope()
         let url = try writeFile(name: "oversized.gpx", size: LocalGPXReader.maximumBytes + 1)
@@ -92,6 +103,21 @@ final class LocalGPXReaderTests: XCTestCase {
         do {
             _ = try await LocalGPXReader(securityScope: scope).read(url: url)
             XCTFail("Expected unreadable error")
+        } catch {
+            XCTAssertEqual(error as? LocalGPXReaderError, .unreadable)
+        }
+        XCTAssertEqual(scope.counts().start, 1)
+        XCTAssertEqual(scope.counts().stop, 1)
+    }
+
+    func testInaccessibleFileTypeFailsAndBalancesSecurityScope() async throws {
+        let scope = RecordingSecurityScope()
+        let url = temporaryDirectory.appendingPathComponent("directory-instead-of-file", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+
+        do {
+            _ = try await LocalGPXReader(securityScope: scope).read(url: url)
+            XCTFail("Expected inaccessible file error")
         } catch {
             XCTAssertEqual(error as? LocalGPXReaderError, .unreadable)
         }
