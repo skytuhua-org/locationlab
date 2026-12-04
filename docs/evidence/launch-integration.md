@@ -4,7 +4,7 @@ Issue: #12. Branch: `launch/03-app-integration`. Accepted launch base: `273c4635
 
 ## Candidate
 
-Exact test-execution revision: `3d222e8bfbf21bbaf4bf38d1f392c974bf9c7ded`. The pull request records the final branch head; any later evidence-only commit does not change the tested implementation.
+Exact test-execution revision: `00048e4f1629f1c332184771123185942d27a112`, after a normal merge of accepted main `5273685` (recovery persistence and dependency-boundary updates). The pull request records the final branch head; any later evidence-only commit does not change the tested implementation.
 
 Changed public AppModel API:
 
@@ -50,6 +50,8 @@ diff --git a/project.yml b/project.yml
 +        product: LocationContracts
 +      - package: LocationLabPackages
 +        product: DeviceRuntime
++      - package: LocationLabPackages
++        product: AppModel
  schemes:
    LocationLab:
      build:
@@ -73,10 +75,10 @@ Environment note: this Windows VM has no Swift/Xcode. Swift package tests were r
    - Result: PASS, 259 tests, 0 failures.
 2. Targeted app-model suite:
    - Command: `Scripts/test.sh --filter AppModelTests` inside the disposable Linux compatibility harness.
-   - Result: PASS, 72 tests, 0 failures.
+   - Result: PASS, 78 tests, 0 failures.
 3. Full package suite:
    - Command: `Scripts/test.sh` inside the disposable Linux compatibility harness.
-   - Result: PASS, 279 tests, 0 failures.
+   - Result: PASS, 285 tests, 0 failures.
 4. Hosted iOS platform tests:
    - Command: `TBD` after maintainer/D lands the proposed `project.yml` wiring.
    - Result: NOT RUN — the target does not exist in shared `project.yml`; Launch C is not authorized to edit that shared file. Test sources are present under `AppPlatformTests/` and require Xcode/iOS.
