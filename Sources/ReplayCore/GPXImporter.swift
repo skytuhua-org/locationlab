@@ -26,7 +26,7 @@ public struct GPXImporter: GPXImporting {
         if Task.isCancelled { throw ReplayError.cancelled }
         _ = try Self.validatedUTF8Text(from: data)
         if Task.isCancelled { throw ReplayError.cancelled }
-        let digest = SHA256.hexDigest(of: data)
+        let digest = try SHA256.hexDigest(of: data)
 
         let parser = XMLParser(data: data)
         parser.shouldProcessNamespaces = true

@@ -27,13 +27,24 @@ enum SHA256 {
         0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
     ]
 
-    static func hexDigest(of data: Data) -> String {
+    static func hexDigest(of data: Data) throws -> String {
+        try hexDigest(of: data, cancellationProbe: { Task.isCancelled })
+    }
+
+    static func hexDigest(of data: Data, cancellationProbe: () -> Bool) throws -> String {
+        if cancellationProbe() { throw ReplayError.cancelled }
         var state = initialState
         var buffer: [UInt8] = []
         buffer.reserveCapacity(64)
-        var messageLength: UInt64 = UInt64(data.count)
+        let messageLength = UInt64(data.count)
 
+        var bytesSinceCancellationCheck = 0
         for byte in data {
+            if bytesSinceCancellationCheck == 4_096 {
+                if cancellationProbe() { throw ReplayError.cancelled }
+                bytesSinceCancellationCheck = 0
+            }
+            bytesSinceCancellationCheck += 1
             buffer.append(byte)
             if buffer.count == 64 {
                 processBlock(buffer, state: &state)
