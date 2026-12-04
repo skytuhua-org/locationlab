@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="LocationLab synthetic fixture" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk>
+    <name>Synthetic track</name>
+    <trkseg>
+      <trkpt lat="0" lon="179.9"><time>2000-01-01T00:00:00Z</time><ele>12.5</ele></trkpt>
+      <trkpt lat="0" lon="-179.9"><time>2000-01-01T00:00:10.250Z</time></trkpt>
+    </trkseg>
+  </trk>
+  <rte>
+    <name>Synthetic route</name>
+    <rtept lat="1.5" lon="2.5" />
+    <rtept lat="1.6" lon="2.6" />
+  </rte>
+  <wpt lat="3" lon="4"><ele>20</ele></wpt>
+</gpx>
