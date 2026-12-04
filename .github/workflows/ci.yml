@@ -10,6 +10,7 @@ permissions:
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
 jobs:
   package-tests:
     runs-on: macos-15
@@ -22,9 +23,22 @@ jobs:
         run: Scripts/validate-release-scripts.sh
       - name: Test Swift package
         run: Scripts/test.sh
-  ios-build:
+
+  ios-debug-artifacts:
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install generator
+        run: brew install xcodegen
+      - name: Build simulator targets (unsigned Debug)
+        run: Scripts/build-ios.sh
+
+  ios-release-artifacts:
+    runs-on: macos-15
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,9 +49,86 @@ jobs:
         run: brew install xcodegen
       - name: Record toolchain
         run: Scripts/toolchain-report.sh
-      - name: Build simulator targets (unsigned Debug)
-        run: Scripts/build-ios.sh
       - name: Build simulator targets (unsigned Release)
         run: BUILD_CONFIGURATION=Release Scripts/build-ios.sh
-      - name: Integrated simulator UI tests
-        run: Scripts/test-ios-ci.sh
+
+  ios-hosted-tests:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install generator
+        run: brew install xcodegen
+      - name: Hosted platform tests
+        run: Scripts/test-ios-ci.sh '-only-testing:LocationLabPlatformTests'
+
+  ios-ui-hold-tests:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install generator
+        run: brew install xcodegen
+      - name: Hold and lifecycle UI tests
+        run: >-
+          Scripts/test-ios-ci.sh
+          '-only-testing:LocationLabUITests/LocationLabUITests/testInitialInactiveNoPermission'
+          '-only-testing:LocationLabUITests/LocationLabUITests/testHoldInvalidInputsDisabled'
+          '-only-testing:LocationLabUITests/LocationLabUITests/testExplicitHoldStartPreview'
+          '-only-testing:LocationLabUITests/LocationLabUITests/testDeniedUnavailableRealMode'
+          '-only-testing:LocationLabUITests/LocationLabUITests/testStopPreviewDisabledAfterAcknowledgedPreviewStop'
+          '-only-testing:LocationLabUITests/LocationLabUITests/testModeSelectorRemainsHittableAfterScrolling'
+          '-only-testing:LocationLabUITests/LocationLabUITests/testAccessibilityIdentifiers'
+          '-only-testing:LocationLabUITests/LocationLabUITests/testLargeDynamicTypeAndLandscapeKeepPrimaryControlsVisible'
+
+  ios-ui-gpx-tests:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install generator
+        run: brew install xcodegen
+      - name: GPX UI tests
+        run: >-
+          Scripts/test-ios-ci.sh
+          '-only-testing:LocationLabUITests/LocationLabUITests/testPauseResumeGPXSyntheticTrack'
+          '-only-testing:LocationLabUITests/LocationLabUITests/testNilRecordedSpeedIsNotDisplayedAsMovingOrZero'
+          '-only-testing:LocationLabUITests/LocationLabUITests/testBoundaryConfirmation'
+          '-only-testing:LocationLabUITests/LocationLabUITests/testGPXInvalidNumericInputDisablesActions'
+
+  ios-ui-route-tests:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install generator
+        run: brew install xcodegen
+      - name: Route and recovery UI tests
+        run: >-
+          Scripts/test-ios-ci.sh
+          '-only-testing:LocationLabUITests/LocationLabUITests/testStopUnknownFailureFakeScenario'
+          '-only-testing:LocationLabUITests/LocationLabUITests/testRoutePreviewRequiresConfirm'
+          '-only-testing:LocationLabUITests/LocationLabUITests/testTrafficStaleLabel'
+          '-only-testing:LocationLabUITests/LocationLabUITests/testPlaceSearchRequiresExplicitSubmission'
+
+  ios-build:
+    runs-on: macos-15
+    timeout-minutes: 5
+    needs:
+      - ios-debug-artifacts
+      - ios-release-artifacts
+      - ios-hosted-tests
+      - ios-ui-hold-tests
+      - ios-ui-gpx-tests
+      - ios-ui-route-tests
+    steps:
+      - name: Aggregate iOS validation
+        run: echo 'All iOS artifact, hosted, and sharded UI validation jobs passed.'
