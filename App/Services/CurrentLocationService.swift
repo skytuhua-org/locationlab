@@ -12,6 +12,7 @@ enum CurrentLocationError: Error, Equatable {
 final class CurrentLocationService: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     private var continuation: CheckedContinuation<Coordinate, Error>?
+    private var timeoutTask: Task<Void, Never>?
 
     override init() {
         super.init()
@@ -21,13 +22,25 @@ final class CurrentLocationService: NSObject, CLLocationManagerDelegate {
 
     func coordinate() async throws -> Coordinate {
         guard continuation == nil else { throw CurrentLocationError.unavailable }
-        return try await withCheckedThrowingContinuation { continuation in
-            self.continuation = continuation
-            begin()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                self.continuation = continuation
+                begin()
+            }
+        } onCancel: {
+            Task { @MainActor in
+                self.cancelPendingRequest()
+            }
         }
     }
 
     private func begin() {
+        timeoutTask?.cancel()
+        timeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.finish(.failure(CurrentLocationError.unavailable))
+        }
         switch manager.authorizationStatus {
         case .notDetermined:
             manager.requestWhenInUseAuthorization()
@@ -64,7 +77,17 @@ final class CurrentLocationService: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    private func cancelPendingRequest() {
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        guard let continuation else { return }
+        self.continuation = nil
+        continuation.resume(throwing: CancellationError())
+    }
+
     private func finish(_ result: Result<Coordinate, Error>) {
+        timeoutTask?.cancel()
+        timeoutTask = nil
         guard let continuation else { return }
         self.continuation = nil
         continuation.resume(with: result)
