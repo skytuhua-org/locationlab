@@ -13,6 +13,7 @@ idevice = { git = "https://github.com/jkcoxson/idevice.git", rev = "49e95846aede
   "remote_pairing",
   "rsd",
   "tcp",
+  "usbmuxd",
   "tunnel_tcp_stack",
   "xpc",
   "rustcrypto"

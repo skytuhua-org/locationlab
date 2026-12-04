@@ -2,8 +2,9 @@ use idevice::core_device_proxy::CoreDeviceProxy;
 use idevice::dvt::message::{AuxValue, Message};
 use idevice::dvt::remote_server::{Channel, RemoteServerClient};
 use idevice::pairing_file::PairingFile;
-use idevice::provider::{RsdProvider, TcpProvider};
+use idevice::provider::{IdeviceProvider, RsdProvider, TcpProvider};
 use idevice::rsd::RsdHandshake;
+use idevice::usbmuxd::{Connection, UsbmuxdAddr};
 use idevice::{IdeviceError, IdeviceService, ReadWrite};
 use plist::Value;
 use std::error::Error;
@@ -30,14 +31,34 @@ async fn main() {
 
 async fn run() -> HelperResult<()> {
     let arguments: Vec<String> = std::env::args().collect();
-    if arguments.len() != 4 || arguments[1] != "serve" {
-        eprintln!("usage: {} serve <device-ip> <pairing-file>", arguments[0]);
-        return Err("invalid arguments".into());
+    if arguments.len() == 3 && arguments[1] == "serve" && arguments[2] == "usb" {
+        return serve_usb().await;
     }
-    serve(&arguments[2], &arguments[3]).await
+    if arguments.len() == 5 && arguments[1] == "serve" && arguments[2] == "tcp" {
+        return serve_tcp(&arguments[3], &arguments[4]).await;
+    }
+    eprintln!(
+        "usage: {} serve usb | {} serve tcp <device-ip> <pairing-file>",
+        arguments[0], arguments[0]
+    );
+    Err("invalid arguments".into())
 }
 
-async fn serve(device_ip: &str, pairing_path: &str) -> HelperResult<()> {
+async fn serve_usb() -> HelperResult<()> {
+    let mux_address = UsbmuxdAddr::from_env_var()?;
+    let mut mux = mux_address.connect(0).await?;
+    let devices = mux.get_devices().await?;
+    let device = devices
+        .iter()
+        .find(|device| device.connection_type == Connection::Usb)
+        .or(devices.first())
+        .cloned()
+        .ok_or(IdeviceError::DeviceNotFound)?;
+    let provider = device.to_provider(mux_address, "LocationLabValidation");
+    serve_with_provider(&provider).await
+}
+
+async fn serve_tcp(device_ip: &str, pairing_path: &str) -> HelperResult<()> {
     let address: IpAddr = device_ip.parse()?;
     let pairing_file = PairingFile::read_from_file(pairing_path)?;
     let provider = TcpProvider {
@@ -46,8 +67,11 @@ async fn serve(device_ip: &str, pairing_path: &str) -> HelperResult<()> {
         pairing_file,
         label: "LocationLabValidation".to_string(),
     };
+    serve_with_provider(&provider).await
+}
 
-    let proxy = CoreDeviceProxy::connect(&provider).await?;
+async fn serve_with_provider(provider: &dyn IdeviceProvider) -> HelperResult<()> {
+    let proxy = CoreDeviceProxy::connect(provider).await?;
     let rsd_port = proxy.tunnel_info().server_rsd_port;
     let adapter = proxy.create_software_tunnel()?;
     let mut handle = adapter.to_async_handle();
@@ -75,17 +99,23 @@ async fn serve(device_ip: &str, pairing_path: &str) -> HelperResult<()> {
             let mut parts = line.split_whitespace();
             match parts.next() {
                 Some("set") => {
-                    let result = parse_coordinate(parts.next(), parts.next())
-                        .and_then(|(latitude, longitude)| {
+                    let result = parse_coordinate(parts.next(), parts.next()).and_then(
+                        |(latitude, longitude)| {
                             if parts.next().is_some() {
                                 Err("unexpected argument".to_string())
                             } else {
                                 Ok((latitude, longitude))
                             }
-                        });
+                        },
+                    );
                     match result {
                         Ok((latitude, longitude)) => {
-                            write_operation_result(&mut stdout, "set", set_location(&mut channel, latitude, longitude).await).await?;
+                            write_operation_result(
+                                &mut stdout,
+                                "set",
+                                set_location(&mut channel, latitude, longitude).await,
+                            )
+                            .await?;
                         }
                         Err(_) => {
                             stdout.write_all(b"set-error invalid-coordinate\n").await?;
@@ -93,7 +123,12 @@ async fn serve(device_ip: &str, pairing_path: &str) -> HelperResult<()> {
                     }
                 }
                 Some("clear") if parts.next().is_none() => {
-                    write_operation_result(&mut stdout, "clear", clear_location(&mut channel).await).await?;
+                    write_operation_result(
+                        &mut stdout,
+                        "clear",
+                        clear_location(&mut channel).await,
+                    )
+                    .await?;
                 }
                 Some("close") if parts.next().is_none() => {
                     stdout.write_all(b"closed\n").await?;
@@ -114,10 +149,7 @@ async fn serve(device_ip: &str, pairing_path: &str) -> HelperResult<()> {
     Ok(())
 }
 
-fn parse_coordinate(
-    latitude: Option<&str>,
-    longitude: Option<&str>,
-) -> Result<(f64, f64), String> {
+fn parse_coordinate(latitude: Option<&str>, longitude: Option<&str>) -> Result<(f64, f64), String> {
     let latitude = latitude
         .and_then(|value| value.parse::<f64>().ok())
         .filter(|value| value.is_finite() && (-90.0..=90.0).contains(value));

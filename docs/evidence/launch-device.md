@@ -67,12 +67,13 @@ The process-backed runner applies a 2.5 second watchdog and terminates the child
 
 The one-shot C operator probe is superseded and must not be used as a transport. Its reconnect-per-command shape conflicted with the upstream requirement that the location-simulation connection remain open.
 
-`tools/location-helper` now contains a pinned Rust host helper using upstream `idevice` directly at revision `49e95846aede47a819177fcd51fcfbf92f1087a1`. The helper keeps the CoreDeviceProxy tunnel, RSD connection, remote-server client, and LocationSimulation channel open for the lifetime of one operator-controlled process. It is built with `Scripts/build-location-helper.sh`; `Cargo.lock` and `rust-toolchain.toml` are committed for dependency/toolchain reproducibility. The helper does not embed pairing material, device identifiers, credentials or private traces.
+`tools/location-helper` now contains a pinned Rust host helper using upstream `idevice` directly at revision `49e95846aede47a819177fcd51fcfbf92f1087a1`. The helper keeps the CoreDeviceProxy tunnel, RSD connection, remote-server client, and LocationSimulation channel open for the lifetime of one operator-controlled process. USB mode uses usbmuxd-provided pairing records and intentionally does not print a device identifier; TCP mode remains available for an explicitly supplied network address and pairing file. It is built with `Scripts/build-location-helper.sh`; `Cargo.lock` and `rust-toolchain.toml` are committed for dependency/toolchain reproducibility. The helper does not embed pairing material, device identifiers, credentials or private traces.
 
 Process protocol, one line in and one line out:
 
 ```text
-locationlab-location-helper serve <device-ip> <pairing-file>
+locationlab-location-helper serve usb
+locationlab-location-helper serve tcp <device-ip> <pairing-file>
 stdout: ready
 stdin:  set <latitude> <longitude>
 stdout: set-service-acknowledged | set-transport-complete | set-error transport-failed
