@@ -1,5 +1,6 @@
 import XCTest
 import LocationContracts
+import ReplayCore
 @testable import AppModel
 
 @MainActor
@@ -214,6 +215,65 @@ final class GPXModelTests: XCTestCase {
 
         XCTAssertNil(model.state.compiledGPXTimeline)
         XCTAssertFalse(model.state.isCompilingGPX)
+    }
+
+    func testDraftChangeInvalidatesCompiledTimeline() async {
+        let importer = FakeImporter(result: .success(fixtureDocument(trackCount: 2)))
+        let replay = FakeReplayCompiler()
+        let gate = BlockingGate()
+        replay.setGate(gate)
+        replay.setRecordedResult(.success(fixtureTimeline(source: .recordedGPX)))
+        let model = makeModel(importer: importer, replay: replay)
+        await model.importGPX(Data("gpx".utf8))
+        model.selectTrack(index: 0)
+
+        let compileTask = Task { await model.compileGPX(mode: .recorded, gapPolicy: .pauseAtBoundary) }
+        for _ in 0..<100 where replay.recordedCalls().isEmpty { await Task.yield() }
+        XCTAssertEqual(replay.recordedCalls().count, 1)
+
+        model.selectTrack(index: 1)
+        gate.open()
+        await compileTask.value
+
+        XCTAssertNil(model.state.compiledGPXTimeline)
+        XCTAssertFalse(model.state.isCompilingGPX)
+    }
+
+    func testLongUntimedImportOffersGeneratedMode() async {
+        let pointCount = 1_200
+        let points = (0..<pointCount).map { index in
+            "<trkpt lat=\"\(37.0 + Double(index) * 0.000001)\" lon=\"-122\"/>"
+        }.joined(separator: "\n")
+        let data = Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Long untimed</name><trkseg>
+        \(points)
+        </trkseg></trk></gpx>
+        """.utf8)
+        let session = FakeSession()
+        let model = LocationLabModel(
+            dependencies: AppDependencies(
+                importer: GPXImporter(),
+                replay: RecordedTrackCompiler(),
+                driving: FakeDrivingCompiler(),
+                routing: FakeRoutingProvider(),
+                session: session
+            ),
+            executionMode: .preview,
+            mode: .gpx
+        )
+
+        await model.importGPX(data)
+        XCTAssertEqual(model.state.gpxDocument?.tracks.count, 1)
+        XCTAssertTrue(model.state.canUseGeneratedTiming)
+
+        await model.compileGPX(mode: .recorded, gapPolicy: .pauseAtBoundary)
+        XCTAssertTrue(model.state.canUseGeneratedTiming)
+        XCTAssertNil(model.state.compiledGPXTimeline)
+
+        await model.compileGPX(mode: .constantSpeed(metersPerSecond: 4), gapPolicy: .pauseAtBoundary)
+        XCTAssertEqual(model.state.compiledGPXTimeline?.source, .generatedGPX)
+        XCTAssertEqual(model.state.compiledGPXTimeline?.legs.first?.knots.count, pointCount)
     }
 
     func testParentCancellationDoesNotPublishImport() async {

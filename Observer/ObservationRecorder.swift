@@ -92,14 +92,6 @@ actor ObservationRecorder {
         )
     }
 
-    func aggregateDeviationMeters(planned: [Coordinate]) -> Double? {
-        guard !planned.isEmpty, !samples.isEmpty else { return nil }
-        let values = samples.prefix(planned.count).enumerated().map { index, sample in
-            sample.coordinate.distance(to: planned[index])
-        }
-        return values.reduce(0, +) / Double(values.count)
-    }
-
     private func percentile(_ sorted: [Double], _ fraction: Double) -> Double? {
         guard !sorted.isEmpty else { return nil }
         let index = min(sorted.count - 1, max(0, Int((Double(sorted.count - 1) * fraction).rounded())))

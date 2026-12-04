@@ -68,6 +68,15 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Running"].waitForExistence(timeout: 5))
     }
 
+    func testNilRecordedSpeedIsNotDisplayedAsMovingOrZero() {
+        let app = launchApp()
+        startSyntheticReplay(app)
+
+        XCTAssertTrue(app.staticTexts["Running"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Modeled speed: unavailable"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Modeled speed: 0.0 m/s"].exists)
+    }
+
     func testBoundaryConfirmation() {
         let app = launchApp(extraArguments: ["-uitest-fast-gpx"])
         startSyntheticReplay(app)
