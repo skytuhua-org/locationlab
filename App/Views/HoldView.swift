@@ -20,10 +20,6 @@ struct HoldView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if verticalSizeClass != .compact {
-                Text("Choose a coordinate explicitly. The pin is a draft preview, not the phone's actual location.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-
                 MapScreen(
                     selectedCoordinate: model.state.holdCoordinate,
                     secondaryCoordinate: nil,
@@ -98,13 +94,6 @@ struct HoldView: View {
                     }
                     .buttonStyle(.borderless)
                 }
-            }
-
-            if model.state.executionMode == .preview {
-                Text("Preview only: no device location is changed and service acknowledgement is not expected.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("preview-label")
             }
         }
         .onAppear {

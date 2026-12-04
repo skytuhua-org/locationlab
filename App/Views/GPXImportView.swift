@@ -9,7 +9,6 @@ private struct GPXTrackReviewMap: View {
     let trackIdentity: String
 
     @State private var segments: [[Coordinate]] = []
-    @State private var simplified = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -23,15 +22,9 @@ private struct GPXTrackReviewMap: View {
                     accessibilityID: "gpx-review-map"
                 ) { _ in }
             }
-            if simplified {
-                Text("Large track map preview is simplified; replay compilation still uses the complete local data.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
         }
         .task(id: trackIdentity) {
             segments = []
-            simplified = false
             let worker = Task.detached(priority: .userInitiated) { () throws -> [[Coordinate]] in
                 var loaded: [[Coordinate]] = []
                 loaded.reserveCapacity(track.segments.count)
@@ -59,8 +52,6 @@ private struct GPXTrackReviewMap: View {
             }
             guard !Task.isCancelled else { return }
             segments = loaded
-            simplified = loaded.count > MapDisplayLimits.maximumRenderedGPXSegments ||
-                loaded.reduce(0) { $0 + $1.count } > MapDisplayLimits.maximumRenderedGPXPoints
         }
     }
 }
@@ -76,10 +67,6 @@ struct GPXImportView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Import stays local and memory-only in this preview. Files are never uploaded.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-
             HStack {
                 Button("Import GPX File") { importerPresented = true }
                     .buttonStyle(.borderedProminent)
@@ -106,11 +93,6 @@ struct GPXImportView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Imported tracks")
                         .font(.headline)
-                    if document.tracks.count > 1 {
-                        Text("Choose one track; segments are never concatenated automatically.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
                     ForEach(document.tracks.indices, id: \.self) { index in
                         let track = document.tracks[index]
                         Button {
@@ -143,8 +125,6 @@ struct GPXImportView: View {
                     }
 
                     if !document.waypoints.isEmpty {
-                        Text("Waypoints are hold locations only.")
-                            .font(.footnote)
                         ForEach(document.waypoints.indices, id: \.self) { index in
                             Button("Use waypoint \(index + 1) as Hold") {
                                 model.selectWaypoint(index: index)

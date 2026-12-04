@@ -28,6 +28,9 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertTrue(app.buttons["mode-gpx"].exists)
         XCTAssertFalse(app.buttons["stop-session"].exists)
         XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["Choose a coordinate explicitly. The pin is a draft preview, not the phone's actual location."].exists)
+        XCTAssertFalse(app.staticTexts["No physical device state, permissions, network routing, or current-location access is used on launch."].exists)
+        XCTAssertFalse(app.staticTexts["Diagnostics and limitations"].exists)
     }
 
     func testHoldInvalidInputsDisabled() {
@@ -134,7 +137,7 @@ final class LocationLabUITests: XCTestCase {
         let app = launchApp(extraArguments: ["-uitest-traffic-stale"])
 
         XCTAssertTrue(app.staticTexts["traffic-status"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Traffic: stale; last usable estimate retained"].exists)
+        XCTAssertTrue(app.staticTexts["Traffic: stale"].exists)
     }
 
     func testDeniedUnavailableRealMode() {

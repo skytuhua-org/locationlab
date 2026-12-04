@@ -49,7 +49,7 @@ struct PlaybackPanel: View {
                     .foregroundStyle(.secondary)
 
                 if model.state.session.phase == .running || model.state.session.phase == .paused || model.state.session.phase == .awaitingBoundaryConfirmation {
-                    Text("Leg \(model.state.session.legIndex + 1), elapsed \(String(format: "%.0f", model.state.session.legElapsedSeconds)) s. Gaps are not counted as active replay time.")
+                    Text("Leg \(model.state.session.legIndex + 1), elapsed \(String(format: "%.0f", model.state.session.legElapsedSeconds)) s")
                         .font(.caption)
                     if let speed = model.state.session.planned?.modeledSpeedMPS {
                         Text(String(format: "Modeled speed: %.1f m/s", speed))

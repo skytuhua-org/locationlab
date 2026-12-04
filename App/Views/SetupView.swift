@@ -7,9 +7,24 @@ struct SetupView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            modeSelector
-                .padding(.horizontal)
-                .padding(.top, 8)
+            VStack(spacing: 6) {
+                modeSelector
+                compactStatus
+                if model.state.recoveryRestoreRequired {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label("Previous device session unresolved", systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .accessibilityIdentifier("recovery-warning")
+                        Text("Use Restore Actual Location to clear it.")
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.caption)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.horizontal)
+            .padding(.top, 8)
+
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if let error = model.state.errorMessage {
@@ -33,9 +48,6 @@ struct SetupView: View {
                     case .gpx:
                         GPXImportView(model: model)
                     }
-
-                    statusSection
-                    DiagnosticsView(model: model)
                 }
                 .padding()
             }
@@ -44,6 +56,7 @@ struct SetupView: View {
                 .padding([.horizontal, .bottom])
         }
         .navigationTitle("LocationLab")
+        .navigationBarTitleDisplayMode(.inline)
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .active:
@@ -56,58 +69,30 @@ struct SetupView: View {
         }
     }
 
-    private var statusSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            switch model.state.executionMode {
-            case .preview:
-                Label("Preview only", systemImage: "eye")
-                    .font(.headline)
-                    .accessibilityIdentifier("preview-label")
-                Text("No physical device state, permissions, network routing, or current-location access is used on launch.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            case .deviceUnavailable(let reason):
-                Label("Device simulation unavailable", systemImage: "exclamationmark.triangle")
-                    .font(.headline)
-                    .accessibilityIdentifier("device-unavailable-label")
-                Text(reason)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Text("Use preview mode until signed hardware transport and independent observation gates pass.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            case .deviceEnabled:
-                Label("Device simulation enabled", systemImage: "iphone")
-                    .font(.headline)
-                Text("Physical restoration is never assumed without independent observation.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            case .deviceValidation(let consented):
-                Label("Unverified device validation", systemImage: "exclamationmark.shield")
-                    .font(.headline)
-                    .accessibilityIdentifier("device-validation-label")
-                Text(consented ? "Operator consent recorded for this authorized development validation run." : "Explicit operator consent is required before any device operation.")
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
-            }
-
-            if model.state.recoveryRestoreRequired {
-                Label("Previous device session unresolved", systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
-                    .accessibilityIdentifier("recovery-warning")
-                Text("Use Restore Actual Location to clear it. Preview remains synthetic and does not reconcile the device marker.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Label("Device simulation (not verified)", systemImage: "lock.shield")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+    private var compactStatus: some View {
+        HStack(spacing: 8) {
+            executionStatus
+            Spacer(minLength: 8)
+            DiagnosticsView(model: model)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var executionStatus: some View {
+        switch model.state.executionMode {
+        case .preview:
+            Label("Preview only", systemImage: "eye")
+                .accessibilityIdentifier("preview-label")
+        case .deviceUnavailable:
+            Label("Device simulation unavailable", systemImage: "exclamationmark.triangle")
+                .accessibilityIdentifier("device-unavailable-label")
+        case .deviceEnabled:
+            Label("Device simulation enabled", systemImage: "iphone")
+        case .deviceValidation:
+            Label("Unverified device validation", systemImage: "exclamationmark.shield")
+                .accessibilityIdentifier("device-validation-label")
+        }
     }
 
     private var modeSelector: some View {

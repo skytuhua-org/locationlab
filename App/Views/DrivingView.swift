@@ -23,10 +23,6 @@ struct DrivingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Review a synthetic preview route before starting. No road or traffic provider is live in this build.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-
             MapScreen(
                 selectedCoordinate: try? CoordinateTextParser.parse(latitudeText: originLatitude, longitudeText: originLongitude),
                 secondaryCoordinate: try? CoordinateTextParser.parse(latitudeText: destinationLatitude, longitudeText: destinationLongitude),
@@ -83,11 +79,6 @@ struct DrivingView: View {
                         Text(warning)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
-                    }
-                    if !model.state.routeDataIsSynthetic {
-                        Text("Provider route display is disabled until display permission is reviewed.")
-                            .font(.footnote)
-                            .foregroundStyle(.orange)
                     }
                 }
                 .padding()
