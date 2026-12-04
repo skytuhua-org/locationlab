@@ -35,6 +35,24 @@ final class RefreshCoordinatorTests: XCTestCase {
         XCTAssertEqual(counts.replace, expected, file: file, line: line)
     }
 
+    private func settleUntilReplaceCount(_ expected: Int, session: FakeSession, file: StaticString = #filePath, line: UInt = #line) async {
+        for _ in 0..<1_000 {
+            let counts = await session.invocationCounts()
+            if counts.replace == expected { return }
+            await Task.yield()
+        }
+        await assertReplaceCount(expected, session: session, file: file, line: line)
+    }
+
+    private func settleUntilClockDeadline(_ expected: UInt64, clock: ManualMonotonicClock, file: StaticString = #filePath, line: UInt = #line) async {
+        for _ in 0..<1_000 {
+            if await clock.pendingDeadline() == expected { return }
+            await Task.yield()
+        }
+        let actual = await clock.pendingDeadline()
+        XCTAssertEqual(actual, Optional(expected), file: file, line: line)
+    }
+
     func testNoRefreshBefore120Seconds() async {
         let (_, routing, _, clock, coordinator, route, request) = await makeRunningFixture()
         start(coordinator, route: route, request: request)
@@ -45,14 +63,19 @@ final class RefreshCoordinatorTests: XCTestCase {
     }
 
     func testThirtyScheduledRefreshesInOneHour() async {
-        let (_, routing, _, clock, coordinator, route, request) = await makeRunningFixture()
+        let (session, routing, _, clock, coordinator, route, request) = await makeRunningFixture()
         for _ in 0..<30 { await routing.pushResponse(.success(route)) }
         start(coordinator, route: route, request: request)
         await settle()
-        for _ in 0..<30 {
+        let intervalNanoseconds: UInt64 = 120_000_000_000
+        await settleUntilClockDeadline(intervalNanoseconds, clock: clock)
+        for iteration in 1...30 {
             await clock.advance(by: 120)
-            await settle()
+            if iteration < 30 {
+                await settleUntilClockDeadline(UInt64(iteration + 1) * intervalNanoseconds, clock: clock)
+            }
         }
+        await settleUntilReplaceCount(30, session: session)
         await assertRequestCount(30, routing: routing)
     }
 
