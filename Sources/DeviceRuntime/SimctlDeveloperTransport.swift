@@ -95,6 +95,11 @@ public struct ProcessSimctlCommandRunner: SimctlCommandRunning {
                     try? await Task.sleep(nanoseconds: 2_500_000_000)
                     if process.isRunning { process.terminate() }
                 }
+                if Task.isCancelled {
+                    watchdog.cancel()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
                 do {
                     try process.run()
                 } catch {
@@ -103,7 +108,7 @@ public struct ProcessSimctlCommandRunner: SimctlCommandRunning {
                 }
             }
         } onCancel: {
-            process.terminate()
+            if process.isRunning { process.terminate() }
         }
     }
 }
