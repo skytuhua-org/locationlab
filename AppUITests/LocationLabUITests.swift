@@ -9,8 +9,11 @@ final class LocationLabUITests: XCTestCase {
         return app
     }
 
-    private func typeText(_ text: String, into field: XCUIElement) {
+    private func typeText(_ text: String, into field: XCUIElement, in app: XCUIApplication) {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !field.isHittable {
+            app.swipeUp()
+        }
         let hittable = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "hittable == true"),
             object: field
@@ -21,8 +24,8 @@ final class LocationLabUITests: XCTestCase {
     }
 
     private func enterHoldCoordinate(_ app: XCUIApplication, latitude: String = "37", longitude: String = "-122") {
-        typeText(latitude, into: app.textFields["latitude-input"])
-        typeText(longitude, into: app.textFields["longitude-input"])
+        typeText(latitude, into: app.textFields["latitude-input"], in: app)
+        typeText(longitude, into: app.textFields["longitude-input"], in: app)
     }
 
     func testInitialInactiveNoPermission() {
@@ -122,10 +125,10 @@ final class LocationLabUITests: XCTestCase {
     func testRoutePreviewRequiresConfirm() {
         let app = launchApp()
         app.buttons["mode-drive"].tap()
-        typeText("37", into: app.textFields["origin-latitude-input"])
-        typeText("-122", into: app.textFields["origin-longitude-input"])
-        typeText("37.001", into: app.textFields["destination-latitude-input"])
-        typeText("-122", into: app.textFields["destination-longitude-input"])
+        typeText("37", into: app.textFields["origin-latitude-input"], in: app)
+        typeText("-122", into: app.textFields["origin-longitude-input"], in: app)
+        typeText("37.001", into: app.textFields["destination-latitude-input"], in: app)
+        typeText("-122", into: app.textFields["destination-longitude-input"], in: app)
 
         app.buttons["calculate-route"].tap()
         XCTAssertTrue(app.staticTexts["Synthetic route preview"].waitForExistence(timeout: 5))
@@ -160,7 +163,7 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         XCTAssertTrue(submit.exists)
         XCTAssertFalse(submit.isEnabled)
-        typeText("Synthetic test place", into: input)
+        typeText("Synthetic test place", into: input, in: app)
         XCTAssertTrue(submit.isEnabled)
         XCTAssertTrue(app.staticTexts["preview-label"].exists)
     }
@@ -198,9 +201,9 @@ final class LocationLabUITests: XCTestCase {
         let start = app.buttons["start-replay"]
         XCTAssertTrue(start.waitForExistence(timeout: 5))
 
-        typeText("abc", into: app.textFields["generated-speed-input"])
+        typeText("abc", into: app.textFields["generated-speed-input"], in: app)
         XCTAssertFalse(app.buttons["compile-generated-gpx"].isEnabled)
-        typeText("abc", into: app.textFields["playback-rate-input"])
+        typeText("abc", into: app.textFields["playback-rate-input"], in: app)
         XCTAssertFalse(start.isEnabled)
     }
 
