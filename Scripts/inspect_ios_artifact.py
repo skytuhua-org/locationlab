@@ -86,15 +86,15 @@ def inspect_artifact(path, project_file, target, require_iphone_only=False, requ
     errors = []
     warnings = []
     if not os.path.isdir(path):
-        return 1, [], [f"artifact directory does not exist: {path}"]
+        return 1, [], [f"artifact directory does not exist: {path}"], []
     info_path = os.path.join(path, "Info.plist")
     if not os.path.isfile(info_path):
-        return 1, [], [f"Info.plist missing in {path}"]
+        return 1, [], [f"Info.plist missing in {path}"], []
     try:
         with open(info_path, "rb") as handle:
             info = plistlib.load(handle)
     except (OSError, plistlib.InvalidFileException) as error:
-        return 1, [], [f"cannot parse Info.plist: {error}"]
+        return 1, [], [f"cannot parse Info.plist: {error}"], []
 
     metadata = project_metadata(project_file) if project_file else {
         "marketing_version": None,
@@ -229,6 +229,13 @@ targets:
         status, fields, errors, _warnings = inspect_artifact(app, project, "LocationLab")
         assert status == 0, errors
         assert dict(fields)["bundle_identifier"] == "org.example.app"
+        missing_status, missing_fields, missing_errors, missing_warnings = inspect_artifact(
+            os.path.join(directory, "Missing.app"), project, "LocationLab"
+        )
+        assert missing_status == 1
+        assert missing_fields == []
+        assert len(missing_errors) == 1
+        assert missing_warnings == []
     print("inspect_ios_artifact self-test passed")
 
 

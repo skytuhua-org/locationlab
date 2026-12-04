@@ -41,8 +41,11 @@ Validated implementation/integration commit: `4eccd7d66059d79e30432577378922bb99
 | Merged-revision `BUILD_CONFIGURATION=Release Scripts/build-ios.sh` on `4eccd7d66059d79e30432577378922bb99d7241a` | PASS | both targets built unsigned; both artifact inspections ended `ARTIFACT_INSPECT_OK` with the known device-family warning |
 | Pre-merge `Scripts/test-ios-ci.sh` | PASS | temporary dedicated simulator created, serialized UI tests executed, `XCTEST_COUNT_OK label=integrated simulator UI XCTest executed=10 failures=0`; temporary simulator was absent from `simctl` afterward |
 | Merged-revision `Scripts/test-ios-ci.sh` on `4eccd7d66059d79e30432577378922bb99d7241a` | PASS | temporary dedicated iPhone 18 Pro/iOS 27.0 simulator; serialized UI tests `XCTEST_COUNT_OK label=integrated simulator UI XCTest executed=10 failures=0`; result bundle `.build/test-results/locationlab-ui.PiCQgB/LocationLabUI.xcresult` |
+| Maintainer artifact-helper error-path repair | PASS | missing-artifact inspection now returns structured errors rather than crashing; self-test covers the regression |
+| Maintainer deterministic splice-test repair/full package suite | PASS | `Scripts/test.sh` passed 265/265 XCTest after replacing scheduler-count polling with time advancement while clock reads are paused |
+| Maintainer post-#19 Debug/Release unsigned builds | PASS | both targets built in both configurations; four artifact inspections ended `ARTIFACT_INSPECT_OK` |
+| Maintainer strict iPhone-only artifact inspection after #19 | PASS | Release `UIDeviceFamily` is `[1]` for LocationLab and LocationObserver |
 | Release artifact strict distribution-signing inspection | EXPECTED REJECTION | unsigned/adhoc simulator app has no distribution team; not a signed candidate |
-| Release artifact strict iPhone-only inspection | EXPECTED REJECTION | generated `UIDeviceFamily` is `[1, 2]`; shared `project.yml` coordination documented in `docs/RELEASE-ENGINEERING.md` |
 
 No test was removed, skipped, quarantined or converted to a tautology. The `swift test` output also contains a Swift Testing line reporting zero tests because the package currently uses XCTest; the release helper validates the nonzero XCTest aggregate rather than treating that zero-count line as failure or success evidence.
 
@@ -57,7 +60,7 @@ Both Debug and Release inspections produced the same relevant metadata:
 
 The bundle identifiers are unique. Version/build match `project.yml`. These are unsigned simulator `.app` bundles, not IPAs, not signed release candidates and not distribution evidence.
 
-Shared metadata issue: generated app `UIDeviceFamily` is `[1, 2]` even though the project base setting is `TARGETED_DEVICE_FAMILY: '1'`. Launch D did not edit shared `project.yml`; the exact proposed maintainer correction and validation requirement are documented in [release engineering](../RELEASE-ENGINEERING.md#8-shared-file-coordination-currently-required). This blocks an iPhone-only public metadata claim until maintainer resolution or explicit owner acceptance of iPad support.
+Generated app `UIDeviceFamily` is now `[1]` for both app targets after maintainer PR #19 added explicit target-level iPhone-only metadata. Strict unsigned-artifact inspection passes for Debug and Release simulator bundles. This is metadata validation only, not distribution evidence.
 
 Static release-scope review: no `.entitlements` or `PrivacyInfo.xcprivacy` files are present; `project.yml`, `App`, `Observer` and `Sources` contain no `UIBackgroundModes` or `com.apple.developer` entries. The only location usage string is the observer's when-in-use explanation. UI-test-only arguments and the unknown-clear fake are inside `#if DEBUG` in `App/PreviewComposition.swift`; Release artifact inspection reported zero entitlements XML bytes. This is a preliminary unsigned-bundle review, not a signed-archive or Xcode privacy-report certification.
 
@@ -75,7 +78,7 @@ Conclusion: distribution eligibility is **not established**. No channel has been
 
 | Gate | Status for this revision | Evidence/gap |
 |---|---|---|
-| G0 baseline | PARTIAL | 265/265 XCTest passed on merged local revision and first PR CI passed, but one intermittent existing `DrivingSpliceTests` wait-fixture failure was observed on the pre-merge evidence commit; A/maintainer must make the test deterministic before candidate certification. Branch protection observed as protected, exact rules unreadable with available permission |
+| G0 baseline | PASS offline regression only | 265/265 XCTest passed after the maintainer made the splice expiry test deterministic; branch protection observed as protected, exact rules unreadable with available permission |
 | G1 GPX core | PASS offline regression only | Included in 265/265 merged package XCTest run; no private GPX used |
 | G2 drive core | PASS offline regression only | Included in 265/265 merged package XCTest run; synthetic fixture only |
 | G3 runtime core | PASS offline regression only | Included in 265/265 merged package XCTest run; fake/preview transport only |
@@ -94,9 +97,7 @@ Conclusion: distribution eligibility is **not established**. No channel has been
 5. **Product assets/support/privacy disclosures: BLOCKED on owner.** Product icon/screenshots, accurate public description, support/privacy URLs, data disclosures, review notes and age-rating answers cannot be fabricated.
 6. **Native transport and entitlements: BLOCKED on A/maintainer/owner.** No approved transport, dependency, entitlement or physical evidence exists.
 7. **Live routing/provider rights: BLOCKED on B/owner.** No approved provider terms, restricted credential, budget or regional validation exists.
-8. **iPhone-only generated metadata: BLOCKED on maintainer shared-file review.** Exact `project.yml` diff proposed in release-engineering documentation; D did not edit shared configuration.
-9. **Intermittent runtime splice test fixture: BLOCKED on A/maintainer for certification.** One exact-commit full-suite run failed `testExpiredDuringSpliceConstructionRejected` at its wait-fixture assertion; targeted and repeated full reruns passed. Launch D did not edit A-owned runtime tests. The deterministic-test correction must be reviewed before any release candidate certification.
-10. **XcodeGen reproducibility limitation: PARTIAL.** Version is recorded (2.49.0 locally and in CI logs), but Homebrew CI installation is not hash-pinned. Exact reproduction requires installing the recorded version manually.
+8. **XcodeGen reproducibility limitation: PARTIAL.** Version is recorded (2.49.0 locally and in CI logs), but Homebrew CI installation is not hash-pinned. Exact reproduction requires installing the recorded version manually.
 
 ## CI evidence
 
