@@ -63,6 +63,7 @@ public actor SessionRunner: SessionControlling {
     private var pauseInProgress = false
     private var activeStopTask: Task<StopOutcome, Never>?
     private var lastStopOutcome: StopOutcome?
+    private var healthTask: Task<Void, Never>?
     private var recoveryRequired: Bool
 
     public init(clock: any MonotonicClock, backend: any LocationBackend) {
@@ -291,6 +292,8 @@ public actor SessionRunner: SessionControlling {
         channelQuarantined = false
         isPreviewOnly = false
         stopOutcome = nil
+        healthTask?.cancel()
+        healthTask = nil
         pendingWrite = nil
         activeWrite = nil
         nextSequence = 0
@@ -329,6 +332,7 @@ public actor SessionRunner: SessionControlling {
             if sessionTimeline == nil {
                 phase = .holding
                 message = "Coordinate is held by the active service session."
+                await startHealthMonitor(generation: sessionGeneration)
                 return
             }
 
@@ -342,6 +346,7 @@ public actor SessionRunner: SessionControlling {
                 phase = .running
                 message = nil
                 startProducer(generation: sessionGeneration, origin: now)
+                await startHealthMonitor(generation: sessionGeneration)
             }
         } catch {
             if isTimeoutOrInconsistent(error) {
@@ -527,12 +532,14 @@ public actor SessionRunner: SessionControlling {
     }
 
     private func handleWriteFailure(_ write: ActiveWrite, error: Error) {
-        guard activeWrite?.token == write.token, generation == write.generation else { return }
+        guard activeWrite?.token == write.token else { return }
         activeWrite = nil
         if isTimeoutOrInconsistent(error) {
+            // A timed-out write may still reach the service after this process stops waiting.
+            // Preserve that fact for cleanup even when stop has already invalidated the generation.
             channelQuarantined = true
         }
-        guard phase != .stopping else { return }
+        guard generation == write.generation, phase != .stopping else { return }
         markUnknown(message: "A location write did not reach a trustworthy outcome.")
     }
 
@@ -592,6 +599,8 @@ public actor SessionRunner: SessionControlling {
         producerActive = false
         pendingWrite = nil
         writerTask?.cancel()
+        healthTask?.cancel()
+        healthTask = nil
     }
 
     private func finishStop() async -> StopOutcome {
@@ -680,6 +689,32 @@ public actor SessionRunner: SessionControlling {
         }
         activeStopTask = nil
         return finalOutcome
+    }
+
+    private func startHealthMonitor(generation sessionGeneration: UInt64) async {
+        healthTask?.cancel()
+        guard let reporting = backend as? any BackendHealthReporting else { return }
+        let stream = await reporting.healthEvents()
+        guard generation == sessionGeneration else { return }
+        healthTask = Task {
+            for await event in stream {
+                self.handleHealthEvent(event, generation: sessionGeneration)
+                return
+            }
+        }
+    }
+
+    private func handleHealthEvent(_ event: BackendHealthEvent, generation sessionGeneration: UInt64) {
+        guard generation == sessionGeneration else { return }
+        switch phase {
+        case .preparing, .holding, .running, .paused, .awaitingBoundaryConfirmation, .reconnecting:
+            channelQuarantined = true
+            markUnknown(message: event == .connectionLost
+                ? "The backend connection was lost."
+                : "The backend reported uncertain state.")
+        case .idle, .stopping, .stopped, .unknown:
+            return
+        }
     }
 
     private func recordAccepted(frame: PlaybackFrame, sequence: UInt64) {

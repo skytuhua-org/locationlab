@@ -1,5 +1,6 @@
 import Foundation
 import LocationContracts
+import DeviceRuntime
 
 enum RecordingBackendFailure: Error, Equatable, Sendable {
     case prepareFailed
@@ -10,6 +11,7 @@ enum RecordingBackendFailure: Error, Equatable, Sendable {
 enum PrepareBehavior: Sendable {
     case succeed
     case fail(RecordingBackendFailure)
+    case manual
 }
 
 enum SetBehavior: Sendable {
@@ -17,6 +19,7 @@ enum SetBehavior: Sendable {
     case wrongSequence
     case fail(RecordingBackendFailure)
     case manual
+    case manualIgnoringCancellation
 }
 
 enum ClearBehavior: Sendable {
@@ -26,7 +29,7 @@ enum ClearBehavior: Sendable {
 }
 
 /// Controllable test backend. It records ordering and supports deterministic delayed/manual completion.
-actor RecordingBackend: LocationBackend {
+actor RecordingBackend: LocationBackend, BackendHealthReporting {
     enum Call: Equatable, Sendable {
         case prepare
         case set(sequence: UInt64, coordinate: Coordinate)
@@ -45,6 +48,11 @@ actor RecordingBackend: LocationBackend {
         let box: CancellationContinuationBox<StopOutcome>
     }
 
+    private struct PendingPrepare {
+        let id: UUID
+        let box: CancellationContinuationBox<BackendCapabilities>
+    }
+
     private var recordedCalls: [Call] = []
     private var capabilities = BackendCapabilities(canSetCoordinate: true, isPreviewOnly: false)
     private var prepareBehavior: PrepareBehavior = .succeed
@@ -56,8 +64,10 @@ actor RecordingBackend: LocationBackend {
     private var clearDelayNanoseconds: UInt64 = 0
     private var pendingSets: [PendingSet] = []
     private var pendingClears: [PendingClear] = []
+    private var pendingPrepares: [PendingPrepare] = []
     private var inFlightWrites = 0
     private var maximumWrites = 0
+    private var healthContinuation: AsyncStream<BackendHealthEvent>.Continuation?
 
     init(clock: ManualClock? = nil) {
         operationClock = clock
@@ -87,6 +97,22 @@ actor RecordingBackend: LocationBackend {
             return capabilities
         case .fail(let error):
             throw error
+        case .manual:
+            let id = UUID()
+            let box = CancellationContinuationBox<BackendCapabilities>()
+            return try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<BackendCapabilities, Error>) in
+                    switch box.register(continuation) {
+                    case .waiting:
+                        enqueuePrepare(id: id, box: box)
+                    case .alreadyCancelled:
+                        continuation.resume(throwing: CancellationError())
+                    }
+                }
+            } onCancel: {
+                box.cancel()
+                Task { await self.removePendingPrepare(id: id) }
+            }
         }
     }
 
@@ -120,6 +146,15 @@ actor RecordingBackend: LocationBackend {
                 box.cancel()
                 Task { await self.removePendingSet(id: id) }
             }
+        case .manualIgnoringCancellation:
+            let box = CancellationContinuationBox<EmissionReceipt>()
+            return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<EmissionReceipt, Error>) in
+                if box.register(continuation) == .waiting {
+                    enqueueSet(id: UUID(), sequence: sequence, box: box)
+                } else {
+                    continuation.resume(throwing: CancellationError())
+                }
+            }
         }
     }
 
@@ -152,6 +187,20 @@ actor RecordingBackend: LocationBackend {
 
     func disconnect() async {
         recordedCalls.append(.disconnect)
+    }
+
+    func healthEvents() async -> AsyncStream<BackendHealthEvent> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            healthContinuation = continuation
+        }
+    }
+
+    func emitHealthEvent(_ event: BackendHealthEvent) {
+        healthContinuation?.yield(event)
+    }
+
+    private func storeHealthContinuation(_ continuation: AsyncStream<BackendHealthEvent>.Continuation) {
+        healthContinuation = continuation
     }
 
     func calls() -> [Call] {
@@ -200,6 +249,32 @@ actor RecordingBackend: LocationBackend {
 
     func pendingClearCount() -> Int {
         pendingClears.count
+    }
+
+    func pendingPrepareCount() -> Int {
+        pendingPrepares.count
+    }
+
+    func completeNextPrepare() -> Bool {
+        while !pendingPrepares.isEmpty {
+            let pending = pendingPrepares.removeFirst()
+            if !pending.box.isFinished {
+                pending.box.succeed(capabilities)
+                return true
+            }
+        }
+        return false
+    }
+
+    func failNextPrepare() -> Bool {
+        while !pendingPrepares.isEmpty {
+            let pending = pendingPrepares.removeFirst()
+            if !pending.box.isFinished {
+                pending.box.fail(RecordingBackendFailure.prepareFailed)
+                return true
+            }
+        }
+        return false
     }
 
     func completeNextSet(serviceAcknowledged: Bool = true) -> Bool {
@@ -253,6 +328,12 @@ actor RecordingBackend: LocationBackend {
         try await operationClock.sleep(untilNanoseconds: deadline)
     }
 
+    private func enqueuePrepare(id: UUID, box: CancellationContinuationBox<BackendCapabilities>) {
+        if !box.isCancelled {
+            pendingPrepares.append(PendingPrepare(id: id, box: box))
+        }
+    }
+
     private func enqueueSet(id: UUID, sequence: UInt64, box: CancellationContinuationBox<EmissionReceipt>) {
         if !box.isCancelled {
             pendingSets.append(PendingSet(id: id, sequence: sequence, box: box))
@@ -263,6 +344,10 @@ actor RecordingBackend: LocationBackend {
         if !box.isCancelled {
             pendingClears.append(PendingClear(id: id, box: box))
         }
+    }
+
+    private func removePendingPrepare(id: UUID) {
+        pendingPrepares.removeAll { $0.id == id }
     }
 
     private func removePendingSet(id: UUID) {

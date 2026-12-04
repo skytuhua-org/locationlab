@@ -86,3 +86,23 @@ func advanceAndSettle(clock: ManualClock, nanoseconds: UInt64) async throws {
 func snapshotIsPhase(_ runner: SessionRunner, _ phase: SessionPhase) async -> Bool {
     await runner.snapshot().phase == phase
 }
+
+func assertBackendSetCount(_ backend: RecordingBackend, _ expected: Int, file: StaticString = #filePath, line: UInt = #line) async {
+    let value = await backend.setCallCount()
+    XCTAssertEqual(value, expected, file: file, line: line)
+}
+
+func assertBackendClearCount(_ backend: RecordingBackend, _ expected: Int, file: StaticString = #filePath, line: UInt = #line) async {
+    let value = await backend.clearCallCount()
+    XCTAssertEqual(value, expected, file: file, line: line)
+}
+
+func assertBackendPrepareCount(_ backend: RecordingBackend, _ expected: Int, file: StaticString = #filePath, line: UInt = #line) async {
+    let value = await backend.prepareCallCount()
+    XCTAssertEqual(value, expected, file: file, line: line)
+}
+
+func assertBackendDisconnectCount(_ backend: RecordingBackend, _ expected: Int, file: StaticString = #filePath, line: UInt = #line) async {
+    let value = await backend.disconnectCallCount()
+    XCTAssertEqual(value, expected, file: file, line: line)
+}
