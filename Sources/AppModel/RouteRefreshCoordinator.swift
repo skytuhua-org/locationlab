@@ -3,20 +3,6 @@ import Observation
 import LocationContracts
 
 
-public struct SystemMonotonicClock: MonotonicClock {
-    public init() {}
-
-    public func nowNanoseconds() async -> UInt64 {
-        UInt64(DispatchTime.now().uptimeNanoseconds)
-    }
-
-    public func sleep(untilNanoseconds deadline: UInt64) async throws {
-        let now = DispatchTime.now().uptimeNanoseconds
-        guard deadline > now else { return }
-        try await Task.sleep(nanoseconds: deadline - now)
-    }
-}
-
 public enum RouteRefreshStatus: Equatable, Sendable {
     case inactive
     case scheduled

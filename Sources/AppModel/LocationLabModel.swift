@@ -418,6 +418,18 @@ public final class LocationLabModel {
         }
     }
 
+
+    public func sceneDidBecomeInactive() {
+        refreshCoordinator?.pause()
+    }
+
+    public func sceneDidBecomeActive() async {
+        await refreshSnapshot()
+        if state.activeSessionKind == .driving, state.session.phase == .running {
+            refreshCoordinator?.resume()
+        }
+    }
+
     public func pause() async {
         refreshCoordinator?.pause()
         await dependencies.session.pause()

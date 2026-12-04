@@ -2,6 +2,7 @@ import SwiftUI
 import AppModel
 
 struct SetupView: View {
+    @Environment(\.scenePhase) private var scenePhase
     let model: LocationLabModel
 
     var body: some View {
@@ -35,6 +36,16 @@ struct SetupView: View {
                 .padding([.horizontal, .bottom])
         }
         .navigationTitle("LocationLab")
+        .onChange(of: scenePhase) { _, newPhase in
+            switch newPhase {
+            case .active:
+                Task { await model.sceneDidBecomeActive() }
+            case .inactive, .background:
+                model.sceneDidBecomeInactive()
+            @unknown default:
+                model.sceneDidBecomeInactive()
+            }
+        }
     }
 
     private var statusSection: some View {
