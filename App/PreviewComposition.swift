@@ -135,20 +135,12 @@ enum PreviewComposition {
         """.utf8)
     }
 
-    @MainActor static func makeModel(arguments: [String] = ProcessInfo.processInfo.arguments) -> LocationLabModel {
-        let backend: any LocationBackend
-        let testArguments: [String]
-        #if DEBUG
-        testArguments = arguments.contains("-uitest-preview") ? arguments : []
-        backend = testArguments.contains("-uitest-unknown-stop") ? UnknownStopPreviewBackend() : PreviewBackend()
-        #else
-        testArguments = []
-        backend = PreviewBackend()
-        #endif
+    @MainActor private static func makeComposedModel(
+        backend: any LocationBackend,
+        executionMode: ExecutionMode,
+        initialTrafficPresentation: TrafficPresentation
+    ) -> LocationLabModel {
         let clock = ContinuousMonotonicClock()
-        let executionMode: ExecutionMode = testArguments.contains("-uitest-device-unavailable")
-            ? .deviceUnavailable(reason: "Device simulation is not verified on this build")
-            : .preview
         let markerStore = recoveryMarkerStore
         let dependencies = AppDependencies(
             importer: GPXImporter(),
@@ -157,18 +149,39 @@ enum PreviewComposition {
             routing: PreviewRoutingProvider(),
             session: makeSessionController(backend: backend, clock: clock, executionMode: executionMode, markerStore: markerStore)
         )
-        let model = LocationLabModel(
+        return LocationLabModel(
             dependencies: dependencies,
             executionMode: executionMode,
             routingEnabled: true,
             routingIsSynthetic: true,
-            initialTrafficPresentation: testArguments.contains("-uitest-traffic-stale") ? .stale : .unavailable,
+            initialTrafficPresentation: initialTrafficPresentation,
             refreshClock: clock,
             recoveryStore: markerStore
+        )
+    }
+
+    @MainActor static func makeModel(arguments: [String] = ProcessInfo.processInfo.arguments) -> LocationLabModel {
+        #if DEBUG
+        let testArguments = arguments.contains("-uitest-preview") ? arguments : []
+        let backend: any LocationBackend = testArguments.contains("-uitest-unknown-stop") ? UnknownStopPreviewBackend() : PreviewBackend()
+        let executionMode: ExecutionMode = testArguments.contains("-uitest-device-unavailable")
+            ? .deviceUnavailable(reason: "Device simulation is not verified on this build")
+            : .preview
+        let model = makeComposedModel(
+            backend: backend,
+            executionMode: executionMode,
+            initialTrafficPresentation: testArguments.contains("-uitest-traffic-stale") ? .stale : .unavailable
         )
         if testArguments.contains("-uitest-prefill-hold") {
             try? model.setHoldCoordinate(latitudeText: "37", longitudeText: "-122")
         }
         return model
+        #else
+        return makeComposedModel(
+            backend: PreviewBackend(),
+            executionMode: .preview,
+            initialTrafficPresentation: .unavailable
+        )
+        #endif
     }
 }

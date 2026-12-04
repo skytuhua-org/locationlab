@@ -82,7 +82,7 @@ def run_text(command):
     return completed.returncode, completed.stdout, completed.stderr
 
 
-def inspect_artifact(path, project_file, target, require_iphone_only=False, require_distribution_signature=False):
+def inspect_artifact(path, project_file, target, require_iphone_only=False, require_distribution_signature=False, forbid_debug_hooks=False):
     errors = []
     warnings = []
     if not os.path.isdir(path):
@@ -146,6 +146,16 @@ def inspect_artifact(path, project_file, target, require_iphone_only=False, requ
             if code == 0:
                 architectures = stdout.strip()
 
+    debug_hook_marker_count = 0
+    if forbid_debug_hooks and executable and os.path.isfile(executable):
+        code, stdout, stderr = run_text(["strings", executable])
+        if code != 0:
+            errors.append(f"cannot inspect binary for debug hooks: {stderr.strip() or 'strings failed'}")
+        else:
+            debug_hook_marker_count = stdout.count("-uitest-")
+            if debug_hook_marker_count:
+                errors.append("release artifact contains UI-test/debug hook activation markers")
+
     signature = "unknown"
     team_identifier = "unknown"
     _code, stdout, stderr = run_text(["codesign", "-dv", path])
@@ -184,6 +194,7 @@ def inspect_artifact(path, project_file, target, require_iphone_only=False, requ
         ("team_identifier", team_identifier),
         ("entitlements_xml_bytes", str(entitlement_bytes)),
         ("privacy_manifest_count", str(privacy_count)),
+        ("debug_hook_marker_count", str(debug_hook_marker_count)),
     ]
     if entitlement_stderr.strip() and "Executable=" not in entitlement_stderr:
         warnings.append("codesign entitlement inspection emitted unexpected output")
@@ -226,9 +237,16 @@ targets:
         with open(executable, "w", encoding="utf-8") as handle:
             handle.write("#!/bin/sh\n")
         os.chmod(executable, 0o755)
-        status, fields, errors, _warnings = inspect_artifact(app, project, "LocationLab")
+        status, fields, errors, _warnings = inspect_artifact(app, project, "LocationLab", forbid_debug_hooks=True)
         assert status == 0, errors
         assert dict(fields)["bundle_identifier"] == "org.example.app"
+        with open(executable, "a", encoding="utf-8") as handle:
+            handle.write("\n# -uitest-device-unavailable\n")
+        hook_status, _hook_fields, hook_errors, _hook_warnings = inspect_artifact(
+            app, project, "LocationLab", forbid_debug_hooks=True
+        )
+        assert hook_status == 1
+        assert any("debug hook" in error for error in hook_errors)
         missing_status, missing_fields, missing_errors, missing_warnings = inspect_artifact(
             os.path.join(directory, "Missing.app"), project, "LocationLab"
         )
@@ -247,6 +265,7 @@ def main(argv=None):
     parser.add_argument("--check-project", metavar="PROJECT_YML", help="only validate project metadata")
     parser.add_argument("--require-iphone-only", action="store_true")
     parser.add_argument("--require-distribution-signature", action="store_true")
+    parser.add_argument("--forbid-debug-hooks", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args(argv)
 
@@ -264,6 +283,7 @@ def main(argv=None):
         args.target,
         require_iphone_only=args.require_iphone_only,
         require_distribution_signature=args.require_distribution_signature,
+        forbid_debug_hooks=args.forbid_debug_hooks,
     )
     for key, value in fields:
         print(f"{key}={value}")
