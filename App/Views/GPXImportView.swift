@@ -116,7 +116,7 @@ struct GPXImportView: View {
                             Task { await model.compileGPX(mode: .constantSpeed(metersPerSecond: speed), gapPolicy: .pauseAtBoundary) }
                         }
                         .buttonStyle(.bordered)
-                        .disabled(model.state.selectedGPXTrackIndex == nil || model.state.isCompilingGPX)
+                        .disabled(model.state.selectedGPXTrackIndex == nil || model.state.isCompilingGPX || Double(constantSpeedText) == nil)
                         .accessibilityIdentifier("compile-generated-gpx")
                     }
                 }
@@ -134,7 +134,7 @@ struct GPXImportView: View {
                             Task { await model.startGPX(playbackRate: rate) }
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(!model.state.canRequestNewSession)
+                        .disabled(!model.state.canRequestNewSession || Double(playbackRateText) == nil)
                         .accessibilityIdentifier("start-replay")
                     }
                 }
