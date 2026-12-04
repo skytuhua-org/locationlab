@@ -13,7 +13,8 @@ Validation machine: macOS, Apple Swift 6.3.3, `arm64-apple-macosx26.0`
 - `8c98a33` — preview and bounded device-service adapter interface.
 - `f0aebd1` — independent observer app and bounded local recorder.
 - `d6c858b` — task reference-cycle cleanup.
-- Current HEAD — writer drain-before-cancel reliability fix.
+- `341be11` — writer drain-before-cancel reliability fix.
+- `b5da39c` — bounded-operation cancellation races preserve operation outcomes and monotonic deadlines.
 
 ## Actual validation commands and results
 
@@ -22,7 +23,7 @@ Validation machine: macOS, Apple Swift 6.3.3, `arm64-apple-macosx26.0`
 - `swift test --filter SessionFailureTests`: PASS, 24 tests.
 - `swift test --filter DrivingSpliceTests`: PASS, 13 tests.
 - `swift test --filter DeviceServiceBackendTests`: PASS, 10 tests.
-- `Scripts/test.sh`: PASS, 75 tests, 0 failures (latest full run: 7.808 s test execution).
+- `Scripts/test.sh`: PASS, 75 tests, 0 failures (latest full run at `b5da39c`: 5.577 s test execution).
 - Ten consecutive runs of `swift test --filter 'SessionFailureTests|DrivingSpliceTests|DeviceServiceBackendTests'`: 10 PASS, 0 failures.
 - `git diff --check`: PASS.
 - `Scripts/build-ios.sh`: PASS for both `LocationLab` and `LocationObserver`, Debug iOS Simulator, `CODE_SIGNING_ALLOWED=NO`.
