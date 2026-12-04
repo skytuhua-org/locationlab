@@ -49,6 +49,15 @@ targets:
     dependencies:
       - package: LocationLabPackages
         product: LocationContracts
+  LocationLabPlatformTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [AppPlatformTests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.skytuhua.locationlab.platformtests
+    dependencies:
+      - target: LocationLab
   LocationLabUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -64,8 +73,9 @@ schemes:
       targets:
         LocationLab: all
         LocationLabUITests: [test]
+        LocationLabPlatformTests: [test]
     test:
-      targets: [LocationLabUITests]
+      targets: [LocationLabUITests, LocationLabPlatformTests]
   LocationObserver:
     build:
       targets:

@@ -9,7 +9,6 @@ struct SetupView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    statusSection
                     modeSelector
                     if let error = model.state.errorMessage {
                         Text(error)
@@ -33,6 +32,7 @@ struct SetupView: View {
                         GPXImportView(model: model)
                     }
 
+                    statusSection
                     DiagnosticsView(model: model)
                 }
                 .padding()

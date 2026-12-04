@@ -2,7 +2,7 @@ import Foundation
 import LocationContracts
 
 /// Stores only the presence of an unreconciled real-device session. It stores no coordinates.
-public struct RecoveryMarkerStore: Sendable {
+public struct RecoveryMarkerFileStore: Sendable {
     public let fileURL: URL
 
     public init(fileURL: URL) {
@@ -16,7 +16,7 @@ public struct RecoveryMarkerStore: Sendable {
     public func mark() throws {
         let directory = fileURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try Data([1]).write(to: fileURL, options: .atomic)
+        try Data("true".utf8).write(to: fileURL, options: .atomic)
     }
 
     public func clear() throws {
@@ -30,9 +30,9 @@ public struct RecoveryMarkerStore: Sendable {
 /// RecoveryClearingSession clears it only after a non-unknown final stop outcome. Never wrap a preview backend.
 public actor RecoveryMarkingBackend: LocationBackend {
     private let backend: any LocationBackend
-    private let markerStore: RecoveryMarkerStore
+    private let markerStore: RecoveryMarkerFileStore
 
-    public init(backend: any LocationBackend, markerStore: RecoveryMarkerStore) {
+    public init(backend: any LocationBackend, markerStore: RecoveryMarkerFileStore) {
         self.backend = backend
         self.markerStore = markerStore
     }
@@ -62,9 +62,9 @@ public actor RecoveryMarkingBackend: LocationBackend {
 /// the next launch simply requires recovery again.
 public actor RecoveryClearingSession: SessionControlling {
     private let session: any SessionControlling
-    private let markerStore: RecoveryMarkerStore
+    private let markerStore: RecoveryMarkerFileStore
 
-    public init(session: any SessionControlling, markerStore: RecoveryMarkerStore) {
+    public init(session: any SessionControlling, markerStore: RecoveryMarkerFileStore) {
         self.session = session
         self.markerStore = markerStore
     }
@@ -84,7 +84,7 @@ public actor RecoveryClearingSession: SessionControlling {
 
     public func stopAndClear() async -> StopOutcome {
         let outcome = await session.stopAndClear()
-        if outcome != .unknown {
+        if outcome == .serviceAcknowledged {
             try? markerStore.clear()
         }
         return outcome

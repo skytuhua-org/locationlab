@@ -7,7 +7,7 @@ enum RecoveryMarkerStoreError: Error, Equatable {
 
 /// Stores only whether a device clear is unresolved. It never stores coordinates, GPX data,
 /// provider material, pairing data, or any user-identifying session content.
-final class FileRecoveryMarkerStore: RecoveryMarkerStore {
+final class FileRecoveryMarkerStore: RecoveryMarkerPersisting {
     private let fileURL: URL
     private let fileManager: FileManager
 

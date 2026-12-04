@@ -23,7 +23,7 @@ public final class LocationLabModel {
     @ObservationIgnored private var routeProviderWorker: Task<RoutePlan, Error>?
     @ObservationIgnored private var routeCompileWorker: Task<DrivingResult, Error>?
     @ObservationIgnored public let refreshCoordinator: RouteRefreshCoordinator?
-    @ObservationIgnored private let recoveryStore: (any RecoveryMarkerStore)?
+    @ObservationIgnored private let recoveryStore: (any RecoveryMarkerPersisting)?
     @ObservationIgnored private let freshnessClock: (any MonotonicClock)?
 
     public init(
@@ -35,7 +35,7 @@ public final class LocationLabModel {
         initialTrafficPresentation: TrafficPresentation = .unavailable,
         trafficRefreshOptIn: Bool = false,
         refreshClock: (any MonotonicClock)? = nil,
-        recoveryStore: (any RecoveryMarkerStore)? = nil
+        recoveryStore: (any RecoveryMarkerPersisting)? = nil
     ) {
         self.dependencies = dependencies
         self.recoveryStore = recoveryStore

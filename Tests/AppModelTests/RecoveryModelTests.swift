@@ -3,7 +3,7 @@ import XCTest
 import LocationContracts
 @testable import AppModel
 
-private final class FakeRecoveryMarkerStore: RecoveryMarkerStore {
+private final class FakeRecoveryMarkerStore: RecoveryMarkerPersisting {
     private(set) var value: Bool
     private(set) var writes: [Bool] = []
     var readError: Error?

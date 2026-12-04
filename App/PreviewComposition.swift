@@ -67,10 +67,10 @@ private actor HealthForwardingBackend: LocationBackend, BackendHealthReporting {
 }
 
 enum PreviewComposition {
-    static var recoveryMarkerStore: RecoveryMarkerStore {
+    static var recoveryMarkerStore: RecoveryMarkerFileStore {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        return RecoveryMarkerStore(fileURL: base
+        return RecoveryMarkerFileStore(fileURL: base
             .appendingPathComponent("LocationLab", isDirectory: true)
             .appendingPathComponent("device-recovery.marker"))
     }
@@ -80,7 +80,14 @@ enum PreviewComposition {
         clock: any MonotonicClock,
         executionMode: ExecutionMode
     ) -> any SessionControlling {
-        guard executionMode == .deviceEnabled else {
+        let usesDeviceExecution: Bool
+        switch executionMode {
+        case .deviceEnabled, .deviceValidation:
+            usesDeviceExecution = true
+        case .preview, .deviceUnavailable:
+            usesDeviceExecution = false
+        }
+        guard usesDeviceExecution else {
             return SessionRunner(clock: clock, backend: backend)
         }
         let store = recoveryMarkerStore
@@ -146,13 +153,15 @@ enum PreviewComposition {
             routing: PreviewRoutingProvider(),
             session: makeSessionController(backend: backend, clock: clock, executionMode: executionMode)
         )
+        let recoveryStore = try? FileRecoveryMarkerStore.applicationSupportStore()
         let model = LocationLabModel(
             dependencies: dependencies,
             executionMode: executionMode,
             routingEnabled: true,
             routingIsSynthetic: true,
             initialTrafficPresentation: testArguments.contains("-uitest-traffic-stale") ? .stale : .unavailable,
-            refreshClock: clock
+            refreshClock: clock,
+            recoveryStore: recoveryStore
         )
         if testArguments.contains("-uitest-prefill-hold") {
             try? model.setHoldCoordinate(latitudeText: "37", longitudeText: "-122")

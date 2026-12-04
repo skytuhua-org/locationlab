@@ -5,11 +5,11 @@ import DeviceRuntime
 
 private actor ProbeBackend: LocationBackend {
     var clearOutcome: StopOutcome = .serviceAcknowledged
-    let markerStore: RecoveryMarkerStore?
+    let markerStore: RecoveryMarkerFileStore?
     private(set) var setCalls = 0
     private(set) var markerPresentDuringSet = false
 
-    init(markerStore: RecoveryMarkerStore? = nil) {
+    init(markerStore: RecoveryMarkerFileStore? = nil) {
         self.markerStore = markerStore
     }
 
@@ -28,10 +28,10 @@ private actor ProbeBackend: LocationBackend {
 }
 
 final class RecoveryMarkerTests: XCTestCase {
-    private func makeStore() throws -> (RecoveryMarkerStore, URL) {
+    private func makeStore() throws -> (RecoveryMarkerFileStore, URL) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let url = directory.appendingPathComponent("recovery.marker")
-        return (RecoveryMarkerStore(fileURL: url), directory)
+        return (RecoveryMarkerFileStore(fileURL: url), directory)
     }
 
     func testMarkerIsPresentBeforeFirstWriteAndBackendClearRetainsIt() async throws {
@@ -58,7 +58,7 @@ final class RecoveryMarkerTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let blockingFile = directory.appendingPathComponent("not-a-directory")
         try Data().write(to: blockingFile)
-        let store = RecoveryMarkerStore(fileURL: blockingFile.appendingPathComponent("recovery.marker"))
+        let store = RecoveryMarkerFileStore(fileURL: blockingFile.appendingPathComponent("recovery.marker"))
         let probe = ProbeBackend(markerStore: store)
         let backend = RecoveryMarkingBackend(backend: probe, markerStore: store)
 
@@ -134,9 +134,9 @@ private actor ProbeSession: SessionControlling {
 }
 
 final class RecoveryClearingSessionTests: XCTestCase {
-    private func makeStore() throws -> (RecoveryMarkerStore, URL) {
+    private func makeStore() throws -> (RecoveryMarkerFileStore, URL) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        return (RecoveryMarkerStore(fileURL: directory.appendingPathComponent("recovery.marker")), directory)
+        return (RecoveryMarkerFileStore(fileURL: directory.appendingPathComponent("recovery.marker")), directory)
     }
 
     func testFinalSuccessfulOutcomeClearsMarker() async throws {
@@ -147,6 +147,16 @@ final class RecoveryClearingSessionTests: XCTestCase {
         let outcome = await session.stopAndClear()
         XCTAssertEqual(outcome, .serviceAcknowledged)
         XCTAssertFalse(store.markerExists())
+    }
+
+    func testNotActiveDoesNotResolvePriorProcessMarker() async throws {
+        let (store, directory) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try store.mark()
+        let session = RecoveryClearingSession(session: ProbeSession(outcome: .notActive), markerStore: store)
+        let outcome = await session.stopAndClear()
+        XCTAssertEqual(outcome, .notActive)
+        XCTAssertTrue(store.markerExists())
     }
 
     func testFinalUnknownOutcomeRetainsMarker() async throws {

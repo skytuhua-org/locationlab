@@ -8,7 +8,7 @@ public enum RecoveryMarkerState: Equatable, Sendable {
 }
 
 /// Minimal non-sensitive unresolved-device marker. Implementations persist only a Boolean.
-public protocol RecoveryMarkerStore: AnyObject {
+public protocol RecoveryMarkerPersisting: AnyObject {
     func isRecoveryRequired() throws -> Bool
     func setRecoveryRequired(_ required: Bool) throws
 }
