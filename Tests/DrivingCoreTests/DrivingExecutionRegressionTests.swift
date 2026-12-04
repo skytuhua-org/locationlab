@@ -131,6 +131,68 @@ final class DrivingExecutionRegressionTests: XCTestCase, @unchecked Sendable {
             XCTAssertEqual(error as? DrivingError, .cancelled)
         }
     }
+
+    func testUnexpectedProfileCannotReceiveToken() {
+        XCTAssertThrowsError(try MapboxConfiguration(
+            credential: "test-only", approvedHost: "api.mapbox.com", profile: "mapbox/walking", policy: testPolicy()
+        )) {
+            XCTAssertEqual($0 as? DrivingError, .invalidRequest)
+        }
+    }
+
+    func testMisalignedOptionalAnnotationArraysReject() {
+        let cases = [
+            "{\"distance\":[1112,1112],\"duration\":[45,240],\"speed\":[24.7],\"congestion\":[\"low\",\"severe\"],\"maxspeed\":[{\"speed\":60,\"unit\":\"mph\"},{\"speed\":90,\"unit\":\"km/h\"}]}",
+            "{\"distance\":[1112,1112],\"duration\":[45,240],\"speed\":[24.7,4.6],\"congestion\":[\"low\"],\"maxspeed\":[{\"speed\":60,\"unit\":\"mph\"},{\"speed\":90,\"unit\":\"km/h\"}]}",
+            "{\"distance\":[1112,1112],\"duration\":[45,240],\"speed\":[24.7,4.6],\"congestion\":[\"low\",\"severe\"],\"maxspeed\":[{\"speed\":60,\"unit\":\"mph\"}]}"
+        ]
+        for annotation in cases {
+            let json = syntheticMapboxJSON(annotationOverrides: annotation)
+            XCTAssertThrowsError(try RouteNormalizer.normalize(data: Data(json.utf8), retrievedAt: Date(), policy: testPolicy())) {
+                XCTAssertEqual($0 as? DrivingError, .malformedResponse)
+            }
+        }
+    }
+
+    func testAnyReportedIncidentRejectsUntilSupported() {
+        let fixture = syntheticMapboxJSON()
+        let withOpenIncident = fixture.replacingOccurrences(
+            of: "{\"annotation\":",
+            with: "{\"incidents\":[{\"closed\":false}],\"annotation\":"
+        )
+        XCTAssertThrowsError(try RouteNormalizer.normalize(
+            data: Data(withOpenIncident.utf8), retrievedAt: Date(), policy: testPolicy()
+        )) {
+            XCTAssertEqual($0 as? DrivingError, .noRoute)
+        }
+    }
+
+    func testNormalizedZeroLengthEdgeCompilesSingleDwell() throws {
+        let json = """
+        {"code":"Ok","routes":[{"geometry":{"type":"LineString","coordinates":[[0,0],[0,0],[0.001,0]]},"duration":45,"legs":[{"annotation":{"distance":[0,111.2],"duration":[5,40],"speed":[0,2.8],"congestion":["unknown","low"],"maxspeed":[{"unknown":true},{"speed":30,"unit":"km/h"}]}}]}]}
+        """
+        let route = try RouteNormalizer.normalize(data: Data(json.utf8), retrievedAt: Date(), policy: testPolicy())
+        XCTAssertEqual(route.annotations.count, 2)
+        let result = try DrivingCompiler().compile(route: route, profile: VehicleProfile())
+        let knots = result.timeline.legs[0].knots
+        let dwells = zip(knots, knots.dropFirst()).filter { first, second in
+            first.coordinate == second.coordinate && first.distanceMeters == second.distanceMeters && second.elapsedSeconds - first.elapsedSeconds > 0.001
+        }
+        XCTAssertEqual(dwells.count, 1)
+        XCTAssertEqual((dwells.first?.1.elapsedSeconds ?? 0) - (dwells.first?.0.elapsedSeconds ?? 0), 5, accuracy: 0.001)
+    }
+
+    func testFixtureFilePreservesOrderingProvenanceAndStableIdentity() throws {
+        let testFile = URL(fileURLWithPath: #filePath)
+        let root = testFile.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("Fixtures/Routes/mapbox-like-synthetic.json"))
+        let route = try RouteNormalizer.normalize(data: data, retrievedAt: Date(timeIntervalSince1970: 10), policy: testPolicy())
+        XCTAssertEqual(route.vertices.map(\.longitude), [0, 0.01, 0.02, 0.02])
+        XCTAssertEqual(route.vertices.map(\.latitude), [0, 0, 0, 0.001])
+        XCTAssertEqual(route.geometryVersion, RouteGeometryVersion.digest(for: route.vertices))
+        XCTAssertTrue(route.annotations.allSatisfy { $0.provenance == .estimatedTraffic })
+        XCTAssertEqual(route.annotations.map(\.congestion), [.low, .severe, .moderate])
+    }
 }
 
 // Test-only single-consumer byte counter; unchecked Sendable is scoped to this synchronous test fixture.
