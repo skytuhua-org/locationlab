@@ -1,6 +1,6 @@
 # Device support matrix
 
-Status: no physical device/build verified. iOS 17 is a compile deployment target, not a supported OS claim. No Developer Mode, pairing or transport has been validated in the starter. Agent 03 owns the matrix and `Observer/` receiver; Agent 04 owns app-side integration.
+Status: no physical device/build verified. Debug iOS Simulator compilation of LocationLab and LocationObserver passed on 2026-12-03 with Xcode 17F113 tooling, but iOS 17 is only a compile deployment target, not a supported OS claim. No Developer Mode, pairing or transport has been validated in the starter. Agent 03 owns the matrix and `Observer/` receiver; Agent 04 owns app-side integration.
 
 | Device model | Exact iOS build | Signing mode | Tunnel/version | Library commit | Set/hold/clear | Switch apps | Lock 60 min | Network loss | Restore evidence | Verdict |
 |---|---|---|---|---|---|---|---|---|---|---|
