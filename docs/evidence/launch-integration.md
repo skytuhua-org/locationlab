@@ -55,11 +55,25 @@ Launch C's original Windows VM used a Linux Docker compatibility harness for pac
 
 ## Completion follow-up evidence
 
-The final audit initially found residual gaps after the first Launch C merge. Current main 7ea4b4cb69a7e97f32f25eff6a3ead6cae2dc1b1 already contains the explicit long-untimed-GPX generated-mode, draft-change invalidation, and nil-recorded-speed UI regressions through normal merged maintenance. The remaining correction in this follow-up is narrower: the recovery marker backing file is excluded from Apple-platform backup after atomic replacement, with package and hosted assertions. Existing README user instructions were re-audited and already describe preview operation, explicit recovery, unavailable real capabilities, build commands, and unsupported claims, so no unapproved common-document edit is included.
+The final audit initially found residual gaps after the first Launch C merge. Current main already contained the explicit long-untimed-GPX generated-mode, draft-change invalidation, and nil-recorded-speed UI regressions through normal merged maintenance. The follow-ups were narrowed to backup exclusion and direct synthetic file-boundary coverage. Existing README user instructions were re-audited and already describe preview operation, explicit recovery, unavailable real capabilities, build commands, and unsupported claims, so no unapproved common-document edit is included.
 
-Linux compatibility verification at pre-integration revision 914291a949eacb08c38cc3e35285c4aa47a7215f: Scripts/test.sh --filter AppModelTests PASS, 81 tests, 0 failures; full Scripts/test.sh PASS, 288 tests, 0 failures. Exact final integrated revision results must be taken from the PR CI below because the backup-exclusion package assertion is Apple-platform-only and hosted assertions cannot run in the Linux harness.
+PR #36 exact validation revision: `71e5e8c8e1638d90cca6951019b7af9b938848d5`; maintainer merge: `d29ac10`. Exact CI run: [47352004511](https://github.com/skytuhua-org/locationlab/actions/runs/47352004511).
 
-No physical devices were used. Simulator evidence is the only device evidence; physical matrix, signing, transport validation, independent observation, live-provider permission, and release qualification remain blocked as listed below. Release compilation evidence is the unsigned BUILD_CONFIGURATION=Release Scripts/build-ios.sh CI build; no DEBUG validation activation path exists in Release.
+- `Scripts/test.sh` in [package-tests](https://github.com/skytuhua-org/locationlab/actions/runs/47352004511/job/145114779203): PASS, 304/304 package XCTest cases, 0 failures. `testMarkerIsExcludedFromBackup` executed and passed on macOS.
+- `Scripts/build-ios.sh` in [ios-build](https://github.com/skytuhua-org/locationlab/actions/runs/47352004511/job/145114778683): PASS, unsigned Debug simulator builds for LocationLab and LocationObserver.
+- `BUILD_CONFIGURATION=Release Scripts/build-ios.sh` in the same job: PASS, unsigned Release simulator builds for LocationLab and LocationObserver.
+- `Scripts/test-ios-ci.sh` in the same job: PASS on a temporary dedicated iPhone simulator, runtime iOS 26.2, device type iPhone 17. Integrated simulator XCTest total: 26/26, 0 failures; LocationLabUITests 16/16 and LocationLabPlatformTests 10/10. The hosted recovery lifecycle test passed with the backup-exclusion assertion.
+
+PR #40 exact validation revision: `3e38bf360120d5b748b3a122d38f5da6884965fd`; maintainer merge: `ad16d4c`. Exact CI run: [47358760453](https://github.com/skytuhua-org/locationlab/actions/runs/47358760453).
+
+- `Scripts/test.sh` in [package-tests](https://github.com/skytuhua-org/locationlab/actions/runs/47358760453/job/145130269499): PASS, 307/307 package XCTest cases, 0 failures, including malformed-marker and fake atomic-write/backup-exclusion boundary regressions.
+- `Scripts/build-ios.sh` in [ios-build](https://github.com/skytuhua-org/locationlab/actions/runs/47358760453/job/145130269831): PASS, unsigned Debug simulator builds for LocationLab and LocationObserver.
+- `BUILD_CONFIGURATION=Release Scripts/build-ios.sh` in the same job: PASS, unsigned Release simulator builds for LocationLab and LocationObserver.
+- `Scripts/test-ios-ci.sh` in the same job: PASS on a temporary dedicated iPhone simulator, runtime iOS 26.2, device type iPhone 17. Integrated simulator XCTest total: 29/29, 0 failures; LocationLabUITests 16/16 and LocationLabPlatformTests 13/13. LocalGPXReaderTests passed 7/7, including exact-cap and inaccessible-file-type cases; RecoveryPersistencePlatformTests passed 6/6, including malformed-marker coverage.
+
+Linux compatibility verification at pre-integration revision `914291a949eacb08c38cc3e35285c4aa47a7215f`: `Scripts/test.sh --filter AppModelTests` PASS, 81 tests, 0 failures; full `Scripts/test.sh` PASS, 288 tests, 0 failures. After integrating current main, the Linux compatibility harness is blocked by unowned DrivingCore Linux compilation errors in `HTTPClient.swift`; this does not affect the authoritative macOS CI evidence above and is not a Launch C owned-file repair.
+
+No physical devices were used. Simulator evidence is the only device evidence; physical matrix, signing, transport validation, independent observation, live-provider permission, and release qualification remain blocked as listed below. Release compilation evidence is the unsigned `BUILD_CONFIGURATION=Release Scripts/build-ios.sh` CI build; no DEBUG validation activation path exists in Release.
 
 ## External blockers
 

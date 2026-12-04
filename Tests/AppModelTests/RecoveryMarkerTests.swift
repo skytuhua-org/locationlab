@@ -89,8 +89,14 @@ final class RecoveryMarkerTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        var operations = RecoveryMarkerFileOperations.system
-        operations.writeMarker = { _ in throw ExpectedMarkerIOFailure() }
+        let system = RecoveryMarkerFileOperations.system
+        let operations = RecoveryMarkerFileOperations(
+            fileExists: system.fileExists,
+            createDirectory: system.createDirectory,
+            writeMarker: { _ in throw ExpectedMarkerIOFailure() },
+            removeItem: system.removeItem,
+            excludeFromBackup: system.excludeFromBackup
+        )
         let store = RecoveryMarkerStore(fileURL: directory.appendingPathComponent("recovery.marker"), operations: operations)
         let probe = ProbeBackend(markerStore: store)
         let backend = RecoveryMarkingBackend(backend: probe, markerStore: store)
@@ -107,8 +113,14 @@ final class RecoveryMarkerTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        var operations = RecoveryMarkerFileOperations.system
-        operations.excludeFromBackup = { _ in throw ExpectedMarkerIOFailure() }
+        let system = RecoveryMarkerFileOperations.system
+        let operations = RecoveryMarkerFileOperations(
+            fileExists: system.fileExists,
+            createDirectory: system.createDirectory,
+            writeMarker: system.writeMarker,
+            removeItem: system.removeItem,
+            excludeFromBackup: { _ in throw ExpectedMarkerIOFailure() }
+        )
         let store = RecoveryMarkerStore(fileURL: directory.appendingPathComponent("recovery.marker"), operations: operations)
         let probe = ProbeBackend(markerStore: store)
         let backend = RecoveryMarkingBackend(backend: probe, markerStore: store)
