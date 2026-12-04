@@ -66,6 +66,13 @@ public actor SessionRunner: SessionControlling {
     private var healthTask: Task<Void, Never>?
     private var recoveryRequired: Bool
 
+    deinit {
+        producerTask?.cancel()
+        writerTask?.cancel()
+        healthTask?.cancel()
+        activeStopTask?.cancel()
+    }
+
     public init(clock: any MonotonicClock, backend: any LocationBackend) {
         self.clock = clock
         self.backend = backend
@@ -668,7 +675,6 @@ public actor SessionRunner: SessionControlling {
         producerTask = nil
         producerActive = false
         pendingWrite = nil
-        writerTask?.cancel()
         healthTask?.cancel()
         healthTask = nil
     }
@@ -686,6 +692,7 @@ public actor SessionRunner: SessionControlling {
                     await writerTask.value
                 }
             } catch {
+                writerTask.cancel()
                 drainUncertain = true
             }
         }

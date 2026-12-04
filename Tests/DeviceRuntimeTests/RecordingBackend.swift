@@ -190,9 +190,10 @@ actor RecordingBackend: LocationBackend, BackendHealthReporting {
     }
 
     func healthEvents() async -> AsyncStream<BackendHealthEvent> {
-        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
-            healthContinuation = continuation
-        }
+        let stream = AsyncStream.makeStream(of: BackendHealthEvent.self, bufferingPolicy: .bufferingNewest(1))
+        healthContinuation?.finish()
+        healthContinuation = stream.continuation
+        return stream.stream
     }
 
     func emitHealthEvent(_ event: BackendHealthEvent) {
