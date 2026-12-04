@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 
 output_dir="${SIMULATOR_GOLDEN_OUTPUT_DIR:-.build/ios-simulator-golden}"
 mkdir -p "$output_dir"
-archive="$output_dir/ios-simulator-golden.tar.xz"
+archive="$output_dir/ios-simulator-golden.tar.gz"
 
 IFS=$'\t' read -r runtime_identifier runtime_name device_type_identifier device_type_name < <(python3 Scripts/simulator.py plan --shell)
 simulator_name="LocationLab-Golden-$$"
@@ -57,7 +57,7 @@ mkdir -p \
   "$device_dir/data/var/db/uuidtext"
 
 rm -f "$archive"
-COPYFILE_DISABLE=1 tar -cf - -C "$HOME/Library/Developer/CoreSimulator/Devices" "$udid" | xz -1 -T4 > "$archive"
+COPYFILE_DISABLE=1 tar -cf - -C "$HOME/Library/Developer/CoreSimulator/Devices" "$udid" | gzip -1 > "$archive"
 [[ -s "$archive" ]] || { echo "ERROR: empty simulator golden archive $archive" >&2; exit 1; }
 tar -tf "$archive" | grep -q "^$udid/device.plist$" || { echo "ERROR: simulator archive lacks device.plist" >&2; exit 1; }
 

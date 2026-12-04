@@ -4,38 +4,17 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "$(uname -s)" == Darwin ]] || { echo 'simulator golden restore requires macOS and Xcode.' >&2; exit 1; }
 
-archive="${1:-.build/ios-simulator-golden/ios-simulator-golden.tar.xz}"
+archive="${1:-.build/ios-simulator-golden/ios-simulator-golden.tar.gz}"
 [[ -s "$archive" ]] || { echo "ERROR: missing simulator golden archive $archive" >&2; exit 1; }
 
-udid="$(python3 - "$archive" <<'PY'
-import re
-import sys
-import tarfile
-from pathlib import PurePosixPath
-
-archive = sys.argv[1]
-roots = set()
-try:
-    with tarfile.open(archive, 'r:xz') as tar:
-        for member in tar:
-            parts = PurePosixPath(member.name).parts
-            if parts and parts[0] == '.':
-                parts = parts[1:]
-            if not parts or '..' in parts or member.name.startswith('/'):
-                raise SystemExit(f'ERROR: unsafe archive member {member.name!r}')
-            if len(parts) == 1:
-                if not member.isdir():
-                    raise SystemExit(f'ERROR: unsafe archive member {member.name!r}')
-            elif len(parts) < 2:
-                raise SystemExit(f'ERROR: unsafe archive member {member.name!r}')
-            roots.add(parts[0])
-except (tarfile.TarError, EOFError, OSError) as error:
-    raise SystemExit(f'ERROR: unreadable simulator golden archive: {error}')
-if len(roots) != 1 or not re.fullmatch(r'[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}', next(iter(roots))):
-    raise SystemExit(f'ERROR: expected exactly one simulator UDID archive root, got {sorted(roots)!r}')
-print(next(iter(roots)).upper())
-PY
-)"
+metadata="${2:-$(dirname "$archive")/simulator-golden.env}"
+[[ -s "$metadata" ]] || { echo "ERROR: missing simulator golden metadata $metadata" >&2; exit 1; }
+udid="$(sed -n 's/^SIMULATOR_GOLDEN_UDID=//p' "$metadata" | head -1)"
+if [[ ! "$udid" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]; then
+  echo "ERROR: invalid simulator golden UDID in $metadata" >&2
+  exit 1
+fi
+udid="$(printf '%s' "$udid" | tr '[:lower:]' '[:upper:]')"
 
 devices_dir="$HOME/Library/Developer/CoreSimulator/Devices"
 mkdir -p "$devices_dir"

@@ -96,7 +96,7 @@ jobs:
           tar -xf .build/test-products-archive/ios-test-products.tar -C .build/xcode-test-products/Build/Products
       - name: Restore pre-booted simulator
         run: |
-          udid="$(Scripts/restore-ios-simulator-golden.sh .build/ios-simulator-golden/ios-simulator-golden.tar.xz)"
+          udid="$(Scripts/restore-ios-simulator-golden.sh .build/ios-simulator-golden/ios-simulator-golden.tar.gz .build/ios-simulator-golden/simulator-golden.env)"
           echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
       - name: Hosted platform tests
         run: REQUIRE_TEST_PRODUCTS=1 Scripts/test-ios-ci.sh '-only-testing:LocationLabPlatformTests'
@@ -123,7 +123,7 @@ jobs:
           tar -xf .build/test-products-archive/ios-test-products.tar -C .build/xcode-test-products/Build/Products
       - name: Restore pre-booted simulator
         run: |
-          udid="$(Scripts/restore-ios-simulator-golden.sh .build/ios-simulator-golden/ios-simulator-golden.tar.xz)"
+          udid="$(Scripts/restore-ios-simulator-golden.sh .build/ios-simulator-golden/ios-simulator-golden.tar.gz .build/ios-simulator-golden/simulator-golden.env)"
           echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
       - name: Hold and lifecycle UI tests
         run: >-
@@ -159,7 +159,7 @@ jobs:
           tar -xf .build/test-products-archive/ios-test-products.tar -C .build/xcode-test-products/Build/Products
       - name: Restore pre-booted simulator
         run: |
-          udid="$(Scripts/restore-ios-simulator-golden.sh .build/ios-simulator-golden/ios-simulator-golden.tar.xz)"
+          udid="$(Scripts/restore-ios-simulator-golden.sh .build/ios-simulator-golden/ios-simulator-golden.tar.gz .build/ios-simulator-golden/simulator-golden.env)"
           echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
       - name: GPX UI tests
         run: >-
@@ -191,7 +191,7 @@ jobs:
           tar -xf .build/test-products-archive/ios-test-products.tar -C .build/xcode-test-products/Build/Products
       - name: Restore pre-booted simulator
         run: |
-          udid="$(Scripts/restore-ios-simulator-golden.sh .build/ios-simulator-golden/ios-simulator-golden.tar.xz)"
+          udid="$(Scripts/restore-ios-simulator-golden.sh .build/ios-simulator-golden/ios-simulator-golden.tar.gz .build/ios-simulator-golden/simulator-golden.env)"
           echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
       - name: Route and recovery UI tests
         run: >-
