@@ -77,7 +77,7 @@ Static release-scope review: no `.entitlements` or `PrivacyInfo.xcprivacy` files
 | Support URL/contact and privacy URL/disclosures | MISSING/BLOCKED | Owner-controlled public support/privacy destinations and accurate data-handling statements |
 | App-review notes and age-rating answers | NOT PREPARED/BLOCKED | Channel selection plus owner-approved feature scope and supported device matrix |
 | Repository source license/contributor terms | MISSING/BLOCKED | Explicit owner decision; public visibility is not a license grant |
-| Privacy manifest/required-reason review | PARTIAL static review only | No `PrivacyInfo.xcprivacy` or third-party SDK is present in the unsigned simulator build; exact signed candidate still requires Xcode privacy-report/review |
+| Privacy manifest/required-reason review | PARTIAL static review only | No `PrivacyInfo.xcprivacy` or third-party SDK is present in the unsigned simulator build. A preliminary source scan for common required-reason symbols (`stat`/`fstat`/`getattrlist`, file timestamp attributes, `mach_absolute_time`, `sysctl`, disk-capacity keys, active keyboard APIs and `UserDefaults`) found no app/observer/package-source matches; exact signed candidate still requires Xcode privacy-report/review because static search is not a compliance certification |
 | Release notes and rollback procedure | TEMPLATE/PROCEDURE PRESENT | `docs/RELEASE-NOTES-TEMPLATE.md` and the rollback runbook exist; exact candidate scope/known issues still require owner approval |
 | Observer distribution scope | NOT APPROVED | Observer remains a development validation tool, not automatically a second public app |
 
