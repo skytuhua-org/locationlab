@@ -108,7 +108,7 @@ jobs:
         run: >-
           REQUIRE_TEST_PRODUCTS=1 Scripts/test-ios-ci.sh
           '-only-testing:LocationLabUITests/LocationLabUITests/testInitialInactiveNoPermission'
-          '-only-testing:LocationLabUITests/LocationLabUITests/testHoldInvalidInputsDisabled'
+          '-only-testing:LocationLabUITests/LocationLabUITests/testHoldRequiresMapOrSearchSelection'
           '-only-testing:LocationLabUITests/LocationLabUITests/testExplicitHoldStartPreview'
           '-only-testing:LocationLabUITests/LocationLabUITests/testDeniedUnavailableRealMode'
           '-only-testing:LocationLabUITests/LocationLabUITests/testStopPreviewDisabledAfterAcknowledgedPreviewStop'
