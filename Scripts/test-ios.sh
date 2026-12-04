@@ -15,7 +15,7 @@ xcodebuild -project LocationLab.xcodeproj -scheme LocationLab -configuration Deb
   -derivedDataPath "$derived_data" \
   -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO \
   -resultBundlePath "$result_bundle" \
-  test 2>&1 | tee "$log"
+  "$@" test 2>&1 | tee "$log"
 status=${PIPESTATUS[0]}
 set -e
 if [[ $status -ne 0 ]]; then

@@ -2,41 +2,72 @@
 
 Evidence date: December 4, 2026 UTC. Issue: [#11](https://github.com/skytuhua-org/locationlab/issues/11). Branch: `launch/02-routing`.
 
-Validated implementation commit: `ab4280b0eb489baa691b15c3cdba64030645dd32` (`Cancel streaming request when response handling fails`). This evidence file is added in a following documentation-only commit, so the PR head SHA is newer; no behavior changes are required after the validated commit for the results below.
+Current integrated branch head before this final evidence update: `8ad97634fa6f59afe1b556f3a5dfecdc647d7ef4`, a normal merge of accepted main `7ea4b4cb69a7e97f32f25eff6a3ead6cae2dc1b1` into `launch/02-routing`. Accepted worktree base: `c58dae77e0aa08d87335b71542c982c43d4ba50b`. Compared with current main, the cumulative branch changes regression tests and owned routing documentation only; it does not change production behavior. This documentation commit follows the validated integrated head and does not change behavior.
 
-## Offline qualification results
+Earlier merged qualification evidence remains relevant below; it validated commit `ab4280b0eb489baa691b15c3cdba64030645dd32` and PR [#20](https://github.com/skytuhua-org/locationlab/pull/20).
+
+## Current offline qualification results
 
 | Command/check | Result | Evidence |
 |---|---|---|
-| New execution regression suite before the numeric repair | RED as intended | 8 tests executed; `testSuffixDeceleratesInsteadOfResetting` failed with `infeasibleAnchor` because roundoff at the mandatory final stop was compared as an absolute speed difference rather than a speed-squared tolerance |
-| `swift test --filter DrivingExecutionRegressionTests` after repair | PASS | 8/8 tests, 0 failures |
-| `swift test --filter DrivingCoreTests` after repair | PASS | 74/74 tests, 0 failures |
-| `Scripts/test.sh` after repair and streaming cancellation hardening | PASS | 294/294 package XCTest cases, 0 failures |
+| Baseline `Scripts/test.sh` before follow-up changes | PASS | 301/301 package XCTest cases, 0 failures |
+| Incident oracle correction before finalization | RED then GREEN | `testOpenIncidentDoesNotRejectRoute` failed against an overstrict all-incident rejection during review, then passed after restoring the execution specification behavior: closures and closed incidents reject; open incidents do not by themselves make a route unusable |
+| `swift test --filter DrivingExecutionRegressionTests` after repair | PASS | 13/13 tests, 0 failures |
+| `swift test --filter DrivingCoreTests` after repair | PASS | 79/79 tests, 0 failures |
+| `Scripts/test.sh` after repair | PASS | 306/306 package XCTest cases, 0 failures |
+| `swift test --filter RefreshCoordinatorTests` | PASS | 13/13 tests, 0 failures |
+| `swift test --filter DrivingSpliceTests` | PASS | 13/13 tests, 0 failures |
 | `git diff --check` | PASS | no whitespace errors |
-| `Scripts/build-ios.sh` (Debug) | PASS | both LocationLab and LocationObserver built unsigned for iphonesimulator26.5 |
-| `BUILD_CONFIGURATION=Release Scripts/build-ios.sh` | PASS | both LocationLab and LocationObserver built unsigned for iphonesimulator26.5 |
-| Integrated main merge validation | PASS | after merging release-engineering main `a440f585e843cfaa369a9f68c84fdeb37e1e4644`, `RELEASE_SCRIPT_VALIDATION_OK` and `XCTEST_COUNT_OK label=Swift package XCTest executed=294 failures=0` |
-| Live provider request | NOT RUN / BLOCKED | no owner-approved provider use, account, credential, budget, billing approval or regional validation |
+| `Scripts/build-ios.sh` (Debug) | PASS | both app targets built unsigned/adhoc for iPhoneSimulator; artifact inspection passed |
+| `BUILD_CONFIGURATION=Release Scripts/build-ios.sh` | PASS | both app targets built unsigned/adhoc for iPhoneSimulator; artifact inspection passed |
+| `Scripts/test-ios-ci.sh` | PASS | 26/26 integrated simulator UI/platform XCTest cases, 0 failures |
+| `Scripts/test.sh` on integrated head `8ad97634fa6f59afe1b556f3a5dfecdc647d7ef4` | PASS | 308/308 package XCTest cases, 0 failures |
+| `Scripts/build-ios.sh` (Debug) on integrated head | PASS | both app targets built unsigned/adhoc for iPhoneSimulator; artifact inspection passed |
+| `BUILD_CONFIGURATION=Release Scripts/build-ios.sh` on integrated head | PASS | both app targets built unsigned/adhoc for iPhoneSimulator; artifact inspection passed; no debug hooks |
+| `Scripts/test-ios-ci.sh` on integrated head | PASS | 26/26 integrated simulator UI/platform XCTest cases, 0 failures |
+| Live provider request | NOT RUN / BLOCKED | no owner-approved provider use, account, credential, budget, billing approval, intended-use permission or regional validation |
 
 ## Required oracle coverage added or confirmed
 
-- malformed `routes[0]` rejects even when a later alternative is valid;
+Current follow-up coverage:
+
+- unexpected host/profile cannot be configured and therefore cannot receive a token;
+- malformed or misaligned optional `speed`, `congestion` and `maxspeed` arrays reject instead of silently diverging from edge ordering;
+- closures and closed incidents reject, while open incidents do not by themselves make a route unusable under the v1 execution specification;
+- normalized zero-length edges compile to exactly one bounded dwell without duplicate stops or timeline reset;
+- the committed synthetic fixture verifies original coordinate ordering, stable geometry identity and explicit estimated-traffic provenance.
+
+Coverage confirmed from the merged Launch B/base suites:
+
+- denied policy and missing credentials never issue requests;
+- malformed first alternatives reject even when a later alternative is valid;
+- invalid coordinates, missing mandatory speed/traffic fields, zero-length provider/geometry mismatches and malformed annotations reject;
 - provider-distance mismatch uses geometric pace and emits the static mismatch warning;
-- zero-distance dwell remains a single bounded stop and short spans between stops receive interior motion nodes;
-- constant-acceleration interpolation matches the required known cell (`ds=3 m`, `v0=0`, `v1=3 m/s`: midpoint at 0.75 m and 1.5 m/s after 1 s);
-- suffix planning preserves the supplied anchor speed and decelerates under bounded braking instead of resetting instantly to a lower traffic pace;
-- infeasible anchors remain rejected;
-- response accumulation stops at cap+1 before consuming the rest of an oversized stream;
-- redirect completion forwards no request, so credentials are not forwarded to a second host;
-- cancellation stops long grid construction;
-- closure/request naming, signed-zero digest behavior and malformed alignment remain covered by the existing normalization/policy suites.
+- constant-acceleration interpolation matches the required known cell;
+- suffix planning preserves the supplied anchor speed and decelerates under bounded braking; infeasible anchors reject;
+- stale generation/revision, mismatched anchors and unusable splice proposals reject without mutating active playback;
+- refresh waits for the configured interval, avoids catch-up bursts, preserves a safe stale estimate and exposes unavailable state when safety is uncertain;
+- cancellation stops long grid construction and generation-aware refresh;
+- response accumulation stops at cap+1, redirect completion forwards no request and provider errors do not leak credentials.
 
 ## Repair summary
 
-`SpeedPlanner` now applies the execution specification's 1e-8 tolerance to speed-squared inequalities. Previously, exact-boundary suffix braking could produce a tiny positive final speed solely from floating-point roundoff and then reject the anchor as infeasible. The same squared tolerance is used for anchor feasibility and final acceleration/braking verification. No physical-speed constraint was relaxed beyond the specified roundoff tolerance.
+`RouteNormalizer` incident behavior was reviewed against the mandatory execution specification. The cumulative branch preserves the specified behavior: closures and closed incidents reject because they cannot be represented safely in `RoutePlan`; open incidents do not reject by themselves. No live routing is enabled.
 
-`URLSessionHTTPClient` still uses an ephemeral HTTPS-only streaming transport with no retry or redirect following. Its byte accumulation is now a testable bounded helper. The regression coverage proves the cap is enforced before full accumulation, and response-handling failures now explicitly cancel the underlying streaming task so a rejected oversized/error response is abandoned rather than left consuming the body.
+The earlier merged Launch B repair remains in force: `SpeedPlanner` applies the execution specification's 1e-8 tolerance to speed-squared inequalities, and `URLSessionHTTPClient` uses bounded streaming accumulation, no retry, no redirect following and explicit cancellation when response handling fails.
 
-## Provider and release status
+## Provider-policy and handoff status
 
-Provider approval remains **BLOCKED** exactly as documented in `docs/provider-policy-review.md`: no owner-approved terms decision, intended-use permission, credential placement, billing/rate approval, region coverage or attribution/retention authorization exists. No live request was made, no real provider response was read or stored, and no token appears in tests or evidence. Offline closure of these regressions supports G2/core qualification only; it does not close G7 live traffic.
+`docs/provider-policy-review.md` now records the exact public Mapbox Product Terms copy reviewed (October 20, 2026, fetched 2026-12-04 UTC), clause-level blockers, technical rate limits, public pricing, geographic fallback behavior, token restrictions and the absence of owner approval. It does not authorize use.
+
+Handoff to Launch C/release integration:
+
+- approved provider composition inputs: **none**;
+- production routing state: unavailable or synthetic only;
+- visible provenance states already integrated: unavailable, synthetic, estimated with retrieval time, stale and modeled;
+- traffic estimates are modeled/provider estimates, never physical observations;
+- exact GPX replay must never call a routing provider;
+- proposed refresh inputs, if live use is ever approved: HTTPS `api.mapbox.com`, approved driving profiles only, no redirect forwarding, no automatic retry, 120-second default refresh with a 60-second minimum and no catch-up burst;
+- attribution, basemap, retention, export, credential, billing, regional coverage and automated-query permission remain unresolved owner decisions.
+
+Provider approval remains **BLOCKED**. No live request was made, no real provider response was read or stored, and no token appears in tests or evidence. Offline closure of these regressions supports G2/core qualification only; it does not close G7 live traffic.
