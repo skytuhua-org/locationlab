@@ -25,17 +25,17 @@ Native Swift iPhone location-simulation research and development for authorized 
 - **Drive:** route normalization and constrained motion/timeline generation with synthetic inputs; refresh orchestration and suffix validation exist but live provider activation is blocked.
 - **Device:** bounded transport adapter, health/recovery contracts and independent observer are implemented. No validated native transport or supported physical-device combination is established.
 
-The integrated main candidate content at `2001042f3c846cded3a636077b813dc71cca9e2e` passed 294/294 Swift package XCTest cases and 22/22 integrated simulator UI/hosted XCTest cases in [CI run 47305235324](https://github.com/skytuhua-org/locationlab/actions/runs/47305235324); unsigned Debug/Release simulator builds also passed. This is not a physical-device or release certification.
+The integrated launch content through `25c307429535719cdf48fb8ba7a34ef20b858335` passed 312/312 Swift package XCTest cases and 30/30 integrated simulator UI/hosted XCTest cases across the sharded jobs in [CI run 47383830788](https://github.com/skytuhua-org/locationlab/actions/runs/47383830788); unsigned Debug/Release simulator builds also passed. This is not a physical-device or release certification.
 
 ## Build locally
 
-Requires macOS, Swift 6, a compatible Xcode installation and XcodeGen 2.42+.
+Requires macOS, Swift 6, a compatible Xcode installation and the pinned XcodeGen generator installed by `Scripts/install-xcodegen.sh`.
 
 ```sh
 git clone https://github.com/skytuhua-org/locationlab.git
 cd locationlab
 Scripts/test.sh
-brew install xcodegen
+Scripts/install-xcodegen.sh
 Scripts/generate-xcode.sh
 open LocationLab.xcodeproj
 Scripts/build-ios.sh
