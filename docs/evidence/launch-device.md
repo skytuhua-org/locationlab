@@ -1,6 +1,6 @@
 # Launch A device validation evidence
 
-Status date: December 4, 2026 UTC. Issue: #10. This is an A1 feasibility record only. No physical device write was attempted, no pairing credential was used, no native dependency is integrated, and no device is supported yet.
+Status date: December 4, 2026 UTC. Issue: #10. This record covers the A1 feasibility review, offline adapter hardening, simulator development validation, observer evidence, and the deferred physical-device compile/operator probe. No physical device write was attempted, no pairing credential was used, no native dependency is integrated into the app, and no device is supported yet.
 
 ## A1 feasibility review
 
@@ -99,8 +99,9 @@ Simulator-only validation (not physical evidence) was performed on a booted iPho
 - Post-change `Scripts/test.sh`: PASS, 303 tests, 0 failures.
 - Ten consecutive `swift test --filter DeviceServiceBackendTests` runs: PASS, 10/10 runs, 0 failures.
 - Pre-simulator-transport unsigned Debug/Release simulator builds and 26 integrated simulator UI/hosted tests: PASS. Post-simulator-transport unsigned Debug/Release simulator builds: PASS, `BUILD SUCCEEDED`, artifact inspection passed.
-- Simulator transport validation: XCTest reported 309 total cases with 1 intentionally skipped opt-in live test and 0 failures, so the validator counts 308 non-skipped executed cases. Maintainer reran the opt-in live test with `LIVE_SIMCTL_DEVICE_ID` set to a booted local simulator identifier; `testLiveBootedSimulatorWhenRequested` passed through `DeviceServiceBackend` set/clear/disconnect. The concrete simulator identifier is intentionally redacted from public evidence.
-- Persistent helper compile validation: `cargo check` and `cargo build --release --locked` in `tools/location-helper` pass locally at the pinned upstream revision. Swift protocol tests pass locally; exact counts are recorded in the PR.
+- Simulator transport validation before the final main merge: XCTest reported 309 total cases with 1 intentionally skipped opt-in live test and 0 failures, so the validator counts 308 non-skipped executed cases. Maintainer reran the opt-in live test with `LIVE_SIMCTL_DEVICE_ID` set to a booted local simulator identifier; `testLiveBootedSimulatorWhenRequested` passed through `DeviceServiceBackend` set/clear/disconnect. The concrete simulator identifier is intentionally redacted from public evidence.
+- Final post-merge validation on commit `3293709921e0e56d9201504c0b106368c5f90c45`: `Scripts/test.sh` PASS with validator-corrected count 317 non-skipped package tests, 0 failures; Debug/Release unsigned simulator builds PASS with artifact inspection.
+- Persistent helper compile validation: `cargo check` and `cargo build --release --locked` in `tools/location-helper` pass locally at the pinned upstream revision. Swift protocol/process tests pass locally; exact counts are recorded in the PR.
 - Physical/device/provider validation: NOT RUN — this Mac currently has only simulated iPhone devices visible and zero valid signing identities. No physical device, pairing credential, signing identity or approved physical native build exists in this environment. The persistent helper has not been used against hardware and must not yet be represented as validated physical-device support.
 
 The exact final commit SHA and CI links belong in the pull request because a commit cannot portably contain its own hash.
