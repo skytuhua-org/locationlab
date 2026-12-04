@@ -11,6 +11,7 @@ Baseline: [74f6faf](https://github.com/skytuhua-org/locationlab/commit/74f6faf0b
 - Monotonic session control, ordered backend writes, timeout/quarantine handling and explicit clear/recovery outcomes.
 - SwiftUI hold, GPX and synthetic drive workflows, observer target, and concrete core/runtime integration.
 - Launch gate matrix, installation/signing runbook, four follow-up workstreams and release validation procedures.
+- Release-engineering helpers for toolchain capture, deterministic derived-data paths, ephemeral dedicated UI-test simulators, nonzero XCTest validation, app-bundle metadata inspection and redacted release evidence.
 
 ### Validation
 
