@@ -259,11 +259,68 @@ public actor SessionRunner: SessionControlling {
     }
 
     public func drivingSpliceAnchor(leadSeconds: Double) async throws -> DrivingSpliceAnchor {
-        throw ContractError.notImplemented
+        guard leadSeconds.isFinite, leadSeconds > 0 else { throw RuntimeError.invalidSplice }
+        guard phase == .running,
+              let timeline,
+              timeline.source == .generatedDriving,
+              legIndex == 0,
+              monotonicOriginNanoseconds != nil else {
+            throw RuntimeError.invalidSessionState
+        }
+        let anchorGeneration = generation
+        let anchorRevision = timelineRevision
+        let now = await clock.nowNanoseconds()
+        guard generation == anchorGeneration,
+              timelineRevision == anchorRevision,
+              phase == .running,
+              self.timeline == timeline,
+              let elapsed = runningElapsedSeconds(now: now) else {
+            throw ContractError.staleProposal
+        }
+        let target = elapsed + leadSeconds
+        let leg = timeline.legs[0]
+        guard target.isFinite, target < leg.durationSeconds else { throw RuntimeError.invalidSplice }
+        let frame = leg.frame(at: target)
+        guard let speed = frame.modeledSpeedMPS, speed.isFinite, speed >= 0 else {
+            throw RuntimeError.invalidSplice
+        }
+        return DrivingSpliceAnchor(generation: anchorGeneration, revision: anchorRevision, frame: frame)
     }
 
     public func replaceDrivingRemainder(anchor: DrivingSpliceAnchor, suffix: TimelineLeg) async throws {
-        throw ContractError.notImplemented
+        guard phase == .running,
+              generation == anchor.generation,
+              timelineRevision == anchor.revision,
+              let oldTimeline = timeline,
+              oldTimeline.source == .generatedDriving,
+              legIndex == 0,
+              monotonicOriginNanoseconds != nil else {
+            throw ContractError.staleProposal
+        }
+
+        let oldLeg = oldTimeline.legs[0]
+        let combinedLeg = try SessionTimelineSplicer.splice(
+            oldLeg: oldLeg,
+            anchorFrame: anchor.frame,
+            suffix: suffix
+        )
+        let candidate = try Timeline(source: .generatedDriving, legs: [combinedLeg])
+
+        let now = await clock.nowNanoseconds()
+        guard generation == anchor.generation,
+              timelineRevision == anchor.revision,
+              phase == .running,
+              timeline == oldTimeline,
+              let elapsed = runningElapsedSeconds(now: now),
+              elapsed < anchor.frame.elapsedSeconds else {
+            throw ContractError.staleProposal
+        }
+
+        timeline = candidate
+        timelineRevision += 1
+        if let pendingWrite, pendingWrite.frame.elapsedSeconds >= anchor.frame.elapsedSeconds {
+            self.pendingWrite = nil
+        }
     }
 
     private func validateCanBegin() throws {
@@ -581,6 +638,19 @@ public actor SessionRunner: SessionControlling {
             phase = .paused
             message = "Playback paused after a scheduler interruption."
         }
+    }
+
+    private func runningElapsedSeconds(now: UInt64) -> Double? {
+        guard let timeline,
+              legIndex < timeline.legs.count,
+              let origin = monotonicOriginNanoseconds else { return nil }
+        return SessionTiming.elapsedSeconds(
+            anchorSeconds: elapsedAnchorSeconds,
+            originNanoseconds: origin,
+            nowNanoseconds: now,
+            playbackRate: playbackRate,
+            durationSeconds: timeline.legs[legIndex].durationSeconds
+        )
     }
 
     private func currentFrame(atSafeProgress: Bool) -> PlaybackFrame? {

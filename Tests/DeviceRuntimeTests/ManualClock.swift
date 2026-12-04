@@ -15,13 +15,33 @@ actor ManualClock: MonotonicClock {
 
     private var currentTime: UInt64
     private var waiters: [UUID: Waiter] = [:]
+    private var nowRequestsPaused = false
+    private var nowWaiters: [UUID: CancellationContinuationBox<Void>] = [:]
 
     init(startingAtNanoseconds start: UInt64 = 0) {
         currentTime = start
     }
 
     func nowNanoseconds() async -> UInt64 {
-        currentTime
+        if nowRequestsPaused {
+            try? await waitForNowResume()
+        }
+        return currentTime
+    }
+
+    func pauseNowRequests() {
+        nowRequestsPaused = true
+    }
+
+    func resumeNowRequests() {
+        nowRequestsPaused = false
+        let waiting = nowWaiters
+        nowWaiters.removeAll()
+        for box in waiting.values { box.succeed(()) }
+    }
+
+    func nowWaiterCount() -> Int {
+        nowWaiters.count
     }
 
     func sleep(untilNanoseconds deadline: UInt64) async throws {
@@ -67,6 +87,28 @@ actor ManualClock: MonotonicClock {
 
     func registeredDeadlines() -> [UInt64] {
         waiters.values.map(\.deadline).sorted()
+    }
+
+    private func waitForNowResume() async throws {
+        let id = UUID()
+        let box = CancellationContinuationBox<Void>()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                switch box.register(continuation) {
+                case .waiting:
+                    nowWaiters[id] = box
+                case .alreadyCancelled:
+                    continuation.resume(throwing: CancellationError())
+                }
+            }
+        } onCancel: {
+            box.cancel()
+            Task { await self.removeNowWaiter(id: id) }
+        }
+    }
+
+    private func removeNowWaiter(id: UUID) {
+        nowWaiters.removeValue(forKey: id)
     }
 
     private func registerWaiter(id: UUID, deadline: UInt64, box: CancellationContinuationBox<Void>) {
