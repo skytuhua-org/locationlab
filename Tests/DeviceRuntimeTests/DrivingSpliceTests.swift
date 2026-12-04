@@ -9,6 +9,8 @@ final class DrivingSpliceTests: XCTestCase, @unchecked Sendable {
         let runner = SessionRunner(clock: clock, backend: backend)
         try await runner.start(try runtimeDrivingTimeline(duration: duration, distanceMeters: duration * 10), playbackRate: 1)
         try await advanceAndSettle(clock: clock, nanoseconds: 500_000_000)
+        let boundaryWriteCompleted = await pumpUntil { await backend.setCallCount() >= 2 }
+        XCTAssertTrue(boundaryWriteCompleted)
         return (runner, backend, clock)
     }
 
