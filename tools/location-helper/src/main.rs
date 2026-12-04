@@ -249,7 +249,10 @@ mod tests {
     #[test]
     fn single_usb_device_accepts_exactly_one_usb_device() {
         let devices = vec![
-            device(Connection::Network(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10))), 7),
+            device(
+                Connection::Network(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10))),
+                7,
+            ),
             device(Connection::Usb, 8),
         ];
         let selected = single_usb_device(&devices).expect("one USB device");
