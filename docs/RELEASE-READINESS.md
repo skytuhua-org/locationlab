@@ -19,7 +19,7 @@ Use PASS only for the stated scope and exact tested revision. PARTIAL means some
 | G1 GPX core | PASS offline | rerun fixture/security/timing tests on candidate | C |
 | G2 drive core | PASS offline | rerun geometry, speed, closure and splice tests on candidate | B |
 | G3 runtime core | PASS offline | rerun lifecycle/timeout/recovery tests; native transport separately G5 | A |
-| G4 integrated preview | PARTIAL | concrete integration tests and unsigned build passed; run integrated simulator UI and hosted platform tests on candidate | C/D |
+| G4 integrated preview | PASS offline/simulator only | rerun integrated simulator UI, hosted platform tests and unsigned builds on each candidate; no physical claim | C/D |
 | G5 real set/hold/clear | BLOCKED | approved native transport, authorized signed iPhone, independent observer | A |
 | G6 physical movement/background | BLOCKED | G5 plus measured GPX, driving, interruption and restore scenarios; report unsupported background behavior | A/C |
 | G7 live traffic | BLOCKED | provider permission, approved restricted credentials/budget, authorized regional test and refresh validation | B/C |
