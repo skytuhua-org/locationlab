@@ -8,7 +8,7 @@ struct GPXImportView: View {
     let mapPreviewSimplified: Bool
 
     @State private var importerPresented = false
-    @State private var constantSpeedText = "4"
+    @State private var maximumSpeedText = "16"
     @State private var playbackRateText = "1"
     @State private var reader = LocalGPXReader()
     @State private var fileMessage: String?
@@ -160,20 +160,26 @@ struct GPXImportView: View {
                     HStack(spacing: 8) {
                         LabLabeledField(
                             tag: "m/s",
-                            placeholder: "Speed",
-                            text: $constantSpeedText,
+                            placeholder: "Max speed",
+                            text: $maximumSpeedText,
                             identifier: "generated-speed-input"
                         )
-                        Button("Compile Generated") {
-                            guard let speed = Double(constantSpeedText) else { return }
-                            Task { await model.compileGPX(mode: .constantSpeed(metersPerSecond: speed), gapPolicy: .pauseAtBoundary) }
+                        Button("Compile Dynamic") {
+                            guard let speed = Double(maximumSpeedText) else { return }
+                            Task { await model.compileGPX(mode: .dynamicSpeed(maximumMetersPerSecond: speed), gapPolicy: .pauseAtBoundary) }
                         }
                         .font(.subheadline.weight(.semibold))
                         .buttonStyle(.bordered)
                         .buttonBorderShape(.roundedRectangle(radius: LabDesign.controlCornerRadius))
-                        .disabled(model.state.selectedGPXTrackIndex == nil || model.state.isCompilingGPX || Double(constantSpeedText) == nil)
+                        .disabled(model.state.selectedGPXTrackIndex == nil || model.state.isCompilingGPX || Double(maximumSpeedText) == nil)
                         .accessibilityIdentifier("compile-generated-gpx")
                     }
+
+                    Text("Synthetic dynamic timing only: slower on curved or turning sections, up to the entered maximum on straight sections. No provider or road classification is used.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("dynamic-speed-explanation")
                 }
 
                 if let timeline = model.state.compiledGPXTimeline {

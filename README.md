@@ -21,7 +21,7 @@ Native Swift iPhone location-simulation research and development for authorized 
 ## Current capabilities
 
 - **Hold:** select a coordinate and run a preview session.
-- **GPX:** local file import, strict recorded timing or explicitly selected generated speed, segment-boundary confirmation, pause/resume and clear.
+- **GPX:** local file import, strict recorded timing or explicitly selected geometry-dependent dynamic generated speed, segment-boundary confirmation, pause/resume and clear.
 - **Drive:** route normalization and constrained motion/timeline generation with synthetic inputs; refresh orchestration and suffix validation exist but live provider activation is blocked.
 - **Device:** bounded transport adapter, health/recovery contracts and independent observer are implemented. No validated native transport or supported physical-device combination is established.
 

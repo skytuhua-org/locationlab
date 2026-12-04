@@ -94,14 +94,61 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
         )
     }
 
+    public func compileDynamicSpeed(_ track: GPXTrack, maximumMetersPerSecond: Double, gapPolicy: GapPolicy) throws -> Timeline {
+        try compileDynamicSpeed(
+            track,
+            maximumMetersPerSecond: maximumMetersPerSecond,
+            gapPolicy: gapPolicy,
+            cancellationProbe: { Task.isCancelled }
+        )
+    }
+
     func compileConstantSpeed(
         _ track: GPXTrack,
         metersPerSecond: Double,
         gapPolicy: GapPolicy,
         cancellationProbe: () -> Bool
     ) throws -> Timeline {
+        try compileGeneratedSpeed(
+            track,
+            referenceMetersPerSecond: metersPerSecond,
+            gapPolicy: gapPolicy,
+            cancellationProbe: cancellationProbe,
+            speedForEdge: { _, _, _ in metersPerSecond }
+        )
+    }
+
+    func compileDynamicSpeed(
+        _ track: GPXTrack,
+        maximumMetersPerSecond: Double,
+        gapPolicy: GapPolicy,
+        cancellationProbe: () -> Bool = { Task.isCancelled }
+    ) throws -> Timeline {
+        try compileGeneratedSpeed(
+            track,
+            referenceMetersPerSecond: maximumMetersPerSecond,
+            gapPolicy: gapPolicy,
+            cancellationProbe: cancellationProbe,
+            speedForEdge: { edgeIndex, vertices, geometry in
+                dynamicGeneratedSpeed(
+                    edgeIndex: edgeIndex,
+                    vertices: vertices,
+                    geometry: geometry,
+                    maximumMetersPerSecond: maximumMetersPerSecond
+                )
+            }
+        )
+    }
+
+    private func compileGeneratedSpeed(
+        _ track: GPXTrack,
+        referenceMetersPerSecond: Double,
+        gapPolicy: GapPolicy,
+        cancellationProbe: () -> Bool,
+        speedForEdge: (_ edgeIndex: Int, _ vertices: [GPXPoint], _ geometry: PathGeometry) -> Double
+    ) throws -> Timeline {
         if cancellationProbe() { throw ReplayError.cancelled }
-        guard metersPerSecond.isFinite, metersPerSecond > 0, metersPerSecond <= 100 else {
+        guard referenceMetersPerSecond.isFinite, referenceMetersPerSecond > 0, referenceMetersPerSecond <= 100 else {
             throw ReplayError.invalidSpeed
         }
         try validateResourceLimits(track)
@@ -136,15 +183,20 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
 
             var elapsedValues = [0.0]
             elapsedValues.reserveCapacity(vertices.count)
+            var edgeSpeeds: [Double] = []
+            edgeSpeeds.reserveCapacity(max(0, vertices.count - 1))
             if vertices.count > 1 {
                 for index in 0..<(vertices.count - 1) {
                     if cancellationProbe() { throw ReplayError.cancelled }
                     let edgeDistance = geometry.cumulativeMeters[index + 1] - geometry.cumulativeMeters[index]
-                    let edgeElapsed = edgeDistance / metersPerSecond
+                    let edgeSpeed = speedForEdge(index, vertices, geometry)
+                    let edgeElapsed = edgeDistance / edgeSpeed
                     guard edgeDistance.isFinite, edgeDistance > 0,
+                          edgeSpeed.isFinite, edgeSpeed > 0, edgeSpeed <= 100,
                           edgeElapsed.isFinite, edgeElapsed > 0 else {
                         throw ReplayError.invalidTrack
                     }
+                    edgeSpeeds.append(edgeSpeed)
                     let nextElapsed = elapsedValues[elapsedValues.count - 1] + edgeElapsed
                     guard nextElapsed.isFinite, nextElapsed > elapsedValues[elapsedValues.count - 1] else {
                         throw ReplayError.invalidTrack
@@ -175,11 +227,20 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
                     course = vertices[index - 1].coordinate.bearing(to: point.coordinate)
                 }
 
+                let modeledSpeed: Double?
+                if vertices.count == 1 {
+                    modeledSpeed = 0
+                } else if index + 1 < vertices.count {
+                    modeledSpeed = edgeSpeeds[index]
+                } else {
+                    modeledSpeed = edgeSpeeds[index - 1]
+                }
+
                 knots.append(PlaybackFrame(
                     elapsedSeconds: elapsedValues[index],
                     coordinate: point.coordinate,
                     distanceMeters: absoluteDistance,
-                    modeledSpeedMPS: vertices.count == 1 ? 0 : metersPerSecond,
+                    modeledSpeedMPS: modeledSpeed,
                     modeledCourseDegrees: course
                 ))
             }
@@ -200,6 +261,67 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
         } catch {
             throw ReplayError.invalidTrack
         }
+    }
+
+    private func dynamicGeneratedSpeed(
+        edgeIndex: Int,
+        vertices: [GPXPoint],
+        geometry: PathGeometry,
+        maximumMetersPerSecond: Double
+    ) -> Double {
+        let edgeStart = geometry.cumulativeMeters[edgeIndex]
+        let edgeEnd = geometry.cumulativeMeters[edgeIndex + 1]
+        let centerDistance = (edgeStart + edgeEnd) / 2
+        let curvatureDegrees = max(
+            windowedCurvatureDegrees(at: centerDistance, geometry: geometry),
+            max(
+                turnDegrees(atVertex: edgeIndex, in: vertices),
+                turnDegrees(atVertex: edgeIndex + 1, in: vertices)
+            )
+        )
+
+        let factor: Double
+        if curvatureDegrees >= 45 {
+            factor = 0.35
+        } else if curvatureDegrees >= 20 {
+            factor = 0.55
+        } else if curvatureDegrees >= 8 {
+            factor = 0.75
+        } else {
+            factor = 1.0
+        }
+        return maximumMetersPerSecond * factor
+    }
+
+    private func windowedCurvatureDegrees(at distanceMeters: Double, geometry: PathGeometry) -> Double {
+        guard geometry.totalMeters > 0 else { return 0 }
+        let windowMeters = min(100, max(10, geometry.totalMeters / 4))
+        let beforeDistance = max(0, distanceMeters - windowMeters)
+        let afterDistance = min(geometry.totalMeters, distanceMeters + windowMeters)
+        guard afterDistance > beforeDistance else { return 0 }
+
+        let before = geometry.coordinate(at: beforeDistance)
+        let middle = geometry.coordinate(at: distanceMeters)
+        let after = geometry.coordinate(at: afterDistance)
+        return bearingDeltaDegrees(
+            before.bearing(to: middle),
+            middle.bearing(to: after)
+        )
+    }
+
+    private func bearingDeltaDegrees(_ first: Double?, _ second: Double?) -> Double {
+        guard let first, let second else { return 0 }
+        let difference = abs(second - first)
+        return min(difference, 360 - difference)
+    }
+
+    private func turnDegrees(atVertex index: Int, in vertices: [GPXPoint]) -> Double {
+        guard index > 0, index + 1 < vertices.count,
+              let incoming = vertices[index - 1].coordinate.bearing(to: vertices[index].coordinate),
+              let outgoing = vertices[index].coordinate.bearing(to: vertices[index + 1].coordinate) else {
+            return 0
+        }
+        return bearingDeltaDegrees(incoming, outgoing)
     }
 
     private func validateResourceLimits(_ track: GPXTrack) throws {
