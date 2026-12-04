@@ -49,6 +49,17 @@ struct DrivingView: View {
                         isEditingEndpoints = true
                     }
                 } else {
+                    Button { useCurrentLocationAsOrigin() } label: {
+                        Label(isResolvingCurrentLocation ? "Locating…" : "Current as A", systemImage: "location.fill")
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(isResolvingCurrentLocation)
+                    .accessibilityLabel("Use Current Location as A")
+                    .accessibilityIdentifier("use-current-origin")
+
                     compactTextButton(title: "Swap", systemImage: "arrow.up.arrow.down") {
                         swapEndpoints()
                     }
@@ -72,18 +83,6 @@ struct DrivingView: View {
             PlaceSearchField(inputIdentifier: "drive-place-search-input", submitIdentifier: "drive-place-search-submit") { coordinate in
                 setEndpoint(coordinate, target: activeTarget)
             }
-
-            Button { useCurrentLocationAsOrigin() } label: {
-                Label(isResolvingCurrentLocation ? "Finding location…" : "Use Current Location as A", systemImage: "location.fill")
-                    .font(.caption.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.roundedRectangle(radius: 10))
-            .controlSize(.small)
-            .disabled(isResolvingCurrentLocation)
-            .accessibilityIdentifier("use-current-origin")
 
             if let currentLocationMessage {
                 Text(currentLocationMessage)
@@ -140,6 +139,7 @@ struct DrivingView: View {
                 Text(warning)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
 
             LabPrimaryActionButton(

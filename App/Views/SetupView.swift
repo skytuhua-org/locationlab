@@ -78,6 +78,10 @@ struct SetupView: View {
         return "preview-map"
     }
 
+    private var sessionPollingID: String {
+        "\(scenePhase)-\(PlaybackPanel.shouldDisplay(for: model.state))"
+    }
+
     private var hasMapTarget: Bool {
         mapSelectedCoordinate != nil || mapSecondaryCoordinate != nil || !mapRouteCoordinates.isEmpty || !mapGPXSegments.isEmpty
     }
@@ -116,6 +120,13 @@ struct SetupView: View {
         }
         .task(id: activeGPXTrackIdentity) {
             await loadSelectedGPXSegments()
+        }
+        .task(id: sessionPollingID) {
+            guard scenePhase == .active, PlaybackPanel.shouldDisplay(for: model.state) else { return }
+            while !Task.isCancelled {
+                await model.refreshSnapshot()
+                try? await Task.sleep(for: .milliseconds(250))
+            }
         }
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
@@ -167,17 +178,12 @@ struct SetupView: View {
             }
             .padding(.horizontal, 14)
 
-            if PlaybackPanel.shouldDisplay(for: model.state) {
-                PlaybackPanel(model: model)
-                    .padding(.horizontal, 12)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
             controlSheet
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
         }
         .animation(LabDesign.spring, value: PlaybackPanel.shouldDisplay(for: model.state))
+        .animation(LabDesign.spring, value: PlaybackPanel.ownsSheet(for: model.state))
         .animation(LabDesign.spring, value: isSheetCollapsed)
     }
 
@@ -193,10 +199,7 @@ struct SetupView: View {
 
             ScrollView {
                 VStack(spacing: 10) {
-                    if PlaybackPanel.shouldDisplay(for: model.state) {
-                        PlaybackPanel(model: model)
-                    }
-                    controlCardContent
+                    sheetContent
                         .padding(14)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .overlay(
@@ -380,17 +383,17 @@ struct SetupView: View {
 
                 if !isSheetCollapsed {
                     ViewThatFits(in: .vertical) {
-                        controlCardContent
-                            .padding(.horizontal, 16)
-                            .padding(.top, 4)
-                            .padding(.bottom, 16)
+                        sheetContent
+                            .padding(.horizontal, 14)
+                            .padding(.top, 2)
+                            .padding(.bottom, 12)
                             .fixedSize(horizontal: false, vertical: true)
 
                         ScrollView(showsIndicators: false) {
-                            controlCardContent
-                                .padding(.horizontal, 16)
-                                .padding(.top, 4)
-                                .padding(.bottom, 16)
+                            sheetContent
+                                .padding(.horizontal, 14)
+                                .padding(.top, 2)
+                                .padding(.bottom, 12)
                         }
                         .scrollDismissesKeyboard(.immediately)
                         .scrollBounceBehavior(.basedOnSize)
@@ -402,19 +405,34 @@ struct SetupView: View {
     }
 
     private var sheetMaxHeight: CGFloat {
-        let base: CGFloat = PlaybackPanel.shouldDisplay(for: model.state) ? 260 : 380
         switch model.state.mode {
-        case .hold: return base
-        case .drive: return min(base + 110, 500)
-        case .gpx: return min(base + 60, 440)
+        case .hold: return 340
+        case .drive: return 360
+        case .gpx: return 400
         }
     }
 
     private var collapsedSheetLabel: String {
+        if PlaybackPanel.ownsSheet(for: model.state) { return "Session Controls" }
         switch model.state.mode {
         case .hold: return "Hold Controls"
         case .drive: return "Route Controls"
         case .gpx: return "GPX Replay Controls"
+        }
+    }
+
+    @ViewBuilder
+    private var sheetContent: some View {
+        if PlaybackPanel.shouldDisplay(for: model.state) {
+            VStack(alignment: .leading, spacing: 10) {
+                PlaybackPanel(model: model)
+                if !PlaybackPanel.ownsSheet(for: model.state) {
+                    Divider()
+                    controlCardContent
+                }
+            }
+        } else {
+            controlCardContent
         }
     }
 

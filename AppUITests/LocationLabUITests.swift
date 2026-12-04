@@ -44,15 +44,15 @@ final class LocationLabUITests: XCTestCase {
         start.tap()
 
         XCTAssertTrue(app.staticTexts["Holding"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["stop-session"].exists)
-        XCTAssertTrue(app.staticTexts["Last service acknowledgement: none"].exists)
+        XCTAssertTrue(app.buttons["stop-session"].isHittable)
+        XCTAssertFalse(app.staticTexts["Last service acknowledgement: none"].exists)
+        XCTAssertFalse(app.buttons["pause-session"].exists)
+        XCTAssertFalse(app.buttons["confirm-boundary"].exists)
         app.buttons["mode-gpx"].tap()
-        let importButton = app.buttons["import-gpx"]
-        let syntheticButton = app.buttons["load-synthetic-gpx"]
-        XCTAssertTrue(importButton.waitForExistence(timeout: 5))
-        XCTAssertTrue(syntheticButton.waitForExistence(timeout: 5))
-        XCTAssertFalse(importButton.isEnabled)
-        XCTAssertFalse(syntheticButton.isEnabled)
+        XCTAssertTrue(app.buttons["stop-session"].isHittable)
+        XCTAssertFalse(app.buttons["import-gpx"].exists)
+        XCTAssertFalse(app.buttons["load-synthetic-gpx"].exists)
+        XCTAssertFalse(app.buttons["start-replay"].exists)
     }
 
     func testPauseResumeGPXSyntheticTrack() {
@@ -60,8 +60,12 @@ final class LocationLabUITests: XCTestCase {
         startSyntheticReplay(app)
 
         XCTAssertTrue(app.staticTexts["Running"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["pause-session"].isHittable)
+        XCTAssertTrue(app.buttons["stop-session"].isHittable)
+        XCTAssertFalse(app.buttons["confirm-boundary"].exists)
         app.buttons["pause-session"].tap()
         XCTAssertTrue(app.staticTexts["Paused"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["resume-session"].isHittable)
         app.buttons["resume-session"].tap()
         XCTAssertTrue(app.staticTexts["Running"].waitForExistence(timeout: 5))
     }
@@ -81,6 +85,7 @@ final class LocationLabUITests: XCTestCase {
 
         XCTAssertTrue(app.staticTexts["Segment boundary"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["confirm-boundary"].isEnabled)
+        XCTAssertTrue(app.buttons["confirm-boundary"].isHittable)
         app.buttons["confirm-boundary"].tap()
         XCTAssertTrue(app.staticTexts["Running"].waitForExistence(timeout: 5))
     }
@@ -120,6 +125,9 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertTrue(app.buttons["start-driving"].isEnabled)
         app.buttons["start-driving"].tap()
         XCTAssertTrue(app.staticTexts["Running"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["pause-session"].isHittable)
+        XCTAssertTrue(app.buttons["stop-session"].isHittable)
+        XCTAssertFalse(app.buttons["start-driving"].exists)
     }
 
     func testTrafficStaleLabel() {
@@ -157,8 +165,8 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Holding"].waitForExistence(timeout: 5))
         app.buttons["stop-session"].tap()
         XCTAssertTrue(app.staticTexts["Stopped"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["stop-session"].exists)
-        XCTAssertFalse(app.buttons["stop-session"].isEnabled)
+        XCTAssertFalse(app.buttons["stop-session"].exists)
+        XCTAssertTrue(app.buttons["start-hold"].isEnabled)
     }
 
     func testModeSelectorRemainsHittableAfterScrolling() {

@@ -1,4 +1,5 @@
 import SwiftUI
+import LocationContracts
 import AppModel
 
 struct DiagnosticsView: View {
@@ -13,6 +14,12 @@ struct DiagnosticsView: View {
                     if let message = model.state.session.message {
                         LabeledContent("Runtime", value: message)
                     }
+                }
+
+                Section("Session") {
+                    LabeledContent("Planned", value: model.state.session.planned.map { Self.format($0.coordinate) } ?? "None")
+                    LabeledContent("Last service acknowledgement", value: model.state.session.lastAcknowledgedCoordinate.map(Self.format) ?? "None")
+                    LabeledContent("Observed physical location", value: "Not independently measured")
                 }
 
                 if model.state.recoveryRestoreRequired {
@@ -38,6 +45,10 @@ struct DiagnosticsView: View {
             .navigationTitle("Status & Diagnostics")
             .navigationBarTitleDisplayMode(.inline)
         }
+    }
+
+    private static func format(_ coordinate: Coordinate) -> String {
+        String(format: "%.5f, %.5f", coordinate.latitude, coordinate.longitude)
     }
 
     private var executionTitle: String {
