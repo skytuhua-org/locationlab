@@ -12,6 +12,7 @@ public enum RuntimeError: Error, Equatable, Sendable {
     case operationInProgress
     case notRunning
     case invalidSplice
+    case invalidPairingRecord
 
     public var userMessage: String {
         switch self {
@@ -35,6 +36,8 @@ public enum RuntimeError: Error, Equatable, Sendable {
             return "No playback session is running."
         case .invalidSplice:
             return "The replacement route segment is not continuous with the active timeline."
+        case .invalidPairingRecord:
+            return "The pairing record is invalid."
         }
     }
 }
