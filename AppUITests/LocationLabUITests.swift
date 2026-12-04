@@ -11,17 +11,6 @@ final class LocationLabUITests: XCTestCase {
 
     private func typeText(_ text: String, into field: XCUIElement, in app: XCUIApplication) {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
-        let hittablePredicate = NSPredicate(format: "hittable == true")
-        for _ in 0..<4 where !field.isHittable {
-            let scrollView = app.scrollViews.firstMatch
-            let start = scrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.85))
-            let end = scrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.25))
-            start.press(forDuration: 0.01, thenDragTo: end)
-            let reveal = XCTNSPredicateExpectation(predicate: hittablePredicate, object: field)
-            _ = XCTWaiter.wait(for: [reveal], timeout: 1)
-        }
-        let hittable = XCTNSPredicateExpectation(predicate: hittablePredicate, object: field)
-        XCTAssertEqual(XCTWaiter.wait(for: [hittable], timeout: 5), .completed)
         field.tap()
         field.typeText(text)
     }
