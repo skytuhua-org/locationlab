@@ -12,8 +12,12 @@ echo "kernel=$(uname -srm)"
 echo "xcode_path=$(xcode-select -p)"
 xcodebuild -version | sed 's/^/xcode=/'
 echo "swift_version=$(swift --version 2>&1 | tr '\n' ' ' | sed 's/  */ /g' | sed 's/ $//')"
-if command -v xcodegen >/dev/null 2>&1; then
-  echo "xcodegen=$(xcodegen version)"
+. Scripts/xcodegen-pin.env
+pinned_xcodegen=".build/tools/xcodegen/${XCODEGEN_VERSION}/bin/xcodegen"
+if [[ -x "$pinned_xcodegen" ]]; then
+  echo "xcodegen=$("$pinned_xcodegen" --version) pinned=${XCODEGEN_VERSION}"
+elif command -v xcodegen >/dev/null 2>&1; then
+  echo "xcodegen=$(xcodegen version) unpinned-system"
 else
   echo 'xcodegen=NOT INSTALLED'
 fi

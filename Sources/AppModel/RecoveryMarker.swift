@@ -1,27 +1,67 @@
 import Foundation
 import LocationContracts
 
+public struct RecoveryMarkerFileOperations: Sendable {
+    public let fileExists: @Sendable (URL) -> Bool
+    public let createDirectory: @Sendable (URL) throws -> Void
+    public let writeMarker: @Sendable (URL) throws -> Void
+    public let removeItem: @Sendable (URL) throws -> Void
+    public let excludeFromBackup: @Sendable (URL) throws -> Void
+
+    public init(
+        fileExists: @escaping @Sendable (URL) -> Bool,
+        createDirectory: @escaping @Sendable (URL) throws -> Void,
+        writeMarker: @escaping @Sendable (URL) throws -> Void,
+        removeItem: @escaping @Sendable (URL) throws -> Void,
+        excludeFromBackup: @escaping @Sendable (URL) throws -> Void
+    ) {
+        self.fileExists = fileExists
+        self.createDirectory = createDirectory
+        self.writeMarker = writeMarker
+        self.removeItem = removeItem
+        self.excludeFromBackup = excludeFromBackup
+    }
+
+    public static let system = RecoveryMarkerFileOperations(
+        fileExists: { FileManager.default.fileExists(atPath: $0.path) },
+        createDirectory: { try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true) },
+        writeMarker: { try Data([1]).write(to: $0, options: .atomic) },
+        removeItem: { try FileManager.default.removeItem(at: $0) },
+        excludeFromBackup: { url in
+            #if os(macOS) || os(iOS) || os(tvOS) || os(watchOS)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            var mutableURL = url
+            try mutableURL.setResourceValues(values)
+            #endif
+        }
+    )
+}
+
 /// Stores only the presence of an unreconciled real-device session. It stores no coordinates.
 public struct RecoveryMarkerStore: Sendable {
     public let fileURL: URL
+    private let operations: RecoveryMarkerFileOperations
 
-    public init(fileURL: URL) {
+    public init(fileURL: URL, operations: RecoveryMarkerFileOperations = .system) {
         self.fileURL = fileURL
+        self.operations = operations
     }
 
     public func markerExists() -> Bool {
-        FileManager.default.fileExists(atPath: fileURL.path)
+        operations.fileExists(fileURL)
     }
 
     public func mark() throws {
         let directory = fileURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try Data([1]).write(to: fileURL, options: .atomic)
+        try operations.createDirectory(directory)
+        try operations.writeMarker(fileURL)
+        try operations.excludeFromBackup(fileURL)
     }
 
     public func clear() throws {
         if markerExists() {
-            try FileManager.default.removeItem(at: fileURL)
+            try operations.removeItem(fileURL)
         }
     }
 }

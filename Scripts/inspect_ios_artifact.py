@@ -146,7 +146,7 @@ def inspect_artifact(path, project_file, target, require_iphone_only=False, requ
             if code == 0:
                 architectures = stdout.strip()
 
-    debug_hook_marker_count = 0
+    debug_hook_marker_count = None
     if forbid_debug_hooks and executable and os.path.isfile(executable):
         code, stdout, stderr = run_text(["strings", executable])
         if code != 0:
@@ -194,7 +194,7 @@ def inspect_artifact(path, project_file, target, require_iphone_only=False, requ
         ("team_identifier", team_identifier),
         ("entitlements_xml_bytes", str(entitlement_bytes)),
         ("privacy_manifest_count", str(privacy_count)),
-        ("debug_hook_marker_count", str(debug_hook_marker_count)),
+        ("debug_hook_marker_count", str(debug_hook_marker_count) if debug_hook_marker_count is not None else "not_scanned"),
     ]
     if entitlement_stderr.strip() and "Executable=" not in entitlement_stderr:
         warnings.append("codesign entitlement inspection emitted unexpected output")
@@ -240,6 +240,10 @@ targets:
         status, fields, errors, _warnings = inspect_artifact(app, project, "LocationLab", forbid_debug_hooks=True)
         assert status == 0, errors
         assert dict(fields)["bundle_identifier"] == "org.example.app"
+        assert dict(fields)["debug_hook_marker_count"] == "0"
+        unscanned_status, unscanned_fields, unscanned_errors, _unscanned_warnings = inspect_artifact(app, project, "LocationLab")
+        assert unscanned_status == 0, unscanned_errors
+        assert dict(unscanned_fields)["debug_hook_marker_count"] == "not_scanned"
         with open(executable, "a", encoding="utf-8") as handle:
             handle.write("\n# -uitest-device-unavailable\n")
         hook_status, _hook_fields, hook_errors, _hook_warnings = inspect_artifact(

@@ -22,4 +22,16 @@ if [[ -n "$secret_like_files" ]]; then
   exit 1
 fi
 
+python3 - <<'PY2'
+import re
+from pathlib import Path
+workflow = Path('.github/workflows/ci.yml').read_text()
+source = Path('AppUITests/LocationLabUITests.swift').read_text()
+tests = sorted(set(re.findall(r'^    func (test[A-Za-z0-9_]+)\(', source, re.M)))
+missing = [name for name in tests if name not in workflow]
+if missing:
+    raise SystemExit('ERROR: UI tests missing from CI shards: ' + ', '.join(missing))
+print(f'CI_UI_SHARD_COVERAGE_OK count={len(tests)}')
+PY2
+
 echo 'RELEASE_SCRIPT_VALIDATION_OK'

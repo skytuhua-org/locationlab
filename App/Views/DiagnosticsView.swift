@@ -3,28 +3,58 @@ import AppModel
 
 struct DiagnosticsView: View {
     let model: LocationLabModel
-    @State private var isExpanded = true
 
     var body: some View {
-        DisclosureGroup("Diagnostics and limitations", isExpanded: $isExpanded) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(trafficText)
-                    .accessibilityIdentifier("traffic-status")
-                Text("Planned positions are model output. Service acknowledgements are transport results. Observed physical positions require the separate Observer app and are not measured here.")
-                Text("A software-simulated source flag can be visible to other applications. Not all applications necessarily accept simulated locations.")
-                Text("Pairing credentials, raw provider responses, private GPX contents, and exact private traces are not shown or uploaded.")
-                if let message = model.state.session.message {
-                    Text("Runtime message: \(message)")
+        NavigationStack {
+            List {
+                Section("Execution") {
+                    LabeledContent("Mode", value: executionTitle)
+                    LabeledContent("Traffic", value: DiagnosticsView.trafficStatusText(for: model.state.trafficPresentation))
+                    if let message = model.state.session.message {
+                        LabeledContent("Runtime", value: message)
+                    }
+                }
+
+                if model.state.recoveryRestoreRequired {
+                    Section("Recovery") {
+                        Label("Previous device session unresolved. Use Restore Actual Location to clear it.", systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+                }
+
+                Section("Measurement & Privacy") {
+                    Text("Planned positions are model output. Service acknowledgements are transport results. Observed physical positions require the separate Observer app and are not measured here.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Text("A software-simulated source flag can be visible to other applications. Not all applications necessarily accept simulated locations.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Text("Pairing credentials, raw provider responses, private GPX contents, and exact private traces are not shown or uploaded.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .navigationTitle("Status & Diagnostics")
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 
-    private var trafficText: String {
-        switch model.state.trafficPresentation {
+    private var executionTitle: String {
+        switch model.state.executionMode {
+        case .preview:
+            return "Preview only"
+        case .deviceUnavailable(let reason):
+            return reason
+        case .deviceEnabled:
+            return "Device simulation enabled"
+        case .deviceValidation(let consented):
+            return consented ? "Validation (consented)" : "Validation (consent required)"
+        }
+    }
+
+    static func trafficStatusText(for presentation: TrafficPresentation) -> String {
+        switch presentation {
         case .unavailable:
             return "Traffic: unavailable"
         case .synthetic:

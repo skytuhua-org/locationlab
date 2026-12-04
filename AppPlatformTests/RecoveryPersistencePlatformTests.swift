@@ -5,6 +5,8 @@ import DeviceRuntime
 import LocationContracts
 @testable import LocationLab
 
+private struct ExpectedMarkerWriteFailure: Error {}
+
 final class RecoveryPersistencePlatformTests: XCTestCase {
     private var temporaryDirectory: URL!
 
@@ -30,6 +32,8 @@ final class RecoveryPersistencePlatformTests: XCTestCase {
         XCTAssertTrue(store.markerExists())
         let data = try Data(contentsOf: temporaryDirectory.appendingPathComponent("device-recovery.marker"))
         XCTAssertEqual(data, Data([1]))
+        var markerURL = temporaryDirectory.appendingPathComponent("device-recovery.marker")
+        XCTAssertEqual(try markerURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
 
         XCTAssertTrue(makeStore().markerExists())
         try store.clear()
@@ -46,6 +50,34 @@ final class RecoveryPersistencePlatformTests: XCTestCase {
             _ = try await backend.setCoordinate(try Coordinate(latitude: 37, longitude: -122), sequence: 0)
             XCTFail("Expected marker write failure")
         } catch {}
+    }
+
+    func testAtomicWriteFailureThroughFakeFileBoundaryFailsClosed() async throws {
+        let system = RecoveryMarkerFileOperations.system
+        let operations = RecoveryMarkerFileOperations(
+            fileExists: system.fileExists,
+            createDirectory: system.createDirectory,
+            writeMarker: { _ in throw ExpectedMarkerWriteFailure() },
+            removeItem: system.removeItem,
+            excludeFromBackup: system.excludeFromBackup
+        )
+        let store = RecoveryMarkerStore(
+            fileURL: temporaryDirectory.appendingPathComponent("device-recovery.marker"),
+            operations: operations
+        )
+        let backend = RecoveryMarkingBackend(backend: PreviewBackend(), markerStore: store)
+
+        do {
+            _ = try await backend.setCoordinate(try Coordinate(latitude: 37, longitude: -122), sequence: 0)
+            XCTFail("Expected fake atomic-write failure")
+        } catch {}
+    }
+
+    func testMalformedMarkerRemainsRecoveryRequired() throws {
+        let store = makeStore()
+        try Data([0, 1, 2, 3]).write(to: store.fileURL)
+
+        XCTAssertTrue(store.markerExists())
     }
 
     func testAbsentMarkerConstructsIdleRunner() async {
