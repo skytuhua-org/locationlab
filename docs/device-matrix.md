@@ -1,6 +1,6 @@
 # Device support matrix
 
-**Status: no validated physical iPhone configuration.** Integrated main baseline 74f6faf passed package tests and unsigned simulator builds for LocationLab and LocationObserver ([CI 47276972374](https://github.com/skytuhua-org/locationlab/actions/runs/47276972374)). DeviceServiceBackend is a bounded adapter to DeveloperTransport; no actual native transport is integrated. The app defaults to PreviewBackend. iOS 17.0 is a compilation floor, not supported-device evidence.
+**Status: no validated physical iPhone configuration.** Integrated main candidate content 2001042f passed 294/294 package tests, 22/22 integrated simulator UI/hosted tests, and unsigned simulator builds for LocationLab and LocationObserver ([CI 47305235324](https://github.com/skytuhua-org/locationlab/actions/runs/47305235324)). DeviceServiceBackend is a bounded adapter to DeveloperTransport; no actual native transport is integrated. The app defaults to PreviewBackend. iOS 17.0 is a compilation floor, not supported-device evidence.
 
 | Device model | Exact iOS build | Signing mode | Transport/library revision | Set/hold/clear | GPX/drive | App switch | Lock 60 min | Network loss | Restore evidence | Verdict |
 |---|---|---|---|---|---|---|---|---|---|---|

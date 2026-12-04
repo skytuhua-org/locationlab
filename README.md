@@ -25,7 +25,7 @@ Native Swift iPhone location-simulation research and development for authorized 
 - **Drive:** route normalization and constrained motion/timeline generation with synthetic inputs; refresh orchestration and suffix validation exist but live provider activation is blocked.
 - **Device:** bounded transport adapter, health/recovery contracts and independent observer are implemented. No validated native transport or supported physical-device combination is established.
 
-Package tests and unsigned simulator builds passed on the integrated main baseline `74f6faf0b75e915f1677446e55aa57e34b0ee833`: [CI run 47276972374](https://github.com/skytuhua-org/locationlab/actions/runs/47276972374), 259 XCTest cases, zero failures. This is not a physical-device, integrated UI-test or release certification.
+The integrated main candidate content at `2001042f3c846cded3a636077b813dc71cca9e2e` passed 294/294 Swift package XCTest cases and 22/22 integrated simulator UI/hosted XCTest cases in [CI run 47305235324](https://github.com/skytuhua-org/locationlab/actions/runs/47305235324); unsigned Debug/Release simulator builds also passed. This is not a physical-device or release certification.
 
 ## Build locally
 
