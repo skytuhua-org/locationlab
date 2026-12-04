@@ -30,6 +30,8 @@ final class RecoveryPersistencePlatformTests: XCTestCase {
         XCTAssertTrue(store.markerExists())
         let data = try Data(contentsOf: temporaryDirectory.appendingPathComponent("device-recovery.marker"))
         XCTAssertEqual(data, Data([1]))
+        var markerURL = temporaryDirectory.appendingPathComponent("device-recovery.marker")
+        XCTAssertEqual(try markerURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
 
         XCTAssertTrue(makeStore().markerExists())
         try store.clear()
@@ -46,6 +48,13 @@ final class RecoveryPersistencePlatformTests: XCTestCase {
             _ = try await backend.setCoordinate(try Coordinate(latitude: 37, longitude: -122), sequence: 0)
             XCTFail("Expected marker write failure")
         } catch {}
+    }
+
+    func testMalformedMarkerRemainsRecoveryRequired() throws {
+        let store = makeStore()
+        try Data([0, 1, 2, 3]).write(to: store.fileURL)
+
+        XCTAssertTrue(store.markerExists())
     }
 
     func testAbsentMarkerConstructsIdleRunner() async {
