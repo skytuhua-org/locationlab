@@ -11,6 +11,7 @@ use idevice::rsd::RsdHandshake;
 use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdDevice};
 use idevice::{IdeviceError, IdeviceService, ReadWrite};
 use plist::Value;
+use sha2::{Digest, Sha256};
 use std::error::Error;
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -105,8 +106,16 @@ async fn pair_host(output_path: &str) -> HelperResult<()> {
     let port = listener.local_addr()?.port();
     let host_name = "LocationLab";
     let model = "Mac17,7";
-    let mut pairing_file = RpPairingFile::generate(host_name);
-    let host_info = PairableHostInfo::generate(host_name, model);
+    let mut pairing_file = if tokio::fs::try_exists(output_path).await? {
+        RpPairingFile::read_from_file(output_path).await?
+    } else {
+        let generated = RpPairingFile::generate(host_name);
+        generated.write_to_file(output_path).await?;
+        generated
+    };
+    let mut host_info = PairableHostInfo::generate(host_name, model);
+    let host_identity = Sha256::digest(pairing_file.private_key_bytes());
+    host_info.alt_irk.copy_from_slice(&host_identity[..16]);
     let service_identifier = pairing_file.identifier.clone();
     let mdns = mdns_sd::ServiceDaemon::new()?;
     mdns.set_service_name_len_max(30)?;

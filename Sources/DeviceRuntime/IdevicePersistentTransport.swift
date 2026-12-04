@@ -113,6 +113,7 @@ public struct ProcessPersistentCommandRunner: PersistentCommandRunning {
     private enum Connection: Sendable {
         case usb
         case tcp(deviceIP: String, pairingFilePath: String)
+        case remotePairing(deviceIP: String, pairingFilePath: String, port: UInt16)
     }
 
     private let executablePath: String
@@ -132,6 +133,18 @@ public struct ProcessPersistentCommandRunner: PersistentCommandRunning {
         ProcessPersistentCommandRunner(executablePath: executablePath, connection: .usb)
     }
 
+    public static func remotePairing(
+        executablePath: String,
+        deviceIP: String,
+        pairingFilePath: String,
+        port: UInt16 = 49_152
+    ) -> ProcessPersistentCommandRunner {
+        ProcessPersistentCommandRunner(
+            executablePath: executablePath,
+            connection: .remotePairing(deviceIP: deviceIP, pairingFilePath: pairingFilePath, port: port)
+        )
+    }
+
     public func start() async throws -> any PersistentCommandSession {
         guard validPath(executablePath) else { throw RuntimeError.backendUnavailable }
         let arguments: [String]
@@ -143,6 +156,11 @@ public struct ProcessPersistentCommandRunner: PersistentCommandRunning {
                 throw RuntimeError.backendUnavailable
             }
             arguments = ["serve", "tcp", deviceIP, pairingFilePath]
+        case let .remotePairing(deviceIP, pairingFilePath, port):
+            guard validDeviceIP(deviceIP), validPath(pairingFilePath), port != 0 else {
+                throw RuntimeError.backendUnavailable
+            }
+            arguments = ["serve", "rp", deviceIP, pairingFilePath, String(port)]
         }
         return try await ProcessPersistentCommandSession.start(
             executablePath: executablePath,
@@ -264,7 +282,6 @@ public actor ProcessPersistentCommandSession: PersistentCommandSession {
             }
         }
         if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-        process.waitUntilExit()
         readerTask?.cancel()
         finishOutput()
     }
