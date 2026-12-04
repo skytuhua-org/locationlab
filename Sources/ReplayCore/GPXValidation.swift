@@ -86,6 +86,7 @@ enum GPXValidation {
                        let currentTimestamp = point.timestamp {
                         let elapsed = currentTimestamp.timeIntervalSince(previousTimestamp)
                         let distance = previousPoint.coordinate.distance(to: point.coordinate)
+                        let moved = previousPoint.coordinate != point.coordinate
                         if elapsed.isFinite, distance.isFinite {
                             if elapsed < 0 {
                                 try append(ImportDiagnostic(
@@ -94,14 +95,14 @@ enum GPXValidation {
                                     segmentIndex: segmentIndex,
                                     pointIndex: pointIndex
                                 ))
-                            } else if elapsed == 0, distance > 0 {
+                            } else if elapsed == 0, moved {
                                 try append(ImportDiagnostic(
                                     code: .equalTimeConflict,
                                     trackIndex: trackIndex,
                                     segmentIndex: segmentIndex,
                                     pointIndex: pointIndex
                                 ))
-                            } else if elapsed > 0, distance > 0 {
+                            } else if elapsed > 0, moved {
                                 if elapsed > 30 {
                                     try append(ImportDiagnostic(
                                         code: .sparseSamples,

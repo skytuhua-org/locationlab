@@ -84,6 +84,16 @@ final class RecordedTrackCompilerTests: XCTestCase {
         assertCompileError(track, expected: .equalTimeConflict)
     }
 
+    func testDistinctSubnormalCoordinatesAtEqualTimeRejected() throws {
+        let timestamp = ReplayTestFixtures.date(0)
+        let close = try Coordinate(latitude: Double.leastNonzeroMagnitude, longitude: 0)
+        let track = ReplayTestFixtures.track(segments: [[
+            ReplayTestFixtures.point(0, 0, timestamp: timestamp),
+            GPXPoint(coordinate: close, timestamp: timestamp)
+        ]])
+        assertCompileError(track, expected: .equalTimeConflict)
+    }
+
     func testBackwardsTimeRejected() {
         let track = ReplayTestFixtures.track(segments: [[
             ReplayTestFixtures.point(0, 0, timestamp: ReplayTestFixtures.date(10)),

@@ -272,6 +272,17 @@ final class GPXImporterTests: XCTestCase {
         XCTAssertEqual(conflictDocument.diagnostics, [
             ImportDiagnostic(code: .equalTimeConflict, trackIndex: 0, segmentIndex: 0, pointIndex: 1)
         ])
+
+        let subnormalConflict = ReplayTestFixtures.xmlDocument(body: """
+        <trk><trkseg>
+          <trkpt lat="0" lon="0"><time>2000-01-01T00:00:00Z</time></trkpt>
+          <trkpt lat="5e-324" lon="0"><time>2000-01-01T00:00:00Z</time></trkpt>
+        </trkseg></trk>
+        """)
+        let subnormalDocument = try GPXImporter().parse(ReplayTestFixtures.data(subnormalConflict))
+        XCTAssertEqual(subnormalDocument.diagnostics, [
+            ImportDiagnostic(code: .equalTimeConflict, trackIndex: 0, segmentIndex: 0, pointIndex: 1)
+        ])
     }
 
     func testSparseAndExtremeIntervals() throws {

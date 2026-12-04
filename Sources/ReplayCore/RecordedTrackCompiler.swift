@@ -266,11 +266,12 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
             if elapsed < 0 {
                 throw ReplayError.nonMonotonicTimestamp
             }
+            let moved = previous.coordinate != current.coordinate
             if elapsed == 0 {
-                if distance > 0 { throw ReplayError.equalTimeConflict }
+                if moved { throw ReplayError.equalTimeConflict }
                 continue
             }
-            if distance > 0, distance / elapsed > 100 {
+            if moved, distance / elapsed > 100 {
                 throw ReplayError.extremeJump
             }
         }
