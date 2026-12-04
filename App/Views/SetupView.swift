@@ -17,6 +17,12 @@ struct SetupView: View {
                             .foregroundStyle(.red)
                             .accessibilityIdentifier("error-message")
                     }
+                    if let notice = model.state.noticeMessage {
+                        Text(notice)
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                            .accessibilityIdentifier("notice-message")
+                    }
 
                     switch model.state.mode {
                     case .hold:

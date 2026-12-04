@@ -102,6 +102,12 @@ struct HoldView: View {
                     .accessibilityIdentifier("preview-label")
             }
         }
+        .onAppear {
+            if latitudeText.isEmpty, longitudeText.isEmpty, let coordinate = model.state.holdCoordinate {
+                latitudeText = String(format: "%.7f", coordinate.latitude)
+                longitudeText = String(format: "%.7f", coordinate.longitude)
+            }
+        }
     }
 
     private func runSearch() {

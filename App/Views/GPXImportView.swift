@@ -21,11 +21,13 @@ struct GPXImportView: View {
             HStack {
                 Button("Import GPX File") { importerPresented = true }
                     .buttonStyle(.borderedProminent)
+                    .disabled(!model.state.canRequestNewSession)
                     .accessibilityIdentifier("import-gpx")
                 Button("Load Synthetic GPX") {
                     Task { await model.importGPX(PreviewComposition.syntheticGPXData) }
                 }
                 .buttonStyle(.bordered)
+                .disabled(!model.state.canRequestNewSession)
                 .accessibilityIdentifier("load-synthetic-gpx")
             }
 

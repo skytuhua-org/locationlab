@@ -113,6 +113,7 @@ final class LifecycleModelTests: XCTestCase {
             dependencies: AppDependencies(importer: FakeImporter(), replay: FakeReplayCompiler(), driving: driving, routing: routing, session: session),
             executionMode: .preview,
             mode: .drive,
+            trafficRefreshOptIn: true,
             refreshClock: clock
         )
         try model.setRouteEndpoints(originLatitudeText: "37", originLongitudeText: "-122", destinationLatitudeText: "37.001", destinationLongitudeText: "-122")
@@ -131,6 +132,33 @@ final class LifecycleModelTests: XCTestCase {
 
         let countAfterStop = await routing.requestCount()
         XCTAssertEqual(countAfterStop, 2)
+        XCTAssertEqual(model.refreshCoordinator?.status, .inactive)
+    }
+
+    func testRefreshRequiresExplicitOptIn() async throws {
+        let session = FakeSession()
+        let routing = FakeRoutingProvider()
+        let route = fixtureRoutePlan()
+        await routing.pushResponse(.success(route))
+        let driving = FakeDrivingCompiler()
+        driving.setCompileResult(.success(fixtureDrivingResult()))
+        driving.setRemainingResult(.success(fixtureLeg(duration: 10, startDistance: 3)))
+        let clock = ManualMonotonicClock()
+        let model = LocationLabModel(
+            dependencies: AppDependencies(importer: FakeImporter(), replay: FakeReplayCompiler(), driving: driving, routing: routing, session: session),
+            executionMode: .preview,
+            mode: .drive,
+            refreshClock: clock
+        )
+        try model.setRouteEndpoints(originLatitudeText: "37", originLongitudeText: "-122", destinationLatitudeText: "37.001", destinationLongitudeText: "-122")
+        await model.calculateRoute()
+        model.confirmDrivingStartAtOrigin()
+        await model.startDriving()
+        await clock.advance(by: 240)
+        for _ in 0..<20 { await Task.yield() }
+
+        let count = await routing.requestCount()
+        XCTAssertEqual(count, 1)
         XCTAssertEqual(model.refreshCoordinator?.status, .inactive)
     }
 

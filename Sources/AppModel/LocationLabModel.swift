@@ -30,6 +30,7 @@ public final class LocationLabModel {
         routingEnabled: Bool = true,
         routingIsSynthetic: Bool = true,
         initialTrafficPresentation: TrafficPresentation = .unavailable,
+        trafficRefreshOptIn: Bool = false,
         refreshClock: (any MonotonicClock)? = nil
     ) {
         self.dependencies = dependencies
@@ -43,7 +44,8 @@ public final class LocationLabModel {
             executionMode: executionMode,
             trafficPresentation: initialTrafficPresentation,
             routingEnabled: routingEnabled,
-            routeDataIsSynthetic: routingIsSynthetic
+            routeDataIsSynthetic: routingIsSynthetic,
+            trafficRefreshOptIn: trafficRefreshOptIn
         )
     }
 
@@ -277,6 +279,7 @@ public final class LocationLabModel {
             state.routeRequest = nil
             state.routeStartConfirmed = false
             state.trafficPresentation = .unavailable
+            state.noticeMessage = nil
         }
         state.originLatitudeText = originLatitudeText
         state.originLongitudeText = originLongitudeText
@@ -406,7 +409,9 @@ public final class LocationLabModel {
             if !isInactive(snapshot.phase) {
                 state.activeRouteRequest = request
                 state.activeRoutePlan = plan
-                refreshCoordinator?.start(route: plan, request: request, sessionGeneration: snapshot.generation)
+                if state.trafficRefreshOptIn {
+                    refreshCoordinator?.start(route: plan, request: request, sessionGeneration: snapshot.generation)
+                }
             }
         } catch {
             guard epoch == sessionEpoch, activeRouteOperationID == operationID else { return }
@@ -418,6 +423,19 @@ public final class LocationLabModel {
         }
     }
 
+
+
+    public func setTrafficRefreshOptIn(_ enabled: Bool) {
+        state.trafficRefreshOptIn = enabled
+        if enabled {
+            if state.activeSessionKind == .driving, state.session.phase == .running,
+               let route = state.activeRoutePlan, let request = state.activeRouteRequest {
+                refreshCoordinator?.start(route: route, request: request, sessionGeneration: state.session.generation)
+            }
+        } else {
+            refreshCoordinator?.stop()
+        }
+    }
 
     public func sceneDidBecomeInactive() {
         refreshCoordinator?.pause()
@@ -491,8 +509,11 @@ public final class LocationLabModel {
                 break
             case .refreshed(let retrievedAt):
                 if !state.routeDataIsSynthetic { state.trafficPresentation = .estimated(retrievedAt: retrievedAt) }
-            case .stale, .routeChanged:
+            case .stale:
                 state.trafficPresentation = .stale
+            case .routeChanged:
+                state.trafficPresentation = .stale
+                state.noticeMessage = "Route changed; select a new route to reroute."
             }
         }
         if snapshot.phase == .idle || snapshot.phase == .stopped || snapshot.phase == .unknown {

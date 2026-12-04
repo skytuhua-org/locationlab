@@ -283,12 +283,16 @@ enum PreviewComposition {
         let executionMode: ExecutionMode = arguments.contains("-uitest-device-unavailable")
             ? .deviceUnavailable(reason: "Device simulation is not verified on this build")
             : .preview
-        return LocationLabModel(
+        let model = LocationLabModel(
             dependencies: dependencies,
             executionMode: executionMode,
             routingEnabled: true,
             routingIsSynthetic: true,
             initialTrafficPresentation: arguments.contains("-uitest-traffic-stale") ? .stale : .unavailable
         )
+        if arguments.contains("-uitest-prefill-hold") {
+            try? model.setHoldCoordinate(latitudeText: "37", longitudeText: "-122")
+        }
+        return model
     }
 }

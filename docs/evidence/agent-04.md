@@ -75,7 +75,7 @@ Commands/results:
 - First UI attempt: 9 tests executed, 5 failures (`/tmp/agent04-ui-test-attempt.log`). Failures were deterministic-fixture issues: the synthetic GPX legs were too short for pause/boundary assertions, and `traffic-status` was hidden in a collapsed disclosure.
 - Second UI attempt after fixture/accessibility fixes: 10 tests executed, 1 failure (`/tmp/agent04-ui-test-attempt2.log`); boundary confirmation completed too quickly because the second fast leg was only 0.5 seconds.
 - Focused boundary test after extending only the post-boundary fast leg: PASS (`** TEST SUCCEEDED **`, `/tmp/ui-boundary.log`).
-- Final full UI run: `SIMULATOR_ID=EDD9B083-63F1-44E6-9A7B-0A6964CC2561 Scripts/test-ios.sh`; 10 tests, 0 failures in 76.320 seconds, `** TEST SUCCEEDED **` (`/tmp/agent04-ui-test-final.log`).
+- Final full UI run: `SIMULATOR_ID=EDD9B083-63F1-44E6-9A7B-0A6964CC2561 Scripts/test-ios.sh`; 10 tests, 0 failures in 76.164 seconds, `** TEST SUCCEEDED **` (`/tmp/agent04-ui-test-final2.log`).
 
 Final UI coverage includes initial inactive/no-permission state, invalid hold inputs disabled, explicit hold preview start, pause/resume of synthetic GPX, boundary confirmation, stop-unknown fake scenario, route preview confirmation, stale traffic label, unavailable real-device mode, and accessibility identifiers.
 
@@ -83,7 +83,7 @@ Final UI coverage includes initial inactive/no-permission state, invalid hold in
 
 Implemented exact tests: `testOldAsyncResultCannotReviveStoppedSession`, `testModeChangeCancelsDraftRequest`, `testForegroundReadsSnapshotWithoutAutoResume`, `testClearAcknowledgedNotPhysicalObservation`, `testProviderCredentialsNotInUserError`, `testOversizeImportRejected`, `testStopCancelsRefresh`.
 
-Evidence: `swift test --filter LifecycleModelTests` — 7 tests, 0 failures (`/tmp/d05-tests.log`).
+Evidence: final `swift test --filter LifecycleModelTests` — 8 tests, 0 failures (`/tmp/optin-test3.log`).
 
 The first five regression behaviors were already present as a consequence of D01-D03 implementation, so their initial red phase was not independently reproduced; this is a process limitation. `testStopCancelsRefresh` was added after implementing the D06 coordinator and verifies integration cancellation. No failing checks were removed and no test was converted into a tautology intentionally.
 
@@ -107,7 +107,7 @@ Behavior implemented:
 - 120 second default interval, one request in flight, absolute scheduling, and missed-refresh skipping.
 - No request before the first 120 second deadline.
 - Up to 30 scheduled refreshes in one uninterrupted active hour after the initial route calculation request; this is a designed request count, not measured provider billing.
-- Cancellation on pause, stop, scene inactive/background, session generation change, or coordinator replacement. Resume starts a fresh interval rather than bursting.
+- Cancellation on pause, stop, explicit opt-out, scene inactive/background, session generation change, or coordinator replacement. Resume starts a fresh interval rather than bursting. Refresh is off unless explicitly opted in.
 - Running generated-driving session validation before network use.
 - Exact geometry-version and vertex continuity validation; changed geometry retains the old timeline and marks traffic stale/changed.
 - Splice-anchor request, off-main remaining-timeline compilation, runtime commit, one stale-anchor retry without another provider request, and stale labeling on failure.
@@ -117,11 +117,11 @@ Process limitation: because the continuation session already contained partial t
 
 ## Final verification
 
-- `Scripts/test.sh` final run after all implementation commits: 58 package tests, 0 failures (`/tmp/agent04-full-test-final.log`).
-- `Scripts/build-ios.sh` final unsigned simulator build after all implementation commits: PASS, both app and observer targets (`/tmp/agent04-ios-build-final2.log`).
+- `Scripts/test.sh` final run after all implementation commits: 59 package tests, 0 failures (`/tmp/agent04-full-test-final4.log`).
+- `Scripts/build-ios.sh` final unsigned simulator build after all implementation commits: PASS, both app and observer targets (`/tmp/postreview-ios-build5.log`).
 - `SIMULATOR_ID=EDD9B083-63F1-44E6-9A7B-0A6964CC2561 Scripts/test-ios.sh` final full run: 10 UI tests, 0 failures in 76.320 seconds (`/tmp/agent04-ui-test-final.log`).
 
-The full UI run was performed before the small scene-lifecycle compile-only change; final package tests and final iOS build were rerun after it. The scene change only cancels/resumes refresh orchestration and does not alter the tested workflow controls.
+The full UI run was performed before the final non-behavioral test-prefill/accessibility adjustments; focused hold/import gating was rerun separately. Final package tests and final iOS build were rerun after the model changes. Refresh requires explicit opt-in; preview composition does not enable live/provider traffic.
 
 ## Blocked and unsupported claims
 

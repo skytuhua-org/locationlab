@@ -69,6 +69,7 @@ public struct AppState: Equatable, Sendable {
     public internal(set) var routeStartConfirmed: Bool
     public internal(set) var routingEnabled: Bool
     public internal(set) var routeDataIsSynthetic: Bool
+    public internal(set) var trafficRefreshOptIn: Bool
 
     public init(
         mode: AppMode = .hold,
@@ -105,7 +106,8 @@ public struct AppState: Equatable, Sendable {
         isCompilingRoute: Bool = false,
         routeStartConfirmed: Bool = false,
         routingEnabled: Bool = true,
-        routeDataIsSynthetic: Bool = true
+        routeDataIsSynthetic: Bool = true,
+        trafficRefreshOptIn: Bool = false
     ) {
         self.mode = mode
         self.executionMode = executionMode
@@ -142,6 +144,7 @@ public struct AppState: Equatable, Sendable {
         self.routeStartConfirmed = routeStartConfirmed
         self.routingEnabled = routingEnabled
         self.routeDataIsSynthetic = routeDataIsSynthetic
+        self.trafficRefreshOptIn = trafficRefreshOptIn
     }
 
     public var claimsRealDevice: Bool {

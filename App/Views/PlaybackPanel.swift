@@ -3,6 +3,7 @@ import LocationContracts
 import AppModel
 
 struct PlaybackPanel: View {
+    @Environment(\.scenePhase) private var scenePhase
     let model: LocationLabModel
 
     private var shouldShow: Bool {
@@ -94,7 +95,8 @@ struct PlaybackPanel: View {
             }
             .padding()
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-            .task {
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
                 while !Task.isCancelled {
                     await model.refreshSnapshot()
                     try? await Task.sleep(for: .milliseconds(250))
