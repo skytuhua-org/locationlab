@@ -30,6 +30,8 @@ final class RecoveryPersistencePlatformTests: XCTestCase {
         XCTAssertTrue(store.markerExists())
         let data = try Data(contentsOf: temporaryDirectory.appendingPathComponent("device-recovery.marker"))
         XCTAssertEqual(data, Data([1]))
+        var markerURL = temporaryDirectory.appendingPathComponent("device-recovery.marker")
+        XCTAssertEqual(try markerURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
 
         XCTAssertTrue(makeStore().markerExists())
         try store.clear()
