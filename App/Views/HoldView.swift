@@ -121,12 +121,18 @@ struct HoldView: View {
                 searchResults = try await searchService.search(query: searchText)
                 searchMessage = nil
             } catch let error as PlaceSearchError {
-                searchResults = []
                 switch error {
-                case .emptyQuery: searchMessage = "Enter a search query."
-                case .noResults: searchMessage = "No places found."
-                case .cancelled: searchMessage = nil
-                case .unavailable: searchMessage = "Place search is unavailable."
+                case .emptyQuery:
+                    searchResults = []
+                    searchMessage = "Enter a search query."
+                case .noResults:
+                    searchResults = []
+                    searchMessage = "No places found."
+                case .cancelled:
+                    searchMessage = nil
+                case .unavailable:
+                    searchResults = []
+                    searchMessage = "Place search is unavailable."
                 }
             } catch {
                 searchResults = []

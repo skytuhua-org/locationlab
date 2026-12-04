@@ -32,9 +32,31 @@ private struct GPXTrackReviewMap: View {
         .task(id: trackIdentity) {
             segments = []
             simplified = false
-            let loaded = await Task.detached(priority: .userInitiated) {
-                track.segments.map { segment in segment.points.map(\.coordinate) }
-            }.value
+            let worker = Task.detached(priority: .userInitiated) { () throws -> [[Coordinate]] in
+                var loaded: [[Coordinate]] = []
+                loaded.reserveCapacity(track.segments.count)
+                for segment in track.segments {
+                    try Task.checkCancellation()
+                    var coordinates: [Coordinate] = []
+                    coordinates.reserveCapacity(segment.points.count)
+                    for point in segment.points {
+                        try Task.checkCancellation()
+                        coordinates.append(point.coordinate)
+                    }
+                    loaded.append(coordinates)
+                }
+                return loaded
+            }
+            let loaded: [[Coordinate]]
+            do {
+                loaded = try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
+            } catch {
+                return
+            }
             guard !Task.isCancelled else { return }
             segments = loaded
             simplified = loaded.count > MapDisplayLimits.maximumRenderedGPXSegments ||
