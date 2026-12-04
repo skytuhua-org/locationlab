@@ -67,7 +67,7 @@ cat > "$export_plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>method</key><string>development</string>
+  <key>method</key><string>debugging</string>
   <key>teamID</key><string>${team}</string>
   <key>signingStyle</key><string>automatic</string>
   <key>compileBitcode</key><false/>
