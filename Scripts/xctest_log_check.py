@@ -5,7 +5,7 @@ import argparse
 import re
 import sys
 
-EXECUTED_RE = re.compile(r"Executed\s+(\d+)\s+tests?,\s+with\s+(\d+)\s+failures?")
+EXECUTED_RE = re.compile(r"Executed\s+(\d+)\s+tests?,\s+with\s+(?:(\d+)\s+tests?\s+skipped\s+and\s+)?(\d+)\s+failures?")
 
 
 def analyze(text):
@@ -18,8 +18,8 @@ def analyze(text):
         match = EXECUTED_RE.search(line)
         if match:
             item = {
-                "executed": int(match.group(1)),
-                "failures": int(match.group(2)),
+                "executed": int(match.group(1)) - int(match.group(2) or 0),
+                "failures": int(match.group(3)),
                 "line_number": line_number,
                 "line": line.strip(),
             }
@@ -58,6 +58,8 @@ Test Suite 'All tests' passed at 2026-12-03 22:37:34.689.
     two_bundles = sample + sample.replace("LocationLabUITests", "LocationLabPlatformTests").replace("10 tests", "10 tests")
     assert analyze(two_bundles)["executed"] == 20
     assert analyze("Executed 0 tests, with 0 failures (0 unexpected) in 0 seconds")["executed"] == 0
+    assert analyze("Executed 6 tests, with 1 test skipped and 0 failures (0 unexpected) in 0 seconds")["executed"] == 5
+    assert analyze("Test Suite 'All tests' passed.\n\t Executed 6 tests, with 1 test skipped and 0 failures (0 unexpected) in 0 seconds")["executed"] == 5
     assert analyze("no test result here") is None
     print("xctest_log_check self-test passed")
 

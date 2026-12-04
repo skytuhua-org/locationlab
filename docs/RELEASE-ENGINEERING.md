@@ -16,16 +16,17 @@ A release candidate is an exact clean Git commit plus the artifact produced from
 Repeatable local inspection:
 
 ```sh
+Scripts/install-xcodegen.sh
 Scripts/validate-release-scripts.sh
 Scripts/toolchain-report.sh
 Scripts/build-ios.sh
 BUILD_CONFIGURATION=Release Scripts/build-ios.sh
 python3 Scripts/inspect_ios_artifact.py \
   .build/xcode/Build/Products/Release-iphonesimulator/LocationLab.app \
-  --project-file project.yml --target LocationLab
+  --project-file project.yml --target LocationLab --forbid-debug-hooks
 python3 Scripts/inspect_ios_artifact.py \
   .build/xcode/Build/Products/Release-iphonesimulator/LocationObserver.app \
-  --project-file project.yml --target LocationObserver
+  --project-file project.yml --target LocationObserver --forbid-debug-hooks
 ```
 
 For an approved signed archive or exported app, add `--require-distribution-signature`. For the iPhone-only release scope, add `--require-iphone-only`; maintainer PR #19 landed the required target-level device-family metadata. The unsigned simulator inspection is metadata/build evidence only, not signing or distribution evidence.
@@ -46,7 +47,9 @@ Required properties:
 - `Scripts/test.sh` fails unless the log contains a nonzero XCTest execution count.
 - `Scripts/test-ios.sh` runs serialized UI tests (`-parallel-testing-enabled NO`) and fails unless the xcodebuild log contains a nonzero XCTest execution count.
 - `Scripts/test-ios-ci.sh` creates a uniquely named temporary iPhone simulator when `SIMULATOR_ID` is not supplied, uses the newest available iOS runtime/device-type pair reported by `simctl`, and deletes only that simulator afterward. An operator-supplied `SIMULATOR_ID` is never deleted.
-- Both app targets build unsigned for Debug and Release. The generated app bundles are inspected for bundle identifier uniqueness, version/build metadata, deployment target, supported platform, device family, architectures, signing state, entitlements output and privacy-manifest count.
+- Both app targets build unsigned for Debug and Release. The generated app bundles are inspected for bundle identifier uniqueness, version/build metadata, deployment target, supported platform, device family, architectures, signing state, entitlements output and privacy-manifest count. Release inspection additionally fails if UI-test/debug activation markers are present in the executable.
+- Xcode project generation uses the exact pinned XcodeGen release installed by `Scripts/install-xcodegen.sh` (2.49.0, SHA-256 `ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53` for the upstream zip). An unpinned system generator is allowed only for explicitly opted-in non-release local experimentation.
+- CI runs on pull requests and pushes to `main`, not twice for the same internal launch-branch commit. This avoids duplicate macOS simulator runs and cancelled duplicate check suites; the required checks on the exact PR head are authoritative.
 - CI must use synthetic data only. It has no signing secret, Apple account, provider credential, physical device, pairing record, live traffic token or upload permission.
 
 Hosted platform tests are a Launch C deliverable and are now wired into the generated test scheme. D must run them with the UI tests on the simulator on the same candidate and record nonzero separate/aggregate test counts. D must not silently disable or quarantine failures to obtain a green run.
