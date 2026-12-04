@@ -9,7 +9,7 @@ Exact test-execution revision: `3d222e8bfbf21bbaf4bf38d1f392c974bf9c7ded`. The p
 Changed public AppModel API:
 
 - `ExecutionMode.deviceValidation(consented:)` for a future DEBUG-only, explicitly consented validation composition. No validation backend is enabled in Release and no live provider is bound.
-- `RecoveryMarkerStore` and `RecoveryMarkerState` for the minimal unresolved-device Boolean marker.
+- `RecoveryMarkerPersisting` and `RecoveryMarkerState` integrate the accepted `RecoveryMarkerStore` Boolean-marker implementation with model-level fail-closed execution gates.
 - `AppState.activePlaybackTotalDuration`, `activePlaybackRemainingDuration`, and `playbackProgressIsVisible` for revision-safe playback presentation.
 - `RouteRefreshCoordinator.lastAcceptedMonotonicNanoseconds` for monotonic traffic freshness; wall-clock `retrievedAt` is display metadata only.
 
@@ -19,7 +19,7 @@ The production app remains the deterministic synthetic preview. No real device t
 
 ## Recovery behavior
 
-Before a real device-affecting start, the model writes only a Boolean unresolved-session marker. A write or read failure fails closed and blocks the start. Preview starts never write or clear that marker. An existing marker blocks new device sessions until explicit restore/clear reaches `serviceAcknowledged`; `unknown` and `notActive` do not clear it. `DeviceSessionComposition.makeRecoveryAwareRunner` consumes the marker only to construct `SessionRunner(clock:backend:recoveryRequired:)`, whose recovery state is clear-only and does not re-emit prior coordinates. The file marker stores exactly `true` while unresolved and is removed after successful clear. It stores no coordinates, GPX, provider content, pairing data, credentials, or session identifiers.
+Launch C builds on the accepted main recovery persistence implementation (`RecoveryMarkerStore`, `RecoveryMarkingBackend`, and `RecoveryClearingSession`). Before a real device-affecting start, the model writes only a Boolean unresolved-session marker. A write or read failure fails closed and blocks the start. Preview starts never write or clear that marker. An existing marker blocks new device sessions until explicit backend clear reports `serviceAcknowledged` or verified `notActive`; `unknown` does not clear it. `PreviewComposition.makeSessionController` constructs `SessionRunner(clock:backend:recoveryRequired:)`, whose recovery state is clear-only and does not re-emit prior coordinates. The accepted file marker contains only one marker byte while unresolved and is removed after successful clear. It stores no coordinates, GPX, provider content, pairing data, credentials, or session identifiers.
 
 ## Traffic and playback behavior
 
