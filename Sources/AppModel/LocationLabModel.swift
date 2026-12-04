@@ -1,0 +1,648 @@
+import Foundation
+import Observation
+import LocationContracts
+
+@MainActor
+@Observable
+public final class LocationLabModel {
+    public static let maximumGPXImportBytes = 25 * 1024 * 1024
+
+    public private(set) var state: AppState
+
+    @ObservationIgnored private let dependencies: AppDependencies
+    @ObservationIgnored private var sessionEpoch: UInt64 = 0
+    @ObservationIgnored private var draftEpoch: UInt64 = 0
+    @ObservationIgnored private var nextOperationID: UInt64 = 0
+    @ObservationIgnored private var activeHoldOperationID: UInt64?
+    @ObservationIgnored private var activeGPXOperationID: UInt64?
+    @ObservationIgnored private var importWorker: Task<GPXDocument, Error>?
+    @ObservationIgnored private var compileWorker: Task<Timeline, Error>?
+    @ObservationIgnored private var routeEpoch: UInt64 = 0
+    @ObservationIgnored private var activeRouteOperationID: UInt64?
+    @ObservationIgnored private var activeDrivingOperationID: UInt64?
+    @ObservationIgnored private var routeProviderWorker: Task<RoutePlan, Error>?
+    @ObservationIgnored private var routeCompileWorker: Task<DrivingResult, Error>?
+    @ObservationIgnored public let refreshCoordinator: RouteRefreshCoordinator?
+
+    public init(
+        dependencies: AppDependencies,
+        executionMode: ExecutionMode = .preview,
+        mode: AppMode = .hold,
+        routingEnabled: Bool = true,
+        routingIsSynthetic: Bool = true,
+        initialTrafficPresentation: TrafficPresentation = .unavailable,
+        trafficRefreshOptIn: Bool = false,
+        refreshClock: (any MonotonicClock)? = nil
+    ) {
+        self.dependencies = dependencies
+        if let refreshClock {
+            self.refreshCoordinator = RouteRefreshCoordinator(routing: dependencies.routing, driving: dependencies.driving, session: dependencies.session, clock: refreshClock)
+        } else {
+            self.refreshCoordinator = nil
+        }
+        self.state = AppState(
+            mode: mode,
+            executionMode: executionMode,
+            trafficPresentation: initialTrafficPresentation,
+            routingEnabled: routingEnabled,
+            routeDataIsSynthetic: routingIsSynthetic,
+            trafficRefreshOptIn: trafficRefreshOptIn
+        )
+    }
+
+    public func selectMode(_ mode: AppMode) {
+        guard state.mode != mode else { return }
+        cancelDraftOperations()
+        state.mode = mode
+    }
+
+    public func setHoldCoordinate(latitudeText: String, longitudeText: String) throws {
+        let coordinate = try CoordinateTextParser.parse(latitudeText: latitudeText, longitudeText: longitudeText)
+        state.holdLatitudeText = latitudeText
+        state.holdLongitudeText = longitudeText
+        state.holdCoordinate = coordinate
+        state.errorMessage = nil
+    }
+
+    public func startHold() async {
+        await refreshSnapshot()
+        guard canStartNewSession() else { return }
+        guard executionAllowsStart() else { return }
+        guard let coordinate = state.holdCoordinate else {
+            state.errorMessage = AppErrorPresentation.missingCoordinate
+            return
+        }
+
+        sessionEpoch &+= 1
+        let epoch = sessionEpoch
+        nextOperationID &+= 1
+        let operationID = nextOperationID
+        activeHoldOperationID = operationID
+        state.isStarting = true
+        state.errorMessage = nil
+        state.clearOutcomeMessage = nil
+
+        do {
+            try await dependencies.session.hold(coordinate)
+            guard epoch == sessionEpoch, activeHoldOperationID == operationID else { return }
+            let snapshot = await dependencies.session.snapshot()
+            guard epoch == sessionEpoch, activeHoldOperationID == operationID else { return }
+            state.session = snapshot
+            state.activeSessionKind = isInactive(snapshot.phase) ? .none : .hold
+            state.activeTimeline = nil
+        } catch {
+            guard epoch == sessionEpoch, activeHoldOperationID == operationID else { return }
+            await refreshSnapshot()
+            guard epoch == sessionEpoch, activeHoldOperationID == operationID else { return }
+            state.errorMessage = AppErrorPresentation.message(for: error)
+        }
+        if epoch == sessionEpoch, activeHoldOperationID == operationID {
+            state.isStarting = false
+            activeHoldOperationID = nil
+        }
+    }
+
+    public func importGPX(_ data: Data) async {
+        guard state.canRequestNewSession else { return }
+        guard data.count <= Self.maximumGPXImportBytes else {
+            state.errorMessage = "GPX files larger than 25 MiB are not supported."
+            return
+        }
+
+        cancelImportAndCompileWorkers()
+        draftEpoch &+= 1
+        let epoch = draftEpoch
+        state.isImportingGPX = true
+        state.isCompilingGPX = false
+        state.compiledGPXTimeline = nil
+        state.errorMessage = nil
+
+        let importer = dependencies.importer
+        let worker = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let document = try importer.parse(data)
+            try Task.checkCancellation()
+            return document
+        }
+        importWorker = worker
+
+        do {
+            let document = try await worker.value
+            guard epoch == draftEpoch else { return }
+            state.gpxDocument = document
+            state.selectedGPXTrackIndex = document.tracks.count == 1 ? 0 : nil
+            state.compiledGPXTimeline = nil
+            state.canUseGeneratedTiming = document.diagnostics.contains { $0.code == .missingTimestamp }
+        } catch {
+            guard epoch == draftEpoch else { return }
+            if error is CancellationError {
+                state.errorMessage = nil
+            } else {
+                state.errorMessage = AppErrorPresentation.message(for: error)
+            }
+        }
+        if epoch == draftEpoch {
+            state.isImportingGPX = false
+            importWorker = nil
+        }
+    }
+
+    public func selectTrack(index: Int) {
+        guard let document = state.gpxDocument, document.tracks.indices.contains(index) else {
+            state.errorMessage = "Choose an available imported track."
+            return
+        }
+        draftEpoch &+= 1
+        cancelImportAndCompileWorkers()
+        state.isImportingGPX = false
+        state.isCompilingGPX = false
+        state.canUseGeneratedTiming = document.diagnostics.contains { $0.code == .missingTimestamp && $0.trackIndex == index }
+        state.selectedGPXTrackIndex = index
+        state.compiledGPXTimeline = nil
+        state.errorMessage = nil
+    }
+
+    public func selectWaypoint(index: Int) {
+        guard let document = state.gpxDocument, document.waypoints.indices.contains(index) else {
+            state.errorMessage = "Choose an available imported waypoint."
+            return
+        }
+        let coordinate = document.waypoints[index].coordinate
+        cancelDraftOperations()
+        state.holdCoordinate = coordinate
+        state.holdLatitudeText = String(coordinate.latitude)
+        state.holdLongitudeText = String(coordinate.longitude)
+        state.mode = .hold
+        state.errorMessage = nil
+    }
+
+    public func compileGPX(mode: GPXTimingMode, gapPolicy: GapPolicy) async {
+        if case .constantSpeed(let speed) = mode, !Self.isValidGPXSpeed(speed) {
+            state.errorMessage = "Enter a finite generated speed greater than zero and at most 100 meters per second."
+            return
+        }
+        guard let document = state.gpxDocument,
+              let trackIndex = state.selectedGPXTrackIndex,
+              document.tracks.indices.contains(trackIndex) else {
+            state.errorMessage = "Choose an imported track before compiling replay timing."
+            return
+        }
+
+        cancelImportAndCompileWorkers()
+        state.isImportingGPX = false
+        state.compiledGPXTimeline = nil
+        draftEpoch &+= 1
+        let epoch = draftEpoch
+        let track = document.tracks[trackIndex]
+        let missingTimestamp = document.diagnostics.contains { $0.code == .missingTimestamp && $0.trackIndex == trackIndex }
+        state.isCompilingGPX = true
+        state.errorMessage = nil
+
+        let compiler = dependencies.replay
+        let worker = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let timeline: Timeline
+            switch mode {
+            case .recorded:
+                timeline = try compiler.compile(track, gapPolicy: gapPolicy)
+            case .constantSpeed(let speed):
+                timeline = try compiler.compileConstantSpeed(track, metersPerSecond: speed, gapPolicy: gapPolicy)
+            }
+            try Task.checkCancellation()
+            return timeline
+        }
+        compileWorker = worker
+
+        do {
+            let timeline = try await worker.value
+            guard epoch == draftEpoch else { return }
+            state.compiledGPXTimeline = timeline
+            state.canUseGeneratedTiming = missingTimestamp
+        } catch {
+            guard epoch == draftEpoch else { return }
+            state.compiledGPXTimeline = nil
+            if missingTimestamp, case .recorded = mode {
+                state.canUseGeneratedTiming = true
+                state.errorMessage = "Recorded timing is unavailable. Choose constant-speed generated timing instead."
+            } else if error is CancellationError {
+                state.errorMessage = nil
+            } else {
+                state.errorMessage = AppErrorPresentation.message(for: error)
+            }
+        }
+        if epoch == draftEpoch {
+            state.isCompilingGPX = false
+            compileWorker = nil
+        }
+    }
+
+    public func startGPX(playbackRate: Double) async {
+        guard playbackRate.isFinite, (0.25...4).contains(playbackRate) else {
+            state.errorMessage = "Playback rate must be finite and between 0.25x and 4x."
+            return
+        }
+        await refreshSnapshot()
+        guard canStartNewSession() else { return }
+        guard executionAllowsStart() else { return }
+        guard let timeline = state.compiledGPXTimeline else {
+            state.errorMessage = "Compile the selected GPX timing before starting replay."
+            return
+        }
+        guard timeline.source == .recordedGPX || timeline.source == .generatedGPX else {
+            state.errorMessage = AppErrorPresentation.invalidInput
+            return
+        }
+
+        sessionEpoch &+= 1
+        let epoch = sessionEpoch
+        nextOperationID &+= 1
+        let operationID = nextOperationID
+        activeGPXOperationID = operationID
+        state.isStarting = true
+        state.errorMessage = nil
+        state.clearOutcomeMessage = nil
+
+        do {
+            try await dependencies.session.start(timeline, playbackRate: playbackRate)
+            guard epoch == sessionEpoch, activeGPXOperationID == operationID else { return }
+            let snapshot = await dependencies.session.snapshot()
+            guard epoch == sessionEpoch, activeGPXOperationID == operationID else { return }
+            state.session = snapshot
+            state.activeSessionKind = isInactive(snapshot.phase) ? .none : .gpx
+            state.activeTimeline = isInactive(snapshot.phase) ? nil : timeline
+            state.activeTimelineRevision = snapshot.timelineRevision
+        } catch {
+            guard epoch == sessionEpoch, activeGPXOperationID == operationID else { return }
+            await refreshSnapshot()
+            guard epoch == sessionEpoch, activeGPXOperationID == operationID else { return }
+            state.errorMessage = AppErrorPresentation.message(for: error)
+        }
+        if epoch == sessionEpoch, activeGPXOperationID == operationID {
+            state.isStarting = false
+            activeGPXOperationID = nil
+        }
+    }
+
+    public func setRouteEndpoints(
+        originLatitudeText: String,
+        originLongitudeText: String,
+        destinationLatitudeText: String,
+        destinationLongitudeText: String
+    ) throws {
+        let origin = try CoordinateTextParser.parse(latitudeText: originLatitudeText, longitudeText: originLongitudeText)
+        let destination = try CoordinateTextParser.parse(latitudeText: destinationLatitudeText, longitudeText: destinationLongitudeText)
+        let changed = origin != state.originCoordinate || destination != state.destinationCoordinate
+        if changed {
+            cancelRouteOperations()
+            state.routePlan = nil
+            state.drivingResult = nil
+            state.routeRequest = nil
+            state.routeStartConfirmed = false
+            state.trafficPresentation = .unavailable
+            state.noticeMessage = nil
+        }
+        state.originLatitudeText = originLatitudeText
+        state.originLongitudeText = originLongitudeText
+        state.destinationLatitudeText = destinationLatitudeText
+        state.destinationLongitudeText = destinationLongitudeText
+        state.originCoordinate = origin
+        state.destinationCoordinate = destination
+        state.errorMessage = nil
+    }
+
+    public func calculateRoute() async {
+        guard state.mode == .drive else { return }
+        guard state.routingEnabled else {
+            state.errorMessage = AppErrorPresentation.notAuthorized
+            return
+        }
+        guard let origin = state.originCoordinate, let destination = state.destinationCoordinate else {
+            state.errorMessage = "Choose origin and destination coordinates before calculating a route."
+            return
+        }
+
+        cancelRouteOperations()
+        let epoch = routeEpoch
+        nextOperationID &+= 1
+        let operationID = nextOperationID
+        activeRouteOperationID = operationID
+
+        let request = RouteRequest(origin: origin, destination: destination)
+        state.routeRequest = request
+        state.routePlan = nil
+        state.drivingResult = nil
+        state.routeStartConfirmed = false
+        state.trafficPresentation = .unavailable
+        state.isCalculatingRoute = true
+        state.errorMessage = nil
+
+        let provider = dependencies.routing
+        let providerWorker = Task.detached(priority: .userInitiated) {
+            try await provider.route(request)
+        }
+        routeProviderWorker = providerWorker
+
+        do {
+            let plan = try await providerWorker.value
+            guard epoch == routeEpoch, activeRouteOperationID == operationID else { return }
+            guard plan.policy.simulationAuthorized else { throw ContractError.notAuthorized }
+            guard plan.vertices.count >= 2, !plan.geometryVersion.isEmpty else { throw ContractError.invalidResponse }
+
+            state.isCompilingRoute = true
+            let compiler = dependencies.driving
+            let profile = try VehicleProfile()
+            let compileWorker = Task.detached(priority: .userInitiated) {
+                try Task.checkCancellation()
+                let result = try compiler.compile(route: plan, profile: profile)
+                try Task.checkCancellation()
+                return result
+            }
+            routeCompileWorker = compileWorker
+            let result = try await compileWorker.value
+            guard epoch == routeEpoch, activeRouteOperationID == operationID else { return }
+            guard result.timeline.source == .generatedDriving else { throw ContractError.invalidResponse }
+
+            state.routePlan = plan
+            state.drivingResult = result
+            state.trafficPresentation = trafficPresentation(for: plan)
+        } catch {
+            guard epoch == routeEpoch, activeRouteOperationID == operationID else { return }
+            state.routePlan = nil
+            state.drivingResult = nil
+            state.trafficPresentation = .unavailable
+            if error is CancellationError {
+                state.errorMessage = nil
+            } else {
+                state.errorMessage = AppErrorPresentation.message(for: error)
+            }
+        }
+        if epoch == routeEpoch, activeRouteOperationID == operationID {
+            state.isCalculatingRoute = false
+            state.isCompilingRoute = false
+            routeProviderWorker = nil
+            routeCompileWorker = nil
+            activeRouteOperationID = nil
+        }
+    }
+
+    public func confirmDrivingStartAtOrigin() {
+        guard state.routePlan != nil, state.drivingResult != nil else { return }
+        state.routeStartConfirmed = true
+        state.errorMessage = nil
+    }
+
+    public func startDriving() async {
+        guard let plan = state.routePlan, let result = state.drivingResult, let request = state.routeRequest else {
+            if state.errorMessage != AppErrorPresentation.notAuthorized {
+                state.errorMessage = "Calculate and review a route before starting."
+            }
+            return
+        }
+        guard state.routeStartConfirmed else {
+            state.errorMessage = "Confirm that the route starts at the selected origin before starting."
+            return
+        }
+        guard plan.policy.simulationAuthorized, result.timeline.source == .generatedDriving else {
+            state.errorMessage = AppErrorPresentation.notAuthorized
+            return
+        }
+        await refreshSnapshot()
+        guard state.routePlan == plan, state.drivingResult == result, state.routeRequest == request,
+              state.routeStartConfirmed, state.mode == .drive else { return }
+        guard canStartNewSession() else { return }
+        guard executionAllowsStart() else { return }
+
+        sessionEpoch &+= 1
+        let epoch = sessionEpoch
+        nextOperationID &+= 1
+        let operationID = nextOperationID
+        activeDrivingOperationID = operationID
+        state.isStarting = true
+        state.errorMessage = nil
+        state.clearOutcomeMessage = nil
+
+        do {
+            try await dependencies.session.start(result.timeline, playbackRate: 1)
+            guard epoch == sessionEpoch, activeDrivingOperationID == operationID else { return }
+            let snapshot = await dependencies.session.snapshot()
+            guard epoch == sessionEpoch, activeDrivingOperationID == operationID else { return }
+            state.session = snapshot
+            state.activeSessionKind = isInactive(snapshot.phase) ? .none : .driving
+            if !isInactive(snapshot.phase) {
+                state.activeRouteRequest = request
+                state.activeRoutePlan = plan
+                state.activeTimeline = result.timeline
+                state.activeTimelineRevision = snapshot.timelineRevision
+                if state.trafficRefreshOptIn {
+                    refreshCoordinator?.start(route: plan, request: request, sessionGeneration: snapshot.generation, timeline: result.timeline, revision: snapshot.timelineRevision)
+                }
+            }
+        } catch {
+            guard epoch == sessionEpoch, activeDrivingOperationID == operationID else { return }
+            await refreshSnapshot()
+            guard epoch == sessionEpoch, activeDrivingOperationID == operationID else { return }
+            state.errorMessage = AppErrorPresentation.message(for: error)
+        }
+        if epoch == sessionEpoch, activeDrivingOperationID == operationID {
+            state.isStarting = false
+            activeDrivingOperationID = nil
+        }
+    }
+
+
+
+    public func setTrafficRefreshOptIn(_ enabled: Bool) {
+        state.trafficRefreshOptIn = enabled
+        if enabled {
+            if state.activeSessionKind == .driving, state.session.phase == .running,
+               let route = state.activeRoutePlan, let request = state.activeRouteRequest {
+                refreshCoordinator?.start(route: route, request: request, sessionGeneration: state.session.generation, timeline: state.activeTimeline, revision: state.activeTimelineRevision)
+            }
+        } else {
+            refreshCoordinator?.stop()
+        }
+    }
+
+    public func sceneDidBecomeInactive() {
+        refreshCoordinator?.pause()
+    }
+
+    public func sceneDidBecomeActive() async {
+        await refreshSnapshot()
+        if state.activeSessionKind == .driving, state.session.phase == .running {
+            refreshCoordinator?.resume()
+        }
+    }
+
+    public func pause() async {
+        refreshCoordinator?.pause()
+        await dependencies.session.pause()
+        await refreshSnapshot()
+    }
+
+    public func resume() async {
+        do {
+            try await dependencies.session.resume()
+            refreshCoordinator?.resume()
+            await refreshSnapshot()
+        } catch {
+            state.errorMessage = AppErrorPresentation.message(for: error)
+        }
+    }
+
+    public func confirmNextLeg() async {
+        do {
+            try await dependencies.session.confirmNextLeg()
+            await refreshSnapshot()
+        } catch {
+            state.errorMessage = AppErrorPresentation.message(for: error)
+        }
+    }
+
+    public func stop() async {
+        guard !state.isStopping else { return }
+        sessionEpoch &+= 1
+        let epoch = sessionEpoch
+        draftEpoch &+= 1
+        activeHoldOperationID = nil
+        activeDrivingOperationID = nil
+        refreshCoordinator?.stop()
+        activeGPXOperationID = nil
+        cancelImportAndCompileWorkers()
+        cancelRouteOperations()
+        state.isStarting = false
+        state.isImportingGPX = false
+        state.isCompilingGPX = false
+        state.isStopping = true
+        state.errorMessage = nil
+
+        let outcome = await dependencies.session.stopAndClear()
+        let snapshot = await dependencies.session.snapshot()
+        guard epoch == sessionEpoch else { return }
+        state.session = snapshot
+        state.activeSessionKind = .none
+        state.activeTimeline = nil
+        refreshCoordinator?.stop()
+        state.activeRouteRequest = nil
+        state.activeRoutePlan = nil
+        state.clearOutcomeMessage = AppErrorPresentation.stopOutcomeMessage(outcome)
+        state.isStopping = false
+    }
+
+    public func refreshSnapshot() async {
+        let epoch = sessionEpoch
+        let snapshot = await dependencies.session.snapshot()
+        guard epoch == sessionEpoch else { return }
+        state.session = snapshot
+        if let refreshCoordinator {
+            if let updatedRoute = refreshCoordinator.updatedRoutePlan, state.activeSessionKind == .driving {
+                state.activeRoutePlan = updatedRoute
+                if let timeline = refreshCoordinator.updatedTimeline, let revision = refreshCoordinator.updatedRevision {
+                    state.activeTimeline = timeline
+                    state.activeTimelineRevision = revision
+                }
+            }
+            switch refreshCoordinator.status {
+            case .inactive, .scheduled:
+                break
+            case .refreshed(let retrievedAt):
+                if !state.routeDataIsSynthetic { state.trafficPresentation = .estimated(retrievedAt: retrievedAt) }
+            case .stale:
+                state.trafficPresentation = .stale
+            case .routeChanged:
+                state.trafficPresentation = .stale
+                state.noticeMessage = "Route changed; select a new route to reroute."
+            }
+        }
+        if snapshot.phase == .idle || snapshot.phase == .stopped || snapshot.phase == .unknown {
+            state.activeSessionKind = .none
+        }
+    }
+
+    private func canStartNewSession() -> Bool {
+        guard !state.isStarting, !state.isStopping, state.activeSessionKind == .none else {
+            state.errorMessage = AppErrorPresentation.activeSession
+            return false
+        }
+        guard !state.hasUnresolvedUnknownStop else {
+            state.errorMessage = AppErrorPresentation.unresolvedUnknown
+            return false
+        }
+        guard state.session.phase == .idle || state.session.phase == .stopped else {
+            state.errorMessage = AppErrorPresentation.activeSession
+            return false
+        }
+        return true
+    }
+
+    private func executionAllowsStart() -> Bool {
+        if case .deviceUnavailable = state.executionMode {
+            state.errorMessage = AppErrorPresentation.unavailableDevice
+            return false
+        }
+        return true
+    }
+
+    private func cancelDraftOperations() {
+        draftEpoch &+= 1
+        cancelImportAndCompileWorkers()
+        cancelRouteOperations()
+        state.isImportingGPX = false
+        state.isCompilingGPX = false
+    }
+
+    private func cancelImportAndCompileWorkers() {
+        importWorker?.cancel()
+        compileWorker?.cancel()
+        importWorker = nil
+        compileWorker = nil
+    }
+
+    private func cancelRouteOperations() {
+        routeEpoch &+= 1
+        activeRouteOperationID = nil
+        routeProviderWorker?.cancel()
+        routeCompileWorker?.cancel()
+        routeProviderWorker = nil
+        routeCompileWorker = nil
+        state.isCalculatingRoute = false
+        state.isCompilingRoute = false
+    }
+
+    private func trafficPresentation(for plan: RoutePlan) -> TrafficPresentation {
+        if state.routeDataIsSynthetic { return .synthetic }
+        if plan.annotations.isEmpty || plan.annotations.contains(where: { $0.provenance == .unknown }) {
+            return .unavailable
+        }
+        if plan.annotations.allSatisfy({ $0.provenance == .estimatedTraffic }) {
+            return .estimated(retrievedAt: plan.retrievedAt)
+        }
+        return .modeled
+    }
+
+    private func isInactive(_ phase: SessionPhase) -> Bool {
+        phase == .idle || phase == .stopped || phase == .unknown
+    }
+
+    private static func isValidGPXSpeed(_ speed: Double) -> Bool {
+        speed.isFinite && speed > 0 && speed <= 100
+    }
+}
+
+public enum CoordinateTextParser {
+    public static func parse(latitudeText: String, longitudeText: String) throws -> Coordinate {
+        let latitudeToken = latitudeText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let longitudeToken = longitudeText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !latitudeToken.isEmpty, !longitudeToken.isEmpty else { throw CoordinateInputError.incomplete }
+        guard !latitudeToken.contains(","), !longitudeToken.contains(","),
+              !latitudeToken.contains(where: \.isWhitespace), !longitudeToken.contains(where: \.isWhitespace),
+              let latitude = Double(latitudeToken), let longitude = Double(longitudeToken) else {
+            throw CoordinateInputError.invalidDecimal
+        }
+        do {
+            return try Coordinate(latitude: latitude, longitude: longitude)
+        } catch {
+            throw CoordinateInputError.invalidCoordinate
+        }
+    }
+}

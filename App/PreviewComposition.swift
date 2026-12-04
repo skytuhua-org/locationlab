@@ -1,0 +1,106 @@
+import Foundation
+import LocationContracts
+import ReplayCore
+import DrivingCore
+import DeviceRuntime
+import AppModel
+
+/// Deliberately synthetic geometry; never presented as road routing or live traffic.
+struct PreviewRoutingProvider: RoutingProvider {
+    func route(_ request: RouteRequest) async throws -> RoutePlan {
+        guard request.origin != request.destination else { throw ContractError.invalidInput }
+        let midpoint = request.origin.interpolated(to: request.destination, fraction: 0.5)
+        let vertices = [request.origin, midpoint, request.destination]
+        let distances = zip(vertices, vertices.dropFirst()).map { $0.0.distance(to: $0.1) }
+        let durations = distances.map { max($0 / 12, 0.5) }
+        let annotations = distances.enumerated().map { index, distance in
+            SegmentAnnotation(edgeIndex: index, providerDistanceMeters: distance, durationSeconds: durations[index], speedLimitMPS: 15, congestion: .low, provenance: .modeled)
+        }
+        return RoutePlan(
+            geometryVersion: RouteGeometryVersion.digest(for: vertices),
+            vertices: vertices,
+            legs: [RouteLegRange(startEdge: 0, endEdgeExclusive: 2)],
+            annotations: annotations,
+            retrievedAt: Date(),
+            estimatedDurationSeconds: durations.reduce(0, +),
+            policy: RouteContentPolicy(simulationAuthorized: true, attribution: "Synthetic preview data; not a road or traffic provider")
+        )
+    }
+}
+
+#if DEBUG
+/// Exercises an uncertain clear through the actual runner, without any device writes.
+private actor UnknownStopPreviewBackend: LocationBackend {
+    private let preview = PreviewBackend()
+    func prepare() async throws -> BackendCapabilities { try await preview.prepare() }
+    func setCoordinate(_ coordinate: Coordinate, sequence: UInt64) async throws -> EmissionReceipt {
+        try await preview.setCoordinate(coordinate, sequence: sequence)
+    }
+    func clear() async throws -> StopOutcome { .unknown }
+    func disconnect() async { await preview.disconnect() }
+}
+#endif
+
+enum PreviewComposition {
+    static var syntheticGPXData: Data {
+        let fast: Bool
+        #if DEBUG
+        fast = ProcessInfo.processInfo.arguments.contains("-uitest-fast-gpx")
+        #else
+        fast = false
+        #endif
+        let firstEnd = fast ? "00.500" : "30"
+        let secondStart = fast ? "04.500" : "34"
+        let secondEnd = fast ? "08.500" : "39"
+        return Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <gpx version="1.1" creator="LocationLab synthetic fixture" xmlns="http://www.topografix.com/GPX/1/1">
+          <wpt lat="37.002" lon="-122.001"/>
+          <trk><name>Synthetic boundary fixture</name>
+            <trkseg>
+              <trkpt lat="37" lon="-122"><time>2000-01-01T00:00:00Z</time></trkpt>
+              <trkpt lat="37.0002" lon="-122"><time>2000-01-01T00:00:\(firstEnd)Z</time></trkpt>
+            </trkseg>
+            <trkseg>
+              <trkpt lat="37.001" lon="-122"><time>2000-01-01T00:00:\(secondStart)Z</time></trkpt>
+              <trkpt lat="37.0012" lon="-122"><time>2000-01-01T00:00:\(secondEnd)Z</time></trkpt>
+            </trkseg>
+          </trk>
+        </gpx>
+        """.utf8)
+    }
+
+    @MainActor static func makeModel(arguments: [String] = ProcessInfo.processInfo.arguments) -> LocationLabModel {
+        let backend: any LocationBackend
+        let testArguments: [String]
+        #if DEBUG
+        testArguments = arguments.contains("-uitest-preview") ? arguments : []
+        backend = testArguments.contains("-uitest-unknown-stop") ? UnknownStopPreviewBackend() : PreviewBackend()
+        #else
+        testArguments = []
+        backend = PreviewBackend()
+        #endif
+        let clock = ContinuousMonotonicClock()
+        let dependencies = AppDependencies(
+            importer: GPXImporter(),
+            replay: RecordedTrackCompiler(),
+            driving: DrivingCompiler(),
+            routing: PreviewRoutingProvider(),
+            session: SessionRunner(clock: clock, backend: backend)
+        )
+        let executionMode: ExecutionMode = testArguments.contains("-uitest-device-unavailable")
+            ? .deviceUnavailable(reason: "Device simulation is not verified on this build")
+            : .preview
+        let model = LocationLabModel(
+            dependencies: dependencies,
+            executionMode: executionMode,
+            routingEnabled: true,
+            routingIsSynthetic: true,
+            initialTrafficPresentation: testArguments.contains("-uitest-traffic-stale") ? .stale : .unavailable
+        )
+        if testArguments.contains("-uitest-prefill-hold") {
+            try? model.setHoldCoordinate(latitudeText: "37", longitudeText: "-122")
+        }
+        return model
+    }
+}
