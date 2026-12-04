@@ -1,0 +1,204 @@
+import Foundation
+import LocationContracts
+import ReplayCore
+import DeviceRuntime
+
+private enum HostValidationError: Error, CustomStringConvertible {
+    case usage
+    case invalidInput(String)
+    case validationFailed(String)
+
+    var description: String {
+        switch self {
+        case .usage:
+            return """
+            usage:
+              locationlab-host hold usb <helper> <latitude> <longitude> <seconds>
+              locationlab-host hold rp <helper> <device-ip> <pairing-file> <latitude> <longitude> <seconds>
+              locationlab-host gpx usb <helper> <gpx-file> <maximum-mps> <playback-rate>
+              locationlab-host gpx rp <helper> <device-ip> <pairing-file> <gpx-file> <maximum-mps> <playback-rate>
+            """
+        case .invalidInput(let detail), .validationFailed(let detail):
+            return detail
+        }
+    }
+}
+
+private enum ConnectionSpec {
+    case usb(helper: String)
+    case remotePairing(helper: String, deviceIP: String, pairingFile: String)
+
+    var runner: ProcessPersistentCommandRunner {
+        switch self {
+        case .usb(let helper):
+            return .usb(executablePath: helper)
+        case .remotePairing(let helper, let deviceIP, let pairingFile):
+            return .remotePairing(
+                executablePath: helper,
+                deviceIP: deviceIP,
+                pairingFilePath: pairingFile
+            )
+        }
+    }
+}
+
+@main
+private struct LocationLabHostValidation {
+    static func main() async {
+        do {
+            try await run()
+        } catch {
+            FileHandle.standardError.write(Data("locationlab-host: \(error)\n".utf8))
+            Foundation.exit(1)
+        }
+    }
+
+    private static func run() async throws {
+        let arguments = Array(CommandLine.arguments.dropFirst())
+        guard let command = arguments.first else { throw HostValidationError.usage }
+        switch command {
+        case "hold":
+            try await runHold(arguments)
+        case "gpx":
+            try await runGPX(arguments)
+        default:
+            throw HostValidationError.usage
+        }
+    }
+
+    private static func runHold(_ arguments: [String]) async throws {
+        let spec: ConnectionSpec
+        let latitudeText: String
+        let longitudeText: String
+        let secondsText: String
+        if arguments.count == 6, arguments[1] == "usb" {
+            spec = .usb(helper: arguments[2])
+            latitudeText = arguments[3]
+            longitudeText = arguments[4]
+            secondsText = arguments[5]
+        } else if arguments.count == 8, arguments[1] == "rp" {
+            spec = .remotePairing(helper: arguments[2], deviceIP: arguments[3], pairingFile: arguments[4])
+            latitudeText = arguments[5]
+            longitudeText = arguments[6]
+            secondsText = arguments[7]
+        } else {
+            throw HostValidationError.usage
+        }
+        guard let latitude = Double(latitudeText), latitude.isFinite, (-90...90).contains(latitude),
+              let longitude = Double(longitudeText), longitude.isFinite, (-180...180).contains(longitude),
+              let seconds = Double(secondsText), seconds.isFinite, (1...3_600).contains(seconds) else {
+            throw HostValidationError.invalidInput("invalid hold coordinate or duration")
+        }
+
+        let coordinate = try Coordinate(latitude: latitude, longitude: longitude)
+        let harness = try makeHarness(spec)
+        let session = harness.session
+        try await session.hold(coordinate)
+        let now = await harness.clock.nowNanoseconds()
+        try await harness.clock.sleep(untilNanoseconds: now + UInt64(seconds * 1_000_000_000))
+        let active = await session.snapshot()
+        guard active.phase == .holding, active.lastAcknowledgedSequence != nil else {
+            await harness.finishWithoutThrowing()
+            throw HostValidationError.validationFailed("hold did not reach an acknowledged active state")
+        }
+        let outcome = await session.stopAndClear()
+        await harness.backend.disconnect()
+        print("hold-validation outcome=\(outcome.rawValue) acknowledged-sequence=\(active.lastAcknowledgedSequence ?? 0)")
+        guard outcome == .serviceAcknowledged else {
+            throw HostValidationError.validationFailed("clear was not service acknowledged")
+        }
+    }
+
+    private static func runGPX(_ arguments: [String]) async throws {
+        let spec: ConnectionSpec
+        let gpxPath: String
+        let speedText: String
+        let rateText: String
+        if arguments.count == 6, arguments[1] == "usb" {
+            spec = .usb(helper: arguments[2])
+            gpxPath = arguments[3]
+            speedText = arguments[4]
+            rateText = arguments[5]
+        } else if arguments.count == 8, arguments[1] == "rp" {
+            spec = .remotePairing(helper: arguments[2], deviceIP: arguments[3], pairingFile: arguments[4])
+            gpxPath = arguments[5]
+            speedText = arguments[6]
+            rateText = arguments[7]
+        } else {
+            throw HostValidationError.usage
+        }
+        guard let maximumSpeed = Double(speedText), maximumSpeed.isFinite, maximumSpeed > 0, maximumSpeed <= 100,
+              let rate = Double(rateText), rate.isFinite, (0.25...4).contains(rate) else {
+            throw HostValidationError.invalidInput("invalid dynamic GPX speed or playback rate")
+        }
+        let data = try Data(contentsOf: URL(fileURLWithPath: gpxPath))
+        let document = try GPXImporter().parse(data)
+        guard let track = document.tracks.first else { throw HostValidationError.invalidInput("GPX has no track") }
+        let timeline = try RecordedTrackCompiler().compileDynamicSpeed(
+            track,
+            maximumMetersPerSecond: maximumSpeed,
+            gapPolicy: .pauseAtBoundary
+        )
+
+        let harness = try makeHarness(spec)
+        let session = harness.session
+        try await session.start(timeline, playbackRate: rate)
+        let playbackSeconds = timeline.durationSeconds / rate
+        let deadlineNanoseconds = await harness.clock.nowNanoseconds()
+            + UInt64(min(playbackSeconds + 10, 7_200) * 1_000_000_000)
+
+        var sawAcknowledgedWrite = false
+        while await harness.clock.nowNanoseconds() < deadlineNanoseconds {
+            let snapshot = await session.snapshot()
+            sawAcknowledgedWrite = sawAcknowledgedWrite || snapshot.lastAcknowledgedSequence != nil
+            if snapshot.phase == .awaitingBoundaryConfirmation {
+                try? await session.confirmNextLeg()
+            }
+            if snapshot.phase == .stopped { break }
+            if snapshot.phase == .unknown { throw HostValidationError.validationFailed("session entered unknown state") }
+            if snapshot.phase == .holding, snapshot.legIndex == timeline.legs.count - 1 {
+                break
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+
+        let outcome = await session.stopAndClear()
+        await harness.backend.disconnect()
+        let final = await session.snapshot()
+        print("gpx-validation outcome=\(outcome.rawValue) phase=\(final.phase.rawValue) acknowledged=\(sawAcknowledgedWrite)")
+        guard sawAcknowledgedWrite, outcome == .serviceAcknowledged else {
+            throw HostValidationError.validationFailed("GPX validation did not complete with acknowledged set and clear")
+        }
+    }
+
+    private static func makeHarness(_ spec: ConnectionSpec) throws -> Harness {
+        guard FileManager.default.isExecutableFile(atPath: spec.helperPath) else {
+            throw HostValidationError.invalidInput("helper is not executable")
+        }
+        let clock = ContinuousMonotonicClock()
+        let transport = IdevicePersistentTransport(runner: spec.runner)
+        let backend = DeviceServiceBackend(transport: transport, clock: clock)
+        let session = SessionRunner(clock: clock, backend: backend)
+        return Harness(clock: clock, backend: backend, session: session)
+    }
+}
+
+private struct Harness {
+    let clock: ContinuousMonotonicClock
+    let backend: DeviceServiceBackend
+    let session: SessionRunner
+
+    func finishWithoutThrowing() async {
+        _ = await session.stopAndClear()
+        await backend.disconnect()
+    }
+}
+
+private extension ConnectionSpec {
+    var helperPath: String {
+        switch self {
+        case .usb(let helper), .remotePairing(let helper, _, _):
+            return helper
+        }
+    }
+}
