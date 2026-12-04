@@ -52,28 +52,42 @@ public struct IdevicePersistentTransport: DeveloperTransport {
 
     public func setCoordinate(_ coordinate: Coordinate, operationID: UInt64) async throws -> DeviceTransportAcknowledgement {
         let session = try await preparedSession()
-        try await session.sendLine("set \(coordinate.latitude) \(coordinate.longitude)")
-        let line = try await session.nextLine()
+        let line: String
+        do {
+            try await session.sendLine("set \(coordinate.latitude) \(coordinate.longitude)")
+            line = try await session.nextLine()
+        } catch {
+            await invalidateSession()
+            throw error
+        }
         switch line {
         case "set-service-acknowledged":
             return DeviceTransportAcknowledgement(acknowledged: true)
         case "set-transport-complete":
             return DeviceTransportAcknowledgement(acknowledged: false)
         default:
+            await invalidateSession()
             throw RuntimeError.backendUnavailable
         }
     }
 
     public func clear() async throws -> DeviceTransportAcknowledgement {
         let session = try await preparedSession()
-        try await session.sendLine("clear")
-        let line = try await session.nextLine()
+        let line: String
+        do {
+            try await session.sendLine("clear")
+            line = try await session.nextLine()
+        } catch {
+            await invalidateSession()
+            throw error
+        }
         switch line {
         case "clear-service-acknowledged":
             return DeviceTransportAcknowledgement(acknowledged: true)
         case "clear-transport-complete":
             return DeviceTransportAcknowledgement(acknowledged: false)
         default:
+            await invalidateSession()
             throw RuntimeError.backendUnavailable
         }
     }
@@ -86,6 +100,11 @@ public struct IdevicePersistentTransport: DeveloperTransport {
     private func preparedSession() async throws -> any PersistentCommandSession {
         guard let session = await state.current() else { throw RuntimeError.backendUnavailable }
         return session
+    }
+
+    private func invalidateSession() async {
+        guard let session = await state.take() else { return }
+        await session.close()
     }
 }
 
