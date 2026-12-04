@@ -80,6 +80,23 @@ struct SetupView: View {
                 Text("Physical restoration is never assumed without independent observation.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+            case .deviceValidation(let consented):
+                Label("Unverified device validation", systemImage: "exclamationmark.shield")
+                    .font(.headline)
+                    .accessibilityIdentifier("device-validation-label")
+                Text(consented ? "Operator consent recorded for this authorized development validation run." : "Explicit operator consent is required before any device operation.")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
+
+            if model.state.recoveryRestoreRequired {
+                Label("Previous device session unresolved", systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .accessibilityIdentifier("recovery-warning")
+                Text("Use Restore Actual Location to clear it. Preview remains synthetic and does not reconcile the device marker.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Label("Device simulation (not verified)", systemImage: "lock.shield")

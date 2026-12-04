@@ -29,6 +29,7 @@ public final class RouteRefreshCoordinator {
     public private(set) var updatedRoutePlan: RoutePlan?
     public private(set) var updatedTimeline: Timeline?
     public private(set) var updatedRevision: UInt64?
+    public private(set) var lastAcceptedMonotonicNanoseconds: UInt64?
 
     @ObservationIgnored private let routing: any RoutingProvider
     @ObservationIgnored private let driving: any DrivingCompiling
@@ -68,6 +69,7 @@ public final class RouteRefreshCoordinator {
         updatedRoutePlan = route
         updatedTimeline = timeline
         updatedRevision = revision
+        lastAcceptedMonotonicNanoseconds = nil
         status = .scheduled
         let operation = generation
         worker = Task { [weak self] in
@@ -79,7 +81,6 @@ public final class RouteRefreshCoordinator {
 
     public func pause() {
         cancelWorker()
-        if status != .inactive { status = .stale }
     }
 
     public func resume() {
@@ -96,6 +97,7 @@ public final class RouteRefreshCoordinator {
         updatedRoutePlan = nil
         updatedTimeline = nil
         updatedRevision = nil
+        lastAcceptedMonotonicNanoseconds = nil
         status = .inactive
     }
 
@@ -183,6 +185,7 @@ public final class RouteRefreshCoordinator {
         updatedRoutePlan = route
         updatedTimeline = candidate
         updatedRevision = nextRevision.partialValue
+        lastAcceptedMonotonicNanoseconds = await clock.nowNanoseconds()
         if operation == generation, !Task.isCancelled {
             status = .refreshed(retrievedAt: route.retrievedAt)
         }

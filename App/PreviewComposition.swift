@@ -96,7 +96,8 @@ enum PreviewComposition {
             executionMode: executionMode,
             routingEnabled: true,
             routingIsSynthetic: true,
-            initialTrafficPresentation: testArguments.contains("-uitest-traffic-stale") ? .stale : .unavailable
+            initialTrafficPresentation: testArguments.contains("-uitest-traffic-stale") ? .stale : .unavailable,
+            refreshClock: clock
         )
         if testArguments.contains("-uitest-prefill-hold") {
             try? model.setHoldCoordinate(latitudeText: "37", longitudeText: "-122")

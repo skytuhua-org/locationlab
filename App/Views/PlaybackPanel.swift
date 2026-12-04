@@ -57,13 +57,10 @@ struct PlaybackPanel: View {
                     } else {
                         Text("Modeled speed: unavailable").font(.caption)
                     }
-                    if let timeline = model.state.activeTimeline,
-                       model.state.activeTimelineRevision == model.state.session.timelineRevision,
-                       timeline.legs.indices.contains(model.state.session.legIndex) {
-                        let elapsed = timeline.legs.prefix(model.state.session.legIndex).reduce(0.0) { $0 + $1.durationSeconds }
-                            + model.state.session.legElapsedSeconds
-                        Text(String(format: "Remaining active time: %.0f s", max(0, timeline.durationSeconds - elapsed)))
+                    if let remaining = model.state.activePlaybackRemainingDuration {
+                        Text(String(format: "Remaining active time: %.0f s", remaining))
                             .font(.caption)
+                            .accessibilityIdentifier("remaining-active-time")
                     }
                 }
 

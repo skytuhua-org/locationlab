@@ -23,6 +23,8 @@ public final class LocationLabModel {
     @ObservationIgnored private var routeProviderWorker: Task<RoutePlan, Error>?
     @ObservationIgnored private var routeCompileWorker: Task<DrivingResult, Error>?
     @ObservationIgnored public let refreshCoordinator: RouteRefreshCoordinator?
+    @ObservationIgnored private let recoveryStore: (any RecoveryMarkerStore)?
+    @ObservationIgnored private let freshnessClock: (any MonotonicClock)?
 
     public init(
         dependencies: AppDependencies,
@@ -32,9 +34,25 @@ public final class LocationLabModel {
         routingIsSynthetic: Bool = true,
         initialTrafficPresentation: TrafficPresentation = .unavailable,
         trafficRefreshOptIn: Bool = false,
-        refreshClock: (any MonotonicClock)? = nil
+        refreshClock: (any MonotonicClock)? = nil,
+        recoveryStore: (any RecoveryMarkerStore)? = nil
     ) {
         self.dependencies = dependencies
+        self.recoveryStore = recoveryStore
+        self.freshnessClock = refreshClock
+        var initialRecoveryMarker: RecoveryMarkerState = .absent
+        var initialRecoveryRestoreRequired = false
+        if let recoveryStore {
+            do {
+                if try recoveryStore.isRecoveryRequired() {
+                    initialRecoveryMarker = .required
+                    initialRecoveryRestoreRequired = true
+                }
+            } catch {
+                initialRecoveryMarker = .unreadable
+                initialRecoveryRestoreRequired = true
+            }
+        }
         if let refreshClock {
             self.refreshCoordinator = RouteRefreshCoordinator(routing: dependencies.routing, driving: dependencies.driving, session: dependencies.session, clock: refreshClock)
         } else {
@@ -46,7 +64,9 @@ public final class LocationLabModel {
             trafficPresentation: initialTrafficPresentation,
             routingEnabled: routingEnabled,
             routeDataIsSynthetic: routingIsSynthetic,
-            trafficRefreshOptIn: trafficRefreshOptIn
+            trafficRefreshOptIn: trafficRefreshOptIn,
+            recoveryMarker: initialRecoveryMarker,
+            recoveryRestoreRequired: initialRecoveryRestoreRequired
         )
     }
 
@@ -72,6 +92,7 @@ public final class LocationLabModel {
             state.errorMessage = AppErrorPresentation.missingCoordinate
             return
         }
+        guard prepareRecoveryMarkerForDeviceStart() else { return }
 
         sessionEpoch &+= 1
         let epoch = sessionEpoch
@@ -252,6 +273,7 @@ public final class LocationLabModel {
             state.errorMessage = AppErrorPresentation.invalidInput
             return
         }
+        guard prepareRecoveryMarkerForDeviceStart() else { return }
 
         sessionEpoch &+= 1
         let epoch = sessionEpoch
@@ -299,6 +321,7 @@ public final class LocationLabModel {
             state.routeRequest = nil
             state.routeStartConfirmed = false
             state.trafficPresentation = .unavailable
+            state.trafficAcceptedMonotonicNanoseconds = nil
             state.noticeMessage = nil
         }
         state.originLatitudeText = originLatitudeText
@@ -333,6 +356,7 @@ public final class LocationLabModel {
         state.drivingResult = nil
         state.routeStartConfirmed = false
         state.trafficPresentation = .unavailable
+        state.trafficAcceptedMonotonicNanoseconds = nil
         state.isCalculatingRoute = true
         state.errorMessage = nil
 
@@ -365,11 +389,17 @@ public final class LocationLabModel {
             state.routePlan = plan
             state.drivingResult = result
             state.trafficPresentation = trafficPresentation(for: plan)
+            if case .estimated = state.trafficPresentation, let freshnessClock {
+                state.trafficAcceptedMonotonicNanoseconds = await freshnessClock.nowNanoseconds()
+            } else {
+                state.trafficAcceptedMonotonicNanoseconds = nil
+            }
         } catch {
             guard epoch == routeEpoch, activeRouteOperationID == operationID else { return }
             state.routePlan = nil
             state.drivingResult = nil
             state.trafficPresentation = .unavailable
+            state.trafficAcceptedMonotonicNanoseconds = nil
             if error is CancellationError {
                 state.errorMessage = nil
             } else {
@@ -411,6 +441,7 @@ public final class LocationLabModel {
               state.routeStartConfirmed, state.mode == .drive else { return }
         guard canStartNewSession() else { return }
         guard executionAllowsStart() else { return }
+        guard prepareRecoveryMarkerForDeviceStart() else { return }
 
         sessionEpoch &+= 1
         let epoch = sessionEpoch
@@ -469,6 +500,7 @@ public final class LocationLabModel {
 
     public func sceneDidBecomeActive() async {
         await refreshSnapshot()
+        await refreshTrafficFreshness()
         if state.activeSessionKind == .driving, state.session.phase == .running {
             refreshCoordinator?.resume()
         }
@@ -501,6 +533,9 @@ public final class LocationLabModel {
 
     public func stop() async {
         guard !state.isStopping else { return }
+        let backendMayBeActive = state.session.phase != .idle && state.session.phase != .stopped
+        let operationInFlight = state.isStarting || state.isImportingGPX || state.isCompilingGPX || state.isCalculatingRoute || state.isCompilingRoute
+        guard state.activeSessionKind != .none || backendMayBeActive || operationInFlight || state.recoveryRestoreRequired || state.hasUnresolvedUnknownStop else { return }
         sessionEpoch &+= 1
         let epoch = sessionEpoch
         draftEpoch &+= 1
@@ -526,6 +561,7 @@ public final class LocationLabModel {
         state.activeRouteRequest = nil
         state.activeRoutePlan = nil
         state.clearOutcomeMessage = AppErrorPresentation.stopOutcomeMessage(outcome)
+        reconcileRecoveryMarkerAfterStop(outcome)
         state.isStopping = false
     }
 
@@ -534,6 +570,9 @@ public final class LocationLabModel {
         let snapshot = await dependencies.session.snapshot()
         guard epoch == sessionEpoch else { return }
         state.session = snapshot
+        if isRealDeviceExecution, (snapshot.phase == .unknown || snapshot.stopOutcome == .unknown) {
+            state.recoveryRestoreRequired = true
+        }
         if let refreshCoordinator {
             if let updatedRoute = refreshCoordinator.updatedRoutePlan, state.activeSessionKind == .driving {
                 state.activeRoutePlan = updatedRoute
@@ -546,7 +585,10 @@ public final class LocationLabModel {
             case .inactive, .scheduled:
                 break
             case .refreshed(let retrievedAt):
-                if !state.routeDataIsSynthetic { state.trafficPresentation = .estimated(retrievedAt: retrievedAt) }
+                if !state.routeDataIsSynthetic {
+                    state.trafficPresentation = .estimated(retrievedAt: retrievedAt)
+                    state.trafficAcceptedMonotonicNanoseconds = refreshCoordinator.lastAcceptedMonotonicNanoseconds
+                }
             case .stale:
                 state.trafficPresentation = .stale
             case .routeChanged:
@@ -557,6 +599,7 @@ public final class LocationLabModel {
         if snapshot.phase == .idle || snapshot.phase == .stopped || snapshot.phase == .unknown {
             state.activeSessionKind = .none
         }
+        await refreshTrafficFreshness()
     }
 
     private func canStartNewSession() -> Bool {
@@ -572,15 +615,83 @@ public final class LocationLabModel {
             state.errorMessage = AppErrorPresentation.activeSession
             return false
         }
+        if isRealDeviceExecution, state.recoveryRestoreRequired {
+            state.errorMessage = AppErrorPresentation.recoveryRequired
+            return false
+        }
         return true
     }
 
     private func executionAllowsStart() -> Bool {
-        if case .deviceUnavailable = state.executionMode {
+        switch state.executionMode {
+        case .deviceUnavailable:
             state.errorMessage = AppErrorPresentation.unavailableDevice
             return false
+        case .deviceValidation(let consented):
+            guard consented else {
+                state.errorMessage = AppErrorPresentation.operatorConsentRequired
+                return false
+            }
+            return true
+        case .preview, .deviceEnabled:
+            return true
         }
-        return true
+    }
+
+    private var isRealDeviceExecution: Bool {
+        switch state.executionMode {
+        case .deviceEnabled:
+            return true
+        case .deviceValidation(let consented):
+            return consented
+        case .preview, .deviceUnavailable:
+            return false
+        }
+    }
+
+    private func prepareRecoveryMarkerForDeviceStart() -> Bool {
+        guard isRealDeviceExecution else { return true }
+        guard let recoveryStore else {
+            state.recoveryMarker = .unreadable
+            state.recoveryRestoreRequired = true
+            state.errorMessage = AppErrorPresentation.recoveryStoreUnavailable
+            return false
+        }
+        do {
+            try recoveryStore.setRecoveryRequired(true)
+            state.recoveryMarker = .required
+            return true
+        } catch {
+            state.recoveryMarker = .writeFailed
+            state.recoveryRestoreRequired = true
+            state.errorMessage = AppErrorPresentation.recoveryStoreUnavailable
+            return false
+        }
+    }
+
+    private func reconcileRecoveryMarkerAfterStop(_ outcome: StopOutcome) {
+        guard isRealDeviceExecution else { return }
+        switch outcome {
+        case .serviceAcknowledged:
+            guard let recoveryStore else {
+                state.recoveryMarker = .unreadable
+                state.recoveryRestoreRequired = true
+                return
+            }
+            do {
+                try recoveryStore.setRecoveryRequired(false)
+                state.recoveryMarker = .absent
+                state.recoveryRestoreRequired = false
+            } catch {
+                state.recoveryMarker = .writeFailed
+                state.recoveryRestoreRequired = true
+                state.errorMessage = AppErrorPresentation.recoveryStoreUnavailable
+            }
+        case .unknown:
+            state.recoveryRestoreRequired = true
+        case .previewStopped, .notActive:
+            break
+        }
     }
 
     private func cancelDraftOperations() {
@@ -607,6 +718,15 @@ public final class LocationLabModel {
         routeCompileWorker = nil
         state.isCalculatingRoute = false
         state.isCompilingRoute = false
+    }
+
+    private func refreshTrafficFreshness() async {
+        guard let freshnessClock, let accepted = state.trafficAcceptedMonotonicNanoseconds else { return }
+        let now = await freshnessClock.nowNanoseconds()
+        let age = now >= accepted ? now - accepted : 0
+        if age > 360_000_000_000 {
+            state.trafficPresentation = .stale
+        }
     }
 
     private func trafficPresentation(for plan: RoutePlan) -> TrafficPresentation {
