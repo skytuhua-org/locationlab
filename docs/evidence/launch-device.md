@@ -72,7 +72,7 @@ The process-backed runner applies a 2.5 second watchdog and terminates the child
 - Post-change `Scripts/test.sh`: PASS, 303 tests, 0 failures.
 - Ten consecutive `swift test --filter DeviceServiceBackendTests` runs: PASS, 10/10 runs, 0 failures.
 - Pre-simulator-transport unsigned Debug/Release simulator builds and 26 integrated simulator UI/hosted tests: PASS. Post-simulator-transport unsigned Debug/Release simulator builds: PASS, `BUILD SUCCEEDED`, artifact inspection passed.
-- Simulator transport validation claimed by the worker: `swift test` executed 309 tests with 1 intentionally skipped opt-in live test and 0 failures; with `LIVE_SIMCTL_DEVICE_ID` set to a booted local simulator identifier, `testLiveBootedSimulatorWhenRequested` passed through `DeviceServiceBackend` set/clear/disconnect. The concrete simulator identifier is intentionally redacted from public evidence.
+- Simulator transport validation: XCTest reported 309 total cases with 1 intentionally skipped opt-in live test and 0 failures, so the validator counts 308 non-skipped executed cases. Maintainer reran the opt-in live test with `LIVE_SIMCTL_DEVICE_ID` set to a booted local simulator identifier; `testLiveBootedSimulatorWhenRequested` passed through `DeviceServiceBackend` set/clear/disconnect. The concrete simulator identifier is intentionally redacted from public evidence.
 - Physical/device/provider validation: NOT RUN — this Mac currently has only simulated iPhone devices visible and zero valid signing identities. No physical device, pairing credential, signing identity or approved physical native build exists in this environment.
 
 The exact final commit SHA and CI links belong in the pull request because a commit cannot portably contain its own hash.
