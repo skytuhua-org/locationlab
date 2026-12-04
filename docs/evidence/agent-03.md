@@ -12,6 +12,8 @@ Validation machine: macOS, Apple Swift 6.3.3, `arm64-apple-macosx26.0`
 - `4a4e655` — atomic generated-driving splice transaction.
 - `8c98a33` — preview and bounded device-service adapter interface.
 - `f0aebd1` — independent observer app and bounded local recorder.
+- `d6c858b` — task reference-cycle cleanup.
+- Current HEAD — writer drain-before-cancel reliability fix.
 
 ## Actual validation commands and results
 
