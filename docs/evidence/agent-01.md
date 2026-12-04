@@ -19,6 +19,7 @@ Date: 2026-12-03. Branch: `agent/01-gpx-replay`. Worktree: one isolated clone at
 | A04 recorded compiler | `e99d2a232fc046d33acd6f88a4b52b055246d23a` | Red failures were `notImplemented`/missing typed errors; green compiler tests; full suite 53/53 PASS |
 | A05 generated constant-speed compiler | `79977cf000bb46d0cc93848e29db9982fdfa30a4` | Red failures were `notImplemented`/missing typed errors; green compiler tests; full suite 63/63 PASS |
 | A06 regression corpus and cancellation hardening | `6d129e8a29f0b90160058bb443dae704aaec0618` | Full suite 70/70 PASS before commit |
+| Exact equal-time conflict precision fix | `7a97279a8474e31d6a88164cfdc31b38b46e9104` | Red filters failed once each for distinct subnormal coordinates at equal time; green filters passed after exact-coordinate comparison; full suite 71/71 PASS |
 
 The evidence file itself is committed after those implementation commits; it does not change production or test code.
 
@@ -28,9 +29,9 @@ The evidence file itself is committed after those implementation commits; it doe
 |---|---|
 | `swift test --filter SHA256Tests` | PASS, 4/4 tests (empty, `abc`, non-ASCII, 55/56/64-byte padding, cancellation) |
 | `swift test --filter GPXImporterTests` | PASS, 24/24 tests |
-| `swift test --filter RecordedTrackCompilerTests` | PASS, 26/26 tests |
+| `swift test --filter RecordedTrackCompilerTests` | PASS, 27/27 tests |
 | `swift test --filter ReplayRegressionTests` | PASS, 6/6 tests |
-| `Scripts/test.sh` | PASS, 70 XCTest cases, 0 failures; Swift Testing runner also passed with 0 additional tests |
+| `Scripts/test.sh` | PASS, 71 XCTest cases, 0 failures; Swift Testing runner also passed with 0 additional tests |
 | `/usr/bin/time -l swift test --filter ReplayRegressionTests.testParsesGeneratedFiftyThousandPointFile` | PASS: generated 50,000-point timed track parsed in 3.684 s test time; whole filtered test process measured 4.33 s real, 4.07 s user, maximum resident set 60,538,880 bytes. This is one local measurement of the test process, not a performance guarantee |
 | `Scripts/build-ios.sh` | PASS on macOS with Xcode 26.6 and XcodeGen 2.49.0; unsigned `LocationLab` and `LocationObserver` simulator builds both ended `BUILD SUCCEEDED` |
 | `git diff --check` | PASS, no whitespace errors |
