@@ -27,8 +27,18 @@ Validation machine: macOS, Apple Swift 6.3.3, `arm64-apple-macosx26.0`
 - Ten consecutive runs of `swift test --filter 'SessionFailureTests|DrivingSpliceTests|DeviceServiceBackendTests'`: 10 PASS, 0 failures.
 - `git diff --check`: PASS.
 - `Scripts/build-ios.sh`: PASS for both `LocationLab` and `LocationObserver`, Debug iOS Simulator, `CODE_SIGNING_ALLOWED=NO`.
+- GitHub Actions on PR #9 at `f42e7d1`: `package-tests` PASS, `ios-build` PASS, `Devin Review` PASS.
 
 XcodeGen was not initially installed on the validation machine, so the first iOS build attempt was NOT RUN with `Install XcodeGen: brew install xcodegen`. XcodeGen 2.49.0 was installed locally and the build script then succeeded. XcodeGen is build tooling only; no app dependency was added.
+
+
+Representative red observations before implementation/fixes:
+
+- Initial `swift test --filter RuntimeClockTests` did not compile because `SessionTiming` did not exist.
+- `testAbsoluteDeadlinesDoNotAccumulateLatency` initially failed: the session did not hold and only 504 writes were recorded instead of the expected cadence; investigation separated test-driving error from production behavior before the test passed.
+- The first broad `SessionFailureTests` run had 21/22 passing; `testLateWriteCannotReviveStoppedSession` failed with `.serviceAcknowledged` instead of `.unknown` before timeout quarantine was fixed.
+- The first health-loss test compile failed because the health-event test API did not exist; after implementation the deterministic health test passed.
+- CI exposed a cancellation-race hang after the first task-reference fix. Local investigation reproduced the missing outcome path in `boundedOperation`; `b5da39c` fixed cancellation handling while preserving the original monotonic deadline.
 
 ## Runtime evidence summary
 
