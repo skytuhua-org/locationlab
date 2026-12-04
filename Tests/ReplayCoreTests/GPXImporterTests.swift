@@ -216,6 +216,139 @@ final class GPXImporterTests: XCTestCase {
         assertParseError(ReplayTestFixtures.data(xml), expected: .invalidStructure)
     }
 
+    func testDiagnosticsUseZeroBasedIndices() throws {
+        let xml = ReplayTestFixtures.xmlDocument(body: """
+        <trk>
+          <trkseg>
+            <trkpt lat="0" lon="0"><time>2000-01-01T00:00:00Z</time></trkpt>
+            <trkpt lat="0" lon="0.001" />
+          </trkseg>
+          <trkseg><trkpt lat="1" lon="1"><time>2000-01-01T00:00:20Z</time></trkpt></trkseg>
+        </trk>
+        <trk><trkseg /></trk>
+        """)
+        let document = try GPXImporter().parse(ReplayTestFixtures.data(xml))
+        XCTAssertEqual(document.diagnostics, [
+            ImportDiagnostic(code: .missingTimestamp, trackIndex: 0, segmentIndex: 0, pointIndex: 1),
+            ImportDiagnostic(code: .segmentGap, trackIndex: 0, segmentIndex: 1),
+            ImportDiagnostic(code: .emptySegment, trackIndex: 1, segmentIndex: 0)
+        ])
+    }
+
+    func testMissingAndInvalidTimestampDiffer() throws {
+        let missing = ReplayTestFixtures.xmlDocument(body: """
+        <trk><trkseg><trkpt lat="0" lon="0" /></trkseg></trk>
+        """)
+        let document = try GPXImporter().parse(ReplayTestFixtures.data(missing))
+        XCTAssertEqual(document.diagnostics, [
+            ImportDiagnostic(code: .missingTimestamp, trackIndex: 0, segmentIndex: 0, pointIndex: 0)
+        ])
+
+        let malformed = ReplayTestFixtures.xmlDocument(body: """
+        <trk><trkseg><trkpt lat="0" lon="0"><time>not-a-time</time></trkpt></trkseg></trk>
+        """)
+        assertParseError(ReplayTestFixtures.data(malformed), expected: .invalidTimestamp)
+    }
+
+    func testBackwardAndConflictingEqualTime() throws {
+        let backward = ReplayTestFixtures.xmlDocument(body: """
+        <trk><trkseg>
+          <trkpt lat="0" lon="0"><time>2000-01-01T00:00:10Z</time></trkpt>
+          <trkpt lat="0" lon="0.001"><time>2000-01-01T00:00:00Z</time></trkpt>
+        </trkseg></trk>
+        """)
+        let backwardDocument = try GPXImporter().parse(ReplayTestFixtures.data(backward))
+        XCTAssertEqual(backwardDocument.diagnostics, [
+            ImportDiagnostic(code: .nonMonotonicTimestamp, trackIndex: 0, segmentIndex: 0, pointIndex: 1)
+        ])
+
+        let conflict = ReplayTestFixtures.xmlDocument(body: """
+        <trk><trkseg>
+          <trkpt lat="0" lon="0"><time>2000-01-01T00:00:00Z</time></trkpt>
+          <trkpt lat="0" lon="0.001"><time>2000-01-01T00:00:00Z</time></trkpt>
+        </trkseg></trk>
+        """)
+        let conflictDocument = try GPXImporter().parse(ReplayTestFixtures.data(conflict))
+        XCTAssertEqual(conflictDocument.diagnostics, [
+            ImportDiagnostic(code: .equalTimeConflict, trackIndex: 0, segmentIndex: 0, pointIndex: 1)
+        ])
+    }
+
+    func testSparseAndExtremeIntervals() throws {
+        let xml = ReplayTestFixtures.xmlDocument(body: """
+        <trk><trkseg>
+          <trkpt lat="0" lon="0"><time>2000-01-01T00:00:00Z</time></trkpt>
+          <trkpt lat="0" lon="0.001"><time>2000-01-01T00:00:31Z</time></trkpt>
+          <trkpt lat="0" lon="0.011"><time>2000-01-01T00:00:32Z</time></trkpt>
+        </trkseg></trk>
+        """)
+        let document = try GPXImporter().parse(ReplayTestFixtures.data(xml))
+        XCTAssertEqual(document.diagnostics.map(\.code), [.sparseSamples, .extremeJump])
+        XCTAssertEqual(document.diagnostics.map(\.pointIndex), [1, 2])
+    }
+
+    func testEmptySegmentAndBoundary() throws {
+        let xml = ReplayTestFixtures.xmlDocument(body: """
+        <trk>
+          <trkseg><trkpt lat="0" lon="0"><time>2000-01-01T00:01:10Z</time></trkpt></trkseg>
+          <trkseg />
+          <trkseg><trkpt lat="1" lon="1"><time>2000-01-01T00:00:20Z</time></trkpt></trkseg>
+        </trk>
+        """)
+        let document = try GPXImporter().parse(ReplayTestFixtures.data(xml))
+        XCTAssertEqual(document.diagnostics, [
+            ImportDiagnostic(code: .segmentGap, trackIndex: 0, segmentIndex: 1),
+            ImportDiagnostic(code: .emptySegment, trackIndex: 0, segmentIndex: 1),
+            ImportDiagnostic(code: .segmentGap, trackIndex: 0, segmentIndex: 2),
+            ImportDiagnostic(code: .nonMonotonicTimestamp, trackIndex: 0, segmentIndex: 2, pointIndex: 0)
+        ])
+    }
+
+    func testDwellNotFlaggedAsJump() throws {
+        let xml = ReplayTestFixtures.xmlDocument(body: """
+        <trk><trkseg>
+          <trkpt lat="0" lon="0"><time>2000-01-01T00:00:00Z</time></trkpt>
+          <trkpt lat="0" lon="0"><time>2000-01-01T00:01:40Z</time></trkpt>
+        </trkseg></trk>
+        """)
+        let document = try GPXImporter().parse(ReplayTestFixtures.data(xml))
+        XCTAssertEqual(document.diagnostics, [])
+    }
+
+    func testInvalidElevationWarning() throws {
+        let badText = ReplayTestFixtures.xmlDocument(body: """
+        <trk><trkseg><trkpt lat="0" lon="0"><time>2000-01-01T00:00:00Z</time><ele>junk</ele></trkpt></trkseg></trk>
+        """)
+        let badTextDocument = try GPXImporter().parse(ReplayTestFixtures.data(badText))
+        XCTAssertNil(badTextDocument.tracks[0].segments[0].points[0].elevationMeters)
+        XCTAssertEqual(badTextDocument.diagnostics, [
+            ImportDiagnostic(code: .invalidElevation, trackIndex: 0, segmentIndex: 0, pointIndex: 0)
+        ])
+
+        let infinite = ReplayTestFixtures.xmlDocument(body: """
+        <trk><trkseg><trkpt lat="0" lon="0"><time>2000-01-01T00:00:00Z</time><ele>inf</ele></trkpt></trkseg></trk>
+        """)
+        let infiniteDocument = try GPXImporter().parse(ReplayTestFixtures.data(infinite))
+        XCTAssertNil(infiniteDocument.tracks[0].segments[0].points[0].elevationMeters)
+        XCTAssertEqual(infiniteDocument.diagnostics.map(\.code), [.invalidElevation])
+
+        let waypoint = ReplayTestFixtures.xmlDocument(body: "<wpt lat=\"0\" lon=\"0\"><ele>junk</ele></wpt>")
+        assertParseError(ReplayTestFixtures.data(waypoint), expected: .invalidPoint)
+    }
+
+    func testDiagnosticCapIsAResourceLimit() {
+        var limits = GPXParserLimits.default
+        limits.maximumDiagnosticCount = 1
+        let xml = ReplayTestFixtures.xmlDocument(body: """
+        <trk><trkseg><trkpt lat="0" lon="0" /><trkpt lat="0" lon="1" /></trkseg></trk>
+        """)
+        assertParseError(
+            ReplayTestFixtures.data(xml),
+            expected: .resourceLimit,
+            importer: GPXImporter(limits: limits)
+        )
+    }
+
     func testOriginalDigestUsesRawFixtureBytes() throws {
         let data = ReplayTestFixtures.fixtureData(named: "timed-dwell.gpx")
         let document = try GPXImporter().parse(data)

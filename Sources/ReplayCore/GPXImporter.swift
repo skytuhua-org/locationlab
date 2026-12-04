@@ -43,7 +43,17 @@ public struct GPXImporter: GPXImporting {
             throw ReplayError.malformedXML
         }
         if Task.isCancelled { throw ReplayError.cancelled }
-        return try delegate.makeDocument(originalSHA256: digest)
+        let parsed = try delegate.makeDocument(originalSHA256: digest)
+        let validated = try GPXValidation.validateImportedTracks(
+            parsed.tracks,
+            maximumDiagnosticCount: limits.maximumDiagnosticCount
+        )
+        return GPXDocument(
+            tracks: validated.tracks,
+            waypoints: parsed.waypoints,
+            diagnostics: validated.diagnostics,
+            originalSHA256: parsed.originalSHA256
+        )
     }
 
     static func validatedUTF8Text(from data: Data) throws -> String {
