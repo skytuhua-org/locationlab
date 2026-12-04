@@ -52,6 +52,19 @@ final class RecoveryMarkerTests: XCTestCase {
     }
 
 
+    #if os(macOS) || os(iOS)
+    func testMarkerIsExcludedFromBackup() throws {
+        let (store, directory) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        try store.mark()
+
+        var url = store.fileURL
+        let values = try url.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(values.isExcludedFromBackup, true)
+    }
+    #endif
+
     func testMarkerWriteFailurePreventsDeviceWrite() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
