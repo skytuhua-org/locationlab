@@ -3,6 +3,8 @@ import LocationContracts
 import DeviceRuntime
 @testable import AppModel
 
+private struct ExpectedMarkerIOFailure: Error {}
+
 private actor ProbeBackend: LocationBackend {
     var clearOutcome: StopOutcome = .serviceAcknowledged
     let markerStore: RecoveryMarkerStore?
@@ -81,6 +83,51 @@ final class RecoveryMarkerTests: XCTestCase {
         } catch {}
         let setCalls = await probe.setCalls
         XCTAssertEqual(setCalls, 0)
+    }
+
+    func testAtomicWriteFailureThroughFakeFileBoundaryPreventsDeviceWrite() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var operations = RecoveryMarkerFileOperations.system
+        operations.writeMarker = { _ in throw ExpectedMarkerIOFailure() }
+        let store = RecoveryMarkerStore(fileURL: directory.appendingPathComponent("recovery.marker"), operations: operations)
+        let probe = ProbeBackend(markerStore: store)
+        let backend = RecoveryMarkingBackend(backend: probe, markerStore: store)
+
+        do {
+            _ = try await backend.setCoordinate(try Coordinate(latitude: 37, longitude: -122), sequence: 0)
+            XCTFail("atomic write failure must fail closed")
+        } catch {}
+        let setCalls = await probe.setCalls
+        XCTAssertEqual(setCalls, 0)
+    }
+
+    func testBackupExclusionFailureThroughFakeFileBoundaryPreventsDeviceWrite() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var operations = RecoveryMarkerFileOperations.system
+        operations.excludeFromBackup = { _ in throw ExpectedMarkerIOFailure() }
+        let store = RecoveryMarkerStore(fileURL: directory.appendingPathComponent("recovery.marker"), operations: operations)
+        let probe = ProbeBackend(markerStore: store)
+        let backend = RecoveryMarkingBackend(backend: probe, markerStore: store)
+
+        do {
+            _ = try await backend.setCoordinate(try Coordinate(latitude: 37, longitude: -122), sequence: 0)
+            XCTFail("backup-exclusion failure must fail closed")
+        } catch {}
+        let setCalls = await probe.setCalls
+        XCTAssertEqual(setCalls, 0)
+    }
+
+    func testMalformedMarkerFailsClosedAsRecoveryRequired() throws {
+        let (store, directory) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data([0, 1, 2, 3]).write(to: store.fileURL)
+
+        XCTAssertTrue(store.markerExists(), "malformed local state must not be treated as safely cleared")
     }
 
     func testRestartWithMarkerIsClearOnlyAndSuccessfulRecoveryClearsIt() async throws {
