@@ -62,11 +62,16 @@ jobs:
       - name: Install pinned generator
         run: Scripts/install-xcodegen.sh
       - name: Build reusable simulator test products
-        run: Scripts/build-ios-test-products.sh
+        run: BUILD_SIMULATOR_GOLDEN=1 Scripts/build-ios-test-products.sh
       - uses: actions/upload-artifact@v4
         with:
           name: ios-test-products
           path: .build/ios-test-products.tar
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-golden
+          path: .build/ios-simulator-golden/
           retention-days: 1
 
   ios-hosted-tests:
@@ -81,10 +86,18 @@ jobs:
         with:
           name: ios-test-products
           path: .build/test-products-archive
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-simulator-golden
+          path: .build/ios-simulator-golden
       - name: Extract reusable test products
         run: |
           mkdir -p .build/xcode-test-products/Build/Products
           tar -xf .build/test-products-archive/ios-test-products.tar -C .build/xcode-test-products/Build/Products
+      - name: Restore pre-booted simulator
+        run: |
+          udid="$(Scripts/restore-ios-simulator-golden.sh .build/ios-simulator-golden/ios-simulator-golden.tar.xz)"
+          echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
       - name: Hosted platform tests
         run: REQUIRE_TEST_PRODUCTS=1 Scripts/test-ios-ci.sh '-only-testing:LocationLabPlatformTests'
 
@@ -100,10 +113,18 @@ jobs:
         with:
           name: ios-test-products
           path: .build/test-products-archive
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-simulator-golden
+          path: .build/ios-simulator-golden
       - name: Extract reusable test products
         run: |
           mkdir -p .build/xcode-test-products/Build/Products
           tar -xf .build/test-products-archive/ios-test-products.tar -C .build/xcode-test-products/Build/Products
+      - name: Restore pre-booted simulator
+        run: |
+          udid="$(Scripts/restore-ios-simulator-golden.sh .build/ios-simulator-golden/ios-simulator-golden.tar.xz)"
+          echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
       - name: Hold and lifecycle UI tests
         run: >-
           REQUIRE_TEST_PRODUCTS=1 Scripts/test-ios-ci.sh
@@ -128,10 +149,18 @@ jobs:
         with:
           name: ios-test-products
           path: .build/test-products-archive
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-simulator-golden
+          path: .build/ios-simulator-golden
       - name: Extract reusable test products
         run: |
           mkdir -p .build/xcode-test-products/Build/Products
           tar -xf .build/test-products-archive/ios-test-products.tar -C .build/xcode-test-products/Build/Products
+      - name: Restore pre-booted simulator
+        run: |
+          udid="$(Scripts/restore-ios-simulator-golden.sh .build/ios-simulator-golden/ios-simulator-golden.tar.xz)"
+          echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
       - name: GPX UI tests
         run: >-
           REQUIRE_TEST_PRODUCTS=1 Scripts/test-ios-ci.sh
@@ -152,10 +181,18 @@ jobs:
         with:
           name: ios-test-products
           path: .build/test-products-archive
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-simulator-golden
+          path: .build/ios-simulator-golden
       - name: Extract reusable test products
         run: |
           mkdir -p .build/xcode-test-products/Build/Products
           tar -xf .build/test-products-archive/ios-test-products.tar -C .build/xcode-test-products/Build/Products
+      - name: Restore pre-booted simulator
+        run: |
+          udid="$(Scripts/restore-ios-simulator-golden.sh .build/ios-simulator-golden/ios-simulator-golden.tar.xz)"
+          echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
       - name: Route and recovery UI tests
         run: >-
           REQUIRE_TEST_PRODUCTS=1 Scripts/test-ios-ci.sh
