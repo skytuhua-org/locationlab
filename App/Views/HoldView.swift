@@ -16,11 +16,24 @@ struct HoldView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Label("Hold Location", systemImage: "mappin.and.ellipse")
                     .font(.subheadline.weight(.semibold))
-                Spacer(minLength: 8)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button {
+                    useCurrentLocation()
+                } label: {
+                    Label(isResolvingCurrentLocation ? "Locating…" : "Current", systemImage: "location.fill")
+                        .font(.caption.weight(.medium))
+                        .lineLimit(1)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(isResolvingCurrentLocation)
+                .accessibilityLabel("Use Current Location")
+                .accessibilityIdentifier("use-current-hold-location")
                 if !latitudeText.isEmpty || !longitudeText.isEmpty {
                     Button {
                         latitudeText = ""
@@ -34,29 +47,12 @@ struct HoldView: View {
                             .background(Color(.tertiarySystemFill), in: Capsule())
                     }
                     .buttonStyle(.plain)
-                } else {
-                    Text("Tap map or search")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
                 }
             }
 
             PlaceSearchField(inputIdentifier: "place-search-input", submitIdentifier: "place-search-submit") { coordinate in
                 setCoordinate(coordinate)
             }
-
-            Button {
-                useCurrentLocation()
-            } label: {
-                Label(isResolvingCurrentLocation ? "Finding current location…" : "Use Current Location", systemImage: "location.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.roundedRectangle(radius: 12))
-            .disabled(isResolvingCurrentLocation)
-            .accessibilityIdentifier("use-current-hold-location")
 
             if let currentLocationMessage {
                 Text(currentLocationMessage)
@@ -99,9 +95,9 @@ struct HoldView: View {
             do {
                 let coordinate = try await currentLocationService.coordinate()
                 setCoordinate(coordinate)
-                currentLocationMessage = "Using your current location as the hold pin."
+                currentLocationMessage = nil
             } catch {
-                currentLocationMessage = "Current location is unavailable. You can tap the map or search instead."
+                currentLocationMessage = "Current location unavailable; tap the map or search."
             }
         }
     }
