@@ -533,9 +533,7 @@ public final class LocationLabModel {
 
     public func stop() async {
         guard !state.isStopping else { return }
-        let backendMayBeActive = state.session.phase != .idle && state.session.phase != .stopped
-        let operationInFlight = state.isStarting || state.isImportingGPX || state.isCompilingGPX || state.isCalculatingRoute || state.isCompilingRoute
-        guard state.activeSessionKind != .none || backendMayBeActive || operationInFlight || state.recoveryRestoreRequired || state.hasUnresolvedUnknownStop else { return }
+        guard state.canStopOrRecoverSession else { return }
         sessionEpoch &+= 1
         let epoch = sessionEpoch
         draftEpoch &+= 1

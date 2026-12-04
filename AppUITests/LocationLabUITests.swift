@@ -149,6 +149,29 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["preview-label"].exists)
     }
 
+    func testStopPreviewDisabledAfterAcknowledgedPreviewStop() {
+        let app = launchApp(extraArguments: ["-uitest-prefill-hold"])
+
+        app.buttons["start-hold"].tap()
+        XCTAssertTrue(app.staticTexts["Holding"].waitForExistence(timeout: 5))
+        app.buttons["stop-session"].tap()
+        XCTAssertTrue(app.staticTexts["Stopped"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["stop-session"].exists)
+        XCTAssertFalse(app.buttons["stop-session"].isEnabled)
+    }
+
+    func testModeSelectorRemainsHittableAfterScrolling() {
+        let app = launchApp(extraArguments: ["-uitest-prefill-hold"])
+
+        app.buttons["start-hold"].tap()
+        XCTAssertTrue(app.staticTexts["Holding"].waitForExistence(timeout: 5))
+        app.buttons["stop-session"].tap()
+        XCTAssertTrue(app.staticTexts["Stopped"].waitForExistence(timeout: 5))
+        app.buttons["mode-drive"].tap()
+        app.swipeUp()
+        XCTAssertTrue(app.buttons["mode-gpx"].isHittable)
+    }
+
     func testAccessibilityIdentifiers() {
         let app = launchApp()
 
