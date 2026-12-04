@@ -52,7 +52,7 @@ jobs:
       - name: Build simulator targets (unsigned Release)
         run: BUILD_CONFIGURATION=Release Scripts/build-ios.sh
 
-  ios-hosted-tests:
+  ios-test-build:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -61,21 +61,52 @@ jobs:
           persist-credentials: false
       - name: Install pinned generator
         run: Scripts/install-xcodegen.sh
+      - name: Build reusable simulator test products
+        run: Scripts/build-ios-test-products.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-test-products
+          path: .build/ios-test-products.tar
+          retention-days: 1
+
+  ios-hosted-tests:
+    runs-on: macos-15
+    timeout-minutes: 15
+    needs: ios-test-build
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-test-products
+          path: .build/test-products-archive
+      - name: Extract reusable test products
+        run: |
+          mkdir -p .build/xcode-test-products/Build/Products
+          tar -xf .build/test-products-archive/ios-test-products.tar -C .build/xcode-test-products/Build/Products
       - name: Hosted platform tests
-        run: Scripts/test-ios-ci.sh '-only-testing:LocationLabPlatformTests'
+        run: REQUIRE_TEST_PRODUCTS=1 Scripts/test-ios-ci.sh '-only-testing:LocationLabPlatformTests'
 
   ios-ui-hold-tests:
     runs-on: macos-15
     timeout-minutes: 15
+    needs: ios-test-build
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install pinned generator
-        run: Scripts/install-xcodegen.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-test-products
+          path: .build/test-products-archive
+      - name: Extract reusable test products
+        run: |
+          mkdir -p .build/xcode-test-products/Build/Products
+          tar -xf .build/test-products-archive/ios-test-products.tar -C .build/xcode-test-products/Build/Products
       - name: Hold and lifecycle UI tests
         run: >-
-          Scripts/test-ios-ci.sh
+          REQUIRE_TEST_PRODUCTS=1 Scripts/test-ios-ci.sh
           '-only-testing:LocationLabUITests/LocationLabUITests/testInitialInactiveNoPermission'
           '-only-testing:LocationLabUITests/LocationLabUITests/testHoldInvalidInputsDisabled'
           '-only-testing:LocationLabUITests/LocationLabUITests/testExplicitHoldStartPreview'
@@ -88,15 +119,22 @@ jobs:
   ios-ui-gpx-tests:
     runs-on: macos-15
     timeout-minutes: 15
+    needs: ios-test-build
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install pinned generator
-        run: Scripts/install-xcodegen.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-test-products
+          path: .build/test-products-archive
+      - name: Extract reusable test products
+        run: |
+          mkdir -p .build/xcode-test-products/Build/Products
+          tar -xf .build/test-products-archive/ios-test-products.tar -C .build/xcode-test-products/Build/Products
       - name: GPX UI tests
         run: >-
-          Scripts/test-ios-ci.sh
+          REQUIRE_TEST_PRODUCTS=1 Scripts/test-ios-ci.sh
           '-only-testing:LocationLabUITests/LocationLabUITests/testPauseResumeGPXSyntheticTrack'
           '-only-testing:LocationLabUITests/LocationLabUITests/testNilRecordedSpeedIsNotDisplayedAsMovingOrZero'
           '-only-testing:LocationLabUITests/LocationLabUITests/testBoundaryConfirmation'
@@ -105,15 +143,22 @@ jobs:
   ios-ui-route-tests:
     runs-on: macos-15
     timeout-minutes: 15
+    needs: ios-test-build
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install pinned generator
-        run: Scripts/install-xcodegen.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-test-products
+          path: .build/test-products-archive
+      - name: Extract reusable test products
+        run: |
+          mkdir -p .build/xcode-test-products/Build/Products
+          tar -xf .build/test-products-archive/ios-test-products.tar -C .build/xcode-test-products/Build/Products
       - name: Route and recovery UI tests
         run: >-
-          Scripts/test-ios-ci.sh
+          REQUIRE_TEST_PRODUCTS=1 Scripts/test-ios-ci.sh
           '-only-testing:LocationLabUITests/LocationLabUITests/testStopUnknownFailureFakeScenario'
           '-only-testing:LocationLabUITests/LocationLabUITests/testRoutePreviewRequiresConfirm'
           '-only-testing:LocationLabUITests/LocationLabUITests/testTrafficStaleLabel'
@@ -125,6 +170,7 @@ jobs:
     needs:
       - ios-debug-artifacts
       - ios-release-artifacts
+      - ios-test-build
       - ios-hosted-tests
       - ios-ui-hold-tests
       - ios-ui-gpx-tests
