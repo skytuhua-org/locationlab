@@ -10,6 +10,12 @@ final class LocationLabUITests: XCTestCase {
     }
 
     private func typeText(_ text: String, into field: XCUIElement) {
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let hittable = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "hittable == true"),
+            object: field
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [hittable], timeout: 5), .completed)
         field.tap()
         field.typeText(text)
     }
