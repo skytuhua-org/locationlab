@@ -20,10 +20,28 @@ Provider adapters are not a grant of provider data rights. See [provider policy 
 
 | Tool | Current use | Pin/reproducibility status |
 |---|---|---|
-| XcodeGen | Generates `LocationLab.xcodeproj` from `project.yml` | Project requires 2.42+; local Launch D validation used 2.49.0. CI installs with Homebrew and records the actual version in the toolchain step. Homebrew installation is not hash-pinned, so exact reproduction requires manually installing the recorded version. |
+| XcodeGen | Generates `LocationLab.xcodeproj` from `project.yml` | MIT license. Project generation uses the pinned upstream 2.49.0 zip installed by `Scripts/install-xcodegen.sh`; SHA-256 `ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53`. Its SwiftPM transitive dependencies are compiled into the upstream executable and are not runtime dependencies of LocationLab; the upstream license is retained inside the pinned archive installation. |
 | GitHub Actions `actions/checkout@v4` | CI source checkout | Major-version workflow reference, not an application dependency; exact runner/toolchain facts are in CI logs. |
 | GitHub `macos-15` runner image | CI macOS/Xcode host | Image is provider-managed; exact Xcode/SDK/Swift facts are printed by `Scripts/toolchain-report.sh` for each run. |
 | Python 3 standard library | Release-helper scripts and log validation | Uses the macOS/Xcode-provided Python 3 runtime; no third-party Python package installed or bundled. |
+
+### Pinned XcodeGen upstream package inventory
+
+XcodeGen is a build-time generator only; these packages are not LocationLab application runtime dependencies and are not embedded in the iOS app. Versions below are from upstream XcodeGen 2.49.0 `Package.resolved` at the pinned release. Spectre is upstream-test-only and ArtifactBundleGen is upstream release-packaging tooling, not a dependency of the `xcodegen` executable target; the remaining direct/transitive packages may be linked into the build tool.
+
+| Package | Version | License | Role |
+|---|---|---|---|
+| AEXML | 4.7.4 | MIT | transitive XML dependency |
+| ArtifactBundleGen | 0.0.8 | MIT | upstream release-packaging tool only |
+| JSONUtilities | 4.3.0 | MIT | project-spec parsing support |
+| PathKit | 1.0.1 | BSD-2-Clause | path handling |
+| Rainbow | 4.0.1 | MIT | terminal formatting |
+| Spectre | 0.10.1 | BSD-2-Clause | upstream tests only |
+| SwiftCLI | 6.0.3 | MIT | command-line interface |
+| Version | 2.0.0 | Apache-2.0 | semantic-version handling |
+| xcode-project-format | 0.1.0 | Apache-2.0 | transitive Xcode project format support |
+| XcodeProj | 9.17.8 | MIT | Xcode project model/writer |
+| Yams | 5.0.1 | MIT | YAML parsing |
 
 No signing certificate, private key, provisioning profile, Apple account credential, provider token or native binary is stored in the repository.
 
