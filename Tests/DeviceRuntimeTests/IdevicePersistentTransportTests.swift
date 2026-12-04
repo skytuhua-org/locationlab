@@ -74,6 +74,30 @@ final class IdevicePersistentTransportTests: XCTestCase {
         } catch {}
     }
 
+    func testSetTransportErrorInvalidatesPersistentSession() async {
+        let session = FakePersistentSession(incoming: ["ready", "set-error transport-failed"])
+        let transport = IdevicePersistentTransport(runner: FakePersistentRunner(session: session))
+        do {
+            _ = try await transport.prepare()
+            _ = try await transport.setCoordinate(try Coordinate(latitude: 1, longitude: 2), operationID: 1)
+            XCTFail("expected transport failure")
+        } catch {}
+        let closes = await session.closeCount
+        XCTAssertEqual(closes, 1)
+    }
+
+    func testClearTransportErrorInvalidatesPersistentSession() async {
+        let session = FakePersistentSession(incoming: ["ready", "clear-error transport-failed"])
+        let transport = IdevicePersistentTransport(runner: FakePersistentRunner(session: session))
+        do {
+            _ = try await transport.prepare()
+            _ = try await transport.clear()
+            XCTFail("expected transport failure")
+        } catch {}
+        let closes = await session.closeCount
+        XCTAssertEqual(closes, 1)
+    }
+
     func testCloseClosesSamePersistentSessionOnce() async throws {
         let session = FakePersistentSession(incoming: ["ready"])
         let transport = IdevicePersistentTransport(runner: FakePersistentRunner(session: session))
