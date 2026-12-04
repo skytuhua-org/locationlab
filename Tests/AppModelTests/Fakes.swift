@@ -81,6 +81,8 @@ actor FakeSession: SessionControlling {
     private var stopOutcomeValue: StopOutcome = .previewStopped
     private var holdGate: AsyncGate?
     private var startGate: AsyncGate?
+    private var snapshotGate: AsyncGate?
+    private var snapshotCalls = 0
     private var nextAnchor: DrivingSpliceAnchor?
 
     func setSnapshot(_ snapshot: SessionSnapshot) { snapshotValue = snapshot }
@@ -91,6 +93,8 @@ actor FakeSession: SessionControlling {
     func setStopOutcome(_ outcome: StopOutcome) { stopOutcomeValue = outcome }
     func setHoldGate(_ gate: AsyncGate?) { holdGate = gate }
     func setStartGate(_ gate: AsyncGate?) { startGate = gate }
+    func setSnapshotGate(_ gate: AsyncGate?) { snapshotGate = gate }
+    func snapshotCallCount() -> Int { snapshotCalls }
     func setAnchor(_ anchor: DrivingSpliceAnchor) { nextAnchor = anchor }
     func pushAnchorError(_ error: Error) { anchorErrors.append(error) }
     func pushReplacementError(_ error: Error) { replacementErrors.append(error) }
@@ -103,7 +107,14 @@ actor FakeSession: SessionControlling {
     func recordedStarts() -> [(timeline: Timeline, rate: Double)] { starts }
     func recordedReplacements() -> [(anchor: DrivingSpliceAnchor, suffix: TimelineLeg)] { replacements }
 
-    func snapshot() async -> SessionSnapshot { snapshotValue }
+    func snapshot() async -> SessionSnapshot {
+        snapshotCalls += 1
+        let value = snapshotValue
+        let gate = snapshotGate
+        snapshotGate = nil
+        if let gate { await gate.wait() }
+        return value
+    }
 
     func hold(_ coordinate: Coordinate) async throws {
         holdCoordinates.append(coordinate)

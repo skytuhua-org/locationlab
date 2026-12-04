@@ -11,6 +11,7 @@ public final class LocationLabModel {
 
     @ObservationIgnored private let dependencies: AppDependencies
     @ObservationIgnored private var sessionEpoch: UInt64 = 0
+    @ObservationIgnored private var snapshotRefreshEpoch: UInt64 = 0
     @ObservationIgnored private var draftEpoch: UInt64 = 0
     @ObservationIgnored private var nextOperationID: UInt64 = 0
     @ObservationIgnored private var activeHoldOperationID: UInt64?
@@ -564,9 +565,11 @@ public final class LocationLabModel {
     }
 
     public func refreshSnapshot() async {
+        snapshotRefreshEpoch &+= 1
+        let refreshEpoch = snapshotRefreshEpoch
         let epoch = sessionEpoch
         let snapshot = await dependencies.session.snapshot()
-        guard epoch == sessionEpoch else { return }
+        guard refreshEpoch == snapshotRefreshEpoch, epoch == sessionEpoch else { return }
         state.session = snapshot
         if isRealDeviceExecution, (snapshot.phase == .unknown || snapshot.stopOutcome == .unknown) {
             state.recoveryRestoreRequired = true
