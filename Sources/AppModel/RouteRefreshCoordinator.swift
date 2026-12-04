@@ -1,9 +1,6 @@
 import Foundation
 import Observation
 import LocationContracts
-import DeviceRuntime
-
-
 public enum RouteRefreshStatus: Equatable, Sendable {
     case inactive
     case scheduled
@@ -174,7 +171,7 @@ public final class RouteRefreshCoordinator {
         var candidate: Timeline?
         if let timeline = updatedTimeline {
             guard updatedRevision == anchor.revision, timeline.legs.count == 1 else { throw ContractError.staleProposal }
-            let leg = try SessionTimelineSplicer.splice(oldLeg: timeline.legs[0], anchorFrame: anchor.frame, suffix: suffix)
+            let leg = try PresentationTimelineSplicer.splice(oldLeg: timeline.legs[0], anchorFrame: anchor.frame, suffix: suffix)
             candidate = try Timeline(source: .generatedDriving, legs: [leg])
         }
         try await session.replaceDrivingRemainder(anchor: anchor, suffix: suffix)
