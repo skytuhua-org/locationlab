@@ -136,6 +136,19 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertFalse(app.buttons["start-hold"].isEnabled)
     }
 
+    func testPlaceSearchRequiresExplicitSubmission() {
+        let app = launchApp()
+
+        let input = app.textFields["place-search-input"]
+        let submit = app.buttons["place-search-submit"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        XCTAssertTrue(submit.exists)
+        XCTAssertFalse(submit.isEnabled)
+        typeText("Synthetic test place", into: input)
+        XCTAssertTrue(submit.isEnabled)
+        XCTAssertTrue(app.staticTexts["preview-label"].exists)
+    }
+
     func testAccessibilityIdentifiers() {
         let app = launchApp()
 
@@ -146,5 +159,20 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertTrue(app.textFields["longitude-input"].exists)
         XCTAssertTrue(app.buttons["start-hold"].exists)
         XCTAssertTrue(app.staticTexts["preview-label"].exists)
+    }
+
+    func testLargeDynamicTypeAndLandscapeKeepPrimaryControlsVisible() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchApp(extraArguments: ["-uitest-large-type", "-uitest-prefill-hold"])
+
+        XCTAssertTrue(app.buttons["start-hold"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["start-hold"].isHittable)
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.buttons["start-hold"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["start-hold"].isHittable)
+        XCTAssertTrue(app.staticTexts["preview-label"].exists)
+
+        XCUIDevice.shared.orientation = .portrait
     }
 }

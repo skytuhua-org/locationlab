@@ -11,6 +11,7 @@ public enum ExecutionMode: Equatable, Sendable {
     case preview
     case deviceUnavailable(reason: String)
     case deviceEnabled
+    case deviceValidation(consented: Bool)
 }
 
 public enum ActiveSessionKind: Equatable, Sendable {
@@ -72,6 +73,9 @@ public struct AppState: Equatable, Sendable {
     public internal(set) var routingEnabled: Bool
     public internal(set) var routeDataIsSynthetic: Bool
     public internal(set) var trafficRefreshOptIn: Bool
+    public internal(set) var recoveryMarker: RecoveryMarkerState
+    public internal(set) var recoveryRestoreRequired: Bool
+    public internal(set) var trafficAcceptedMonotonicNanoseconds: UInt64?
 
     public init(
         mode: AppMode = .hold,
@@ -109,7 +113,10 @@ public struct AppState: Equatable, Sendable {
         routeStartConfirmed: Bool = false,
         routingEnabled: Bool = true,
         routeDataIsSynthetic: Bool = true,
-        trafficRefreshOptIn: Bool = false
+        trafficRefreshOptIn: Bool = false,
+        recoveryMarker: RecoveryMarkerState = .absent,
+        recoveryRestoreRequired: Bool = false,
+        trafficAcceptedMonotonicNanoseconds: UInt64? = nil
     ) {
         self.mode = mode
         self.executionMode = executionMode
@@ -147,10 +154,21 @@ public struct AppState: Equatable, Sendable {
         self.routingEnabled = routingEnabled
         self.routeDataIsSynthetic = routeDataIsSynthetic
         self.trafficRefreshOptIn = trafficRefreshOptIn
+        self.recoveryMarker = recoveryMarker
+        self.recoveryRestoreRequired = recoveryRestoreRequired
+        self.trafficAcceptedMonotonicNanoseconds = trafficAcceptedMonotonicNanoseconds
     }
 
     public var claimsRealDevice: Bool {
-        executionMode == .deviceEnabled && !session.isPreviewOnly
+        guard !session.isPreviewOnly else { return false }
+        switch executionMode {
+        case .deviceEnabled:
+            return true
+        case .deviceValidation(let consented):
+            return consented
+        case .preview, .deviceUnavailable:
+            return false
+        }
     }
 
     public var hasUnresolvedUnknownStop: Bool {
@@ -163,7 +181,34 @@ public struct AppState: Equatable, Sendable {
     }
 
     public var canRequestNewSession: Bool {
-        activeSessionKind == .none && !hasUnresolvedUnknownStop && !deviceIsUnavailable &&
+        let validationDenied = if case .deviceValidation(let consented) = executionMode { !consented } else { false }
+        let realExecution = switch executionMode {
+        case .deviceEnabled:
+            true
+        case .deviceValidation(let consented):
+            consented
+        case .preview, .deviceUnavailable:
+            false
+        }
+        return activeSessionKind == .none && !hasUnresolvedUnknownStop && !deviceIsUnavailable && !validationDenied &&
+        !(realExecution && recoveryRestoreRequired) &&
         !isStarting && !isStopping && (session.phase == .idle || session.phase == .stopped)
+    }
+
+    public var activePlaybackTotalDuration: Double? {
+        activeTimeline?.durationSeconds
+    }
+
+    public var playbackProgressIsVisible: Bool {
+        guard activeTimeline != nil else { return false }
+        return session.timelineRevision == activeTimelineRevision
+    }
+
+    public var activePlaybackRemainingDuration: Double? {
+        guard playbackProgressIsVisible, let total = activePlaybackTotalDuration, let timeline = activeTimeline else { return nil }
+        let boundedLegIndex = min(max(0, session.legIndex), timeline.legs.count - 1)
+        let priorElapsed = timeline.legs.prefix(boundedLegIndex).reduce(0.0) { $0 + $1.durationSeconds }
+        let currentElapsed = min(session.legElapsedSeconds, timeline.legs[boundedLegIndex].durationSeconds)
+        return max(0, total - priorElapsed - currentElapsed)
     }
 }
