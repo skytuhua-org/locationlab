@@ -62,6 +62,7 @@ final class LocationLabUITests: XCTestCase {
         startSyntheticReplay(app)
 
         XCTAssertTrue(app.staticTexts["Running"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Modeled speed: unavailable"].exists)
         app.buttons["pause-session"].tap()
         XCTAssertTrue(app.staticTexts["Paused"].waitForExistence(timeout: 5))
         app.buttons["resume-session"].tap()

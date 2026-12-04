@@ -210,27 +210,33 @@ final class FakeReplayCompiler: RecordedTrackCompiling, @unchecked Sendable {
         var constantResult: Result<Timeline, Error> = .failure(TestFixtureError.noResponse)
         var recordedCalls: [(track: GPXTrack, gapPolicy: GapPolicy)] = []
         var constantCalls: [(track: GPXTrack, speed: Double, gapPolicy: GapPolicy)] = []
+        var recordedGate: BlockingGate?
+        var constantGate: BlockingGate?
     }
     private let state = LockedBox(State())
 
     func setRecordedResult(_ result: Result<Timeline, Error>) { state.withValue { $0.recordedResult = result } }
     func setConstantResult(_ result: Result<Timeline, Error>) { state.withValue { $0.constantResult = result } }
+    func setRecordedGate(_ gate: BlockingGate?) { state.withValue { $0.recordedGate = gate } }
+    func setConstantGate(_ gate: BlockingGate?) { state.withValue { $0.constantGate = gate } }
     func recordedCalls() -> [(track: GPXTrack, gapPolicy: GapPolicy)] { state.withValue { $0.recordedCalls } }
     func constantCalls() -> [(track: GPXTrack, speed: Double, gapPolicy: GapPolicy)] { state.withValue { $0.constantCalls } }
 
     func compile(_ track: GPXTrack, gapPolicy: GapPolicy) throws -> Timeline {
-        let result = state.withValue { state -> Result<Timeline, Error> in
+        let (result, gate) = state.withValue { state -> (Result<Timeline, Error>, BlockingGate?) in
             state.recordedCalls.append((track, gapPolicy))
-            return state.recordedResult
+            return (state.recordedResult, state.recordedGate)
         }
+        gate?.wait()
         return try result.get()
     }
 
     func compileConstantSpeed(_ track: GPXTrack, metersPerSecond: Double, gapPolicy: GapPolicy) throws -> Timeline {
-        let result = state.withValue { state -> Result<Timeline, Error> in
+        let (result, gate) = state.withValue { state -> (Result<Timeline, Error>, BlockingGate?) in
             state.constantCalls.append((track, metersPerSecond, gapPolicy))
-            return state.constantResult
+            return (state.constantResult, state.constantGate)
         }
+        gate?.wait()
         return try result.get()
     }
 }

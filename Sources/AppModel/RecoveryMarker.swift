@@ -17,6 +17,12 @@ public struct RecoveryMarkerStore: Sendable {
         let directory = fileURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try Data([1]).write(to: fileURL, options: .atomic)
+        #if os(macOS) || os(iOS) || os(tvOS) || os(watchOS)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var mutableFileURL = fileURL
+        try mutableFileURL.setResourceValues(values)
+        #endif
     }
 
     public func clear() throws {

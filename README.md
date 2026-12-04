@@ -25,6 +25,12 @@ Native Swift iPhone location-simulation research and development for authorized 
 - **Drive:** route normalization and constrained motion/timeline generation with synthetic inputs; refresh orchestration and suffix validation exist but live provider activation is blocked.
 - **Device:** bounded transport adapter, health/recovery contracts and independent observer are implemented. No validated native transport or supported physical-device combination is established.
 
+## Preview and recovery instructions
+
+Opening the app never requests location permission, uses a live road/traffic provider, or changes device location. Start each preview explicitly from Hold, Drive, or GPX. A service acknowledgement means only that the service accepted a planned operation; it is not independent physical-location evidence.
+
+If the app displays **Previous device session unresolved**, use **Restore Actual Location** to run the explicit clear path. Preview activity cannot clear that warning. The app persists only a local Boolean recovery marker for this state; it does not persist coordinates, GPX contents, provider data, pairing credentials, or session identifiers, and the marker file is excluded from backup on Apple platforms.
+
 Package tests and unsigned simulator builds passed on the integrated main baseline `74f6faf0b75e915f1677446e55aa57e34b0ee833`: [CI run 47276972374](https://github.com/skytuhua-org/locationlab/actions/runs/47276972374), 259 XCTest cases, zero failures. This is not a physical-device, integrated UI-test or release certification.
 
 ## Build locally
