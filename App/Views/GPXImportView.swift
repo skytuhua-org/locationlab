@@ -175,7 +175,7 @@ struct GPXImportView: View {
                         .accessibilityIdentifier("compile-generated-gpx")
                     }
 
-                    Text("Synthetic dynamic timing only: slower on curved or turning sections, up to the entered maximum on straight sections. No provider or road classification is used.")
+                    Text("Synthetic dynamic timing only: slower on curved or turning sections, up to the entered maximum on straight sections, with brief stops at selected sharp turns to simulate red lights. No provider or road classification is used.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

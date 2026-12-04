@@ -124,7 +124,8 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
         gapPolicy: GapPolicy,
         cancellationProbe: () -> Bool = { Task.isCancelled }
     ) throws -> Timeline {
-        try compileGeneratedSpeed(
+        var sharpTurnOrdinal = 0
+        return try compileGeneratedSpeed(
             track,
             referenceMetersPerSecond: maximumMetersPerSecond,
             gapPolicy: gapPolicy,
@@ -136,6 +137,11 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
                     geometry: geometry,
                     maximumMetersPerSecond: maximumMetersPerSecond
                 )
+            },
+            dwellSecondsAtVertex: { vertexIndex, vertices, _ in
+                guard turnDegrees(atVertex: vertexIndex, in: vertices) >= 55 else { return 0 }
+                sharpTurnOrdinal += 1
+                return dynamicRedLightDwellSeconds(sharpTurnOrdinal: sharpTurnOrdinal)
             }
         )
     }
@@ -145,7 +151,8 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
         referenceMetersPerSecond: Double,
         gapPolicy: GapPolicy,
         cancellationProbe: () -> Bool,
-        speedForEdge: (_ edgeIndex: Int, _ vertices: [GPXPoint], _ geometry: PathGeometry) -> Double
+        speedForEdge: (_ edgeIndex: Int, _ vertices: [GPXPoint], _ geometry: PathGeometry) -> Double,
+        dwellSecondsAtVertex: (_ vertexIndex: Int, _ vertices: [GPXPoint], _ geometry: PathGeometry) -> Double = { _, _, _ in 0 }
     ) throws -> Timeline {
         if cancellationProbe() { throw ReplayError.cancelled }
         guard referenceMetersPerSecond.isFinite, referenceMetersPerSecond > 0, referenceMetersPerSecond <= 100 else {
@@ -181,10 +188,35 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
                 throw ReplayError.invalidTrack
             }
 
-            var elapsedValues = [0.0]
-            elapsedValues.reserveCapacity(vertices.count)
+            let sourceGap = generatedSourceGap(
+                previousFinalTimestamp: previousFinalTimestamp,
+                currentFirstTimestamp: segment.points.first?.timestamp
+            )
             var edgeSpeeds: [Double] = []
             edgeSpeeds.reserveCapacity(max(0, vertices.count - 1))
+            var knots: [PlaybackFrame] = []
+            knots.reserveCapacity(vertices.count * 2)
+            var elapsed = 0.0
+
+            func appendKnot(vertexIndex: Int, elapsedSeconds: Double, speed: Double?, course: Double?) {
+                let point = vertices[vertexIndex]
+                let absoluteDistance = absoluteDistanceAtLegStart + geometry.cumulativeMeters[vertexIndex]
+                knots.append(PlaybackFrame(
+                    elapsedSeconds: elapsedSeconds,
+                    coordinate: point.coordinate,
+                    distanceMeters: absoluteDistance,
+                    modeledSpeedMPS: speed,
+                    modeledCourseDegrees: course
+                ))
+            }
+
+            appendKnot(
+                vertexIndex: 0,
+                elapsedSeconds: 0,
+                speed: vertices.count == 1 ? 0 : nil,
+                course: vertices.count > 1 ? vertices[0].coordinate.bearing(to: vertices[1].coordinate) : nil
+            )
+
             if vertices.count > 1 {
                 for index in 0..<(vertices.count - 1) {
                     if cancellationProbe() { throw ReplayError.cancelled }
@@ -197,52 +229,44 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
                         throw ReplayError.invalidTrack
                     }
                     edgeSpeeds.append(edgeSpeed)
-                    let nextElapsed = elapsedValues[elapsedValues.count - 1] + edgeElapsed
-                    guard nextElapsed.isFinite, nextElapsed > elapsedValues[elapsedValues.count - 1] else {
-                        throw ReplayError.invalidTrack
+                    elapsed += edgeElapsed
+                    guard elapsed.isFinite, elapsed > 0 else { throw ReplayError.invalidTrack }
+
+                    let vertexIndex = index + 1
+                    let incomingCourse = vertices[index].coordinate.bearing(to: vertices[vertexIndex].coordinate)
+                    let outgoingCourse = vertexIndex + 1 < vertices.count
+                        ? vertices[vertexIndex].coordinate.bearing(to: vertices[vertexIndex + 1].coordinate)
+                        : nil
+                    let dwell = dwellSecondsAtVertex(vertexIndex, vertices, geometry)
+                    guard dwell.isFinite, dwell >= 0, dwell <= 120 else { throw ReplayError.invalidTrack }
+
+                    if dwell > 0 {
+                        appendKnot(vertexIndex: vertexIndex, elapsedSeconds: elapsed, speed: 0, course: incomingCourse)
+                        elapsed += dwell
+                        guard elapsed.isFinite else { throw ReplayError.invalidTrack }
+                        appendKnot(vertexIndex: vertexIndex, elapsedSeconds: elapsed, speed: 0, course: outgoingCourse ?? incomingCourse)
+                    } else {
+                        let speed = vertexIndex + 1 < vertices.count ? speedForEdge(vertexIndex, vertices, geometry) : edgeSpeed
+                        appendKnot(vertexIndex: vertexIndex, elapsedSeconds: elapsed, speed: speed, course: outgoingCourse ?? incomingCourse)
                     }
-                    elapsedValues.append(nextElapsed)
+                }
+                if !edgeSpeeds.isEmpty, knots.count >= 2, vertices.count > 1 {
+                    let firstOutgoing = edgeSpeeds[0]
+                    knots[0] = PlaybackFrame(
+                        elapsedSeconds: 0,
+                        coordinate: vertices[0].coordinate,
+                        distanceMeters: absoluteDistanceAtLegStart,
+                        modeledSpeedMPS: firstOutgoing,
+                        modeledCourseDegrees: vertices[0].coordinate.bearing(to: vertices[1].coordinate)
+                    )
                 }
             }
 
-            let sourceGap = generatedSourceGap(
-                previousFinalTimestamp: previousFinalTimestamp,
-                currentFirstTimestamp: segment.points.first?.timestamp
-            )
-            var knots: [PlaybackFrame] = []
-            knots.reserveCapacity(vertices.count)
-            for (index, point) in vertices.enumerated() {
-                if cancellationProbe() { throw ReplayError.cancelled }
-                let absoluteDistance = absoluteDistanceAtLegStart + geometry.cumulativeMeters[index]
-                guard absoluteDistance.isFinite, absoluteDistance >= 0 else {
+            for knot in knots {
+                guard knot.elapsedSeconds.isFinite, knot.distanceMeters.isFinite,
+                      knot.elapsedSeconds >= 0, knot.distanceMeters >= 0 else {
                     throw ReplayError.invalidTrack
                 }
-
-                let course: Double?
-                if vertices.count == 1 {
-                    course = nil
-                } else if index + 1 < vertices.count {
-                    course = point.coordinate.bearing(to: vertices[index + 1].coordinate)
-                } else {
-                    course = vertices[index - 1].coordinate.bearing(to: point.coordinate)
-                }
-
-                let modeledSpeed: Double?
-                if vertices.count == 1 {
-                    modeledSpeed = 0
-                } else if index + 1 < vertices.count {
-                    modeledSpeed = edgeSpeeds[index]
-                } else {
-                    modeledSpeed = edgeSpeeds[index - 1]
-                }
-
-                knots.append(PlaybackFrame(
-                    elapsedSeconds: elapsedValues[index],
-                    coordinate: point.coordinate,
-                    distanceMeters: absoluteDistance,
-                    modeledSpeedMPS: modeledSpeed,
-                    modeledCourseDegrees: course
-                ))
             }
 
             let leg: TimelineLeg
@@ -291,6 +315,10 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
             factor = 1.0
         }
         return maximumMetersPerSecond * factor
+    }
+
+    private func dynamicRedLightDwellSeconds(sharpTurnOrdinal: Int) -> Double {
+        sharpTurnOrdinal.isMultiple(of: 2) ? 0 : 6
     }
 
     private func windowedCurvatureDegrees(at distanceMeters: Double, geometry: PathGeometry) -> Double {

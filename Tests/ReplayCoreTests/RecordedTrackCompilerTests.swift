@@ -325,7 +325,7 @@ final class RecordedTrackCompilerTests: XCTestCase {
         XCTAssertEqual(track, original)
     }
 
-    func testDynamicSpeedUsesMaximumOnLongStraightEdgesAndSlowsTurningEdges() throws {
+    func testDynamicSpeedSlowsTurningEdgesAndStopsAtSelectedSharpTurns() throws {
         let track = ReplayTestFixtures.track(segments: [[
             ReplayTestFixtures.point(0, 0),
             ReplayTestFixtures.point(0, 0.01),
@@ -341,8 +341,24 @@ final class RecordedTrackCompilerTests: XCTestCase {
         XCTAssertEqual(speeds[0], 20, accuracy: 0.000_001)
         XCTAssertLessThan(speeds[2], 8)
         XCTAssertLessThan(speeds[3], 8)
-        XCTAssertTrue(speeds.allSatisfy { $0 > 0 && $0 <= 20 })
-        XCTAssertEqual(knots.map(\.coordinate), track.segments[0].points.map(\.coordinate))
+        XCTAssertTrue(speeds.allSatisfy { $0 >= 0 && $0 <= 20 })
+
+        let originalCoordinates = track.segments[0].points.map(\.coordinate)
+        XCTAssertEqual(knots.count, originalCoordinates.count + 1)
+        let stopPairs = zip(knots, knots.dropFirst()).filter { first, second in
+            first.coordinate == second.coordinate && first.distanceMeters == second.distanceMeters
+        }
+        XCTAssertEqual(stopPairs.count, 1)
+        let stopPair = try XCTUnwrap(stopPairs.first)
+        XCTAssertEqual(stopPair.0.coordinate, try Coordinate(latitude: 0, longitude: 0.02))
+        XCTAssertEqual(stopPair.1.elapsedSeconds - stopPair.0.elapsedSeconds, 6, accuracy: 0.000_001)
+        XCTAssertEqual(stopPair.0.modeledSpeedMPS, 0)
+        XCTAssertEqual(stopPair.1.modeledSpeedMPS, 0)
+        var compressedCoordinates: [Coordinate] = []
+        for coordinate in knots.map(\.coordinate) where compressedCoordinates.last != coordinate {
+            compressedCoordinates.append(coordinate)
+        }
+        XCTAssertEqual(compressedCoordinates, originalCoordinates)
     }
 
     func testDynamicSpeedDetectsCurvatureInDenseGPXSamples() throws {
@@ -382,8 +398,9 @@ final class RecordedTrackCompilerTests: XCTestCase {
         for index in 0..<(knots.count - 1) {
             let elapsed = knots[index + 1].elapsedSeconds - knots[index].elapsedSeconds
             let distance = knots[index + 1].distanceMeters - knots[index].distanceMeters
-            let expected = distance / (try XCTUnwrap(knots[index].modeledSpeedMPS))
-            XCTAssertEqual(elapsed, expected, accuracy: 0.000_001)
+            let speed = try XCTUnwrap(knots[index].modeledSpeedMPS)
+            guard distance > 0, speed > 0 else { continue }
+            XCTAssertEqual(elapsed, distance / speed, accuracy: 0.000_001)
         }
     }
 
