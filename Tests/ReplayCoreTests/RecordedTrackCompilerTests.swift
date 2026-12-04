@@ -195,6 +195,155 @@ final class RecordedTrackCompilerTests: XCTestCase {
         XCTAssertEqual(track, original)
     }
 
+    func testUntimedConstantSpeed() throws {
+        let start = ReplayTestFixtures.coordinate(0, 0)
+        let end = ReplayTestFixtures.coordinate(0, 0.001)
+        let track = ReplayTestFixtures.track(segments: [[
+            GPXPoint(coordinate: start),
+            GPXPoint(coordinate: end)
+        ]])
+
+        let timeline = try compiler.compileConstantSpeed(track, metersPerSecond: 10, gapPolicy: .pauseAtBoundary)
+
+        XCTAssertEqual(timeline.source, .generatedGPX)
+        XCTAssertEqual(timeline.legs.count, 1)
+        XCTAssertEqual(timeline.durationSeconds, start.distance(to: end) / 10, accuracy: 0.000_001)
+        XCTAssertEqual(timeline.legs[0].knots.count, 2)
+        XCTAssertEqual(timeline.legs[0].knots[0].elapsedSeconds, 0)
+        XCTAssertEqual(timeline.legs[0].knots[1].coordinate, end)
+        XCTAssertEqual(timeline.legs[0].frame(at: timeline.durationSeconds).coordinate, end)
+        XCTAssertEqual(try XCTUnwrap(timeline.legs[0].knots[0].modeledSpeedMPS), 10)
+        XCTAssertEqual(try XCTUnwrap(timeline.legs[0].knots[0].modeledCourseDegrees), 90, accuracy: 0.000_001)
+    }
+
+    func testGeneratedDoesNotUseRecordedIntervals() throws {
+        let start = ReplayTestFixtures.coordinate(0, 0)
+        let end = ReplayTestFixtures.coordinate(0, 0.001)
+        let track = ReplayTestFixtures.track(segments: [[
+            GPXPoint(coordinate: start, timestamp: ReplayTestFixtures.date(0)),
+            GPXPoint(coordinate: end, timestamp: ReplayTestFixtures.date(10_000))
+        ]])
+
+        let timeline = try compiler.compileConstantSpeed(track, metersPerSecond: 20, gapPolicy: .pauseAtBoundary)
+
+        XCTAssertEqual(timeline.durationSeconds, start.distance(to: end) / 20, accuracy: 0.000_001)
+        XCTAssertNotEqual(timeline.durationSeconds, 10_000)
+    }
+
+    func testZeroNegativeNaNAndExcessSpeedRejected() {
+        let track = ReplayTestFixtures.track(segments: [[
+            ReplayTestFixtures.point(0, 0),
+            ReplayTestFixtures.point(0, 0.001)
+        ]])
+        for speed in [0.0, -1, .nan, .infinity, 100.000_001] {
+            assertGeneratedError(track, speed: speed, expected: .invalidSpeed)
+        }
+        XCTAssertNoThrow(try compiler.compileConstantSpeed(track, metersPerSecond: 100, gapPolicy: .pauseAtBoundary))
+    }
+
+    func testDuplicateSpatialPointsAndSingleton() throws {
+        let track = ReplayTestFixtures.track(segments: [[
+            ReplayTestFixtures.point(0, 0),
+            ReplayTestFixtures.point(0, 0),
+            ReplayTestFixtures.point(0, 0.001),
+            ReplayTestFixtures.point(0, 0.001)
+        ]])
+        let timeline = try compiler.compileConstantSpeed(track, metersPerSecond: 10, gapPolicy: .pauseAtBoundary)
+        XCTAssertEqual(timeline.legs[0].knots.count, 2)
+        XCTAssertLessThan(timeline.legs[0].knots[0].elapsedSeconds, timeline.legs[0].knots[1].elapsedSeconds)
+
+        let singleton = ReplayTestFixtures.track(segments: [[
+            ReplayTestFixtures.point(2, 2),
+            ReplayTestFixtures.point(2, 2)
+        ]])
+        let singletonTimeline = try compiler.compileConstantSpeed(singleton, metersPerSecond: 10, gapPolicy: .pauseAtBoundary)
+        XCTAssertEqual(singletonTimeline.legs[0].knots.count, 1)
+        XCTAssertEqual(singletonTimeline.durationSeconds, 0)
+        XCTAssertEqual(singletonTimeline.legs[0].knots[0].distanceMeters, 0)
+        XCTAssertNil(singletonTimeline.legs[0].knots[0].modeledSpeedMPS)
+    }
+
+    func testGeneratedSegmentGapNoBridge() throws {
+        let first = [
+            ReplayTestFixtures.point(0, 0, timestamp: ReplayTestFixtures.date(0)),
+            ReplayTestFixtures.point(0, 0.001, timestamp: ReplayTestFixtures.date(20))
+        ]
+        let second = [
+            ReplayTestFixtures.point(1, 1, timestamp: ReplayTestFixtures.date(70)),
+            ReplayTestFixtures.point(1, 1.001, timestamp: ReplayTestFixtures.date(80))
+        ]
+        let track = ReplayTestFixtures.track(segments: [first, second])
+
+        let timeline = try compiler.compileConstantSpeed(track, metersPerSecond: 10, gapPolicy: .pauseAtBoundary)
+
+        XCTAssertEqual(timeline.legs.count, 2)
+        XCTAssertEqual(try XCTUnwrap(timeline.legs[1].sourceGapBeforeSeconds), 50, accuracy: 0.000_001)
+        let firstDistance = try XCTUnwrap(timeline.legs[0].knots.last).distanceMeters
+        XCTAssertEqual(timeline.legs[1].knots[0].distanceMeters, firstDistance, accuracy: 0.000_001)
+        let secondGeneratedLength = timeline.legs[1].knots[1].distanceMeters - timeline.legs[1].knots[0].distanceMeters
+        XCTAssertEqual(
+            secondGeneratedLength,
+            ReplayTestFixtures.coordinate(1, 1).distance(to: ReplayTestFixtures.coordinate(1, 1.001)),
+            accuracy: 0.000_001
+        )
+        XCTAssertEqual(
+            timeline.durationSeconds,
+            (first[0].coordinate.distance(to: first[1].coordinate)
+                + second[0].coordinate.distance(to: second[1].coordinate)) / 10,
+            accuracy: 0.000_001
+        )
+    }
+
+    func testGeneratedNegativeOrMissingGapIsMetadataOnly() throws {
+        let first = [ReplayTestFixtures.point(0, 0, timestamp: ReplayTestFixtures.date(70))]
+        let second = [ReplayTestFixtures.point(1, 1, timestamp: ReplayTestFixtures.date(20))]
+        let track = ReplayTestFixtures.track(segments: [first, second])
+        let timeline = try compiler.compileConstantSpeed(track, metersPerSecond: 10, gapPolicy: .pauseAtBoundary)
+        XCTAssertNil(timeline.legs[1].sourceGapBeforeSeconds)
+    }
+
+    func testGeneratedRejectPolicy() {
+        let segment = [ReplayTestFixtures.point(0, 0)]
+        let track = ReplayTestFixtures.track(segments: [segment, segment])
+        assertGeneratedError(track, speed: 10, expected: .multipleSegments, gapPolicy: .reject)
+    }
+
+    func testGeneratedSourceIsDistinct() throws {
+        let track = ReplayTestFixtures.track(name: "generated", segments: [[
+            ReplayTestFixtures.point(0, 0, timestamp: ReplayTestFixtures.date(0)),
+            ReplayTestFixtures.point(0, 0.001, timestamp: ReplayTestFixtures.date(10))
+        ]])
+        let original = track
+        let timeline = try compiler.compileConstantSpeed(track, metersPerSecond: 5, gapPolicy: .pauseAtBoundary)
+        XCTAssertEqual(timeline.source, .generatedGPX)
+        XCTAssertNotEqual(timeline.source, .recordedGPX)
+        XCTAssertEqual(track, original)
+    }
+
+    func testCancellationDuringLargeCompilation() {
+        let points = (0..<20_000).map {
+            ReplayTestFixtures.point(0, Double($0) * 0.000_001)
+        }
+        let track = ReplayTestFixtures.track(segments: [points])
+        XCTAssertThrowsError(try compiler.compileConstantSpeed(
+            track,
+            metersPerSecond: 10,
+            gapPolicy: .pauseAtBoundary,
+            cancellationProbe: { true }
+        )) { error in
+            XCTAssertEqual(error as? ReplayError, .cancelled)
+        }
+    }
+
+    func testGeneratedEmptyAndAntipodalRejected() {
+        assertGeneratedError(ReplayTestFixtures.track(segments: [[]]), speed: 10, expected: .invalidTrack)
+        let antipodal = ReplayTestFixtures.track(segments: [[
+            ReplayTestFixtures.point(0, 0),
+            ReplayTestFixtures.point(0, 180)
+        ]])
+        assertGeneratedError(antipodal, speed: 10, expected: .invalidTrack)
+    }
+
     func assertCompileError(
         _ track: GPXTrack,
         expected: ReplayError,
@@ -203,6 +352,23 @@ final class RecordedTrackCompilerTests: XCTestCase {
         line: UInt = #line
     ) {
         XCTAssertThrowsError(try compiler.compile(track, gapPolicy: gapPolicy), file: file, line: line) { error in
+            XCTAssertEqual(error as? ReplayError, expected, file: file, line: line)
+        }
+    }
+
+    func assertGeneratedError(
+        _ track: GPXTrack,
+        speed: Double,
+        expected: ReplayError,
+        gapPolicy: GapPolicy = .pauseAtBoundary,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertThrowsError(
+            try compiler.compileConstantSpeed(track, metersPerSecond: speed, gapPolicy: gapPolicy),
+            file: file,
+            line: line
+        ) { error in
             XCTAssertEqual(error as? ReplayError, expected, file: file, line: line)
         }
     }

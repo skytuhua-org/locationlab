@@ -112,7 +112,126 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
     }
 
     public func compileConstantSpeed(_ track: GPXTrack, metersPerSecond: Double, gapPolicy: GapPolicy) throws -> Timeline {
-        throw ContractError.notImplemented
+        try compileConstantSpeed(
+            track,
+            metersPerSecond: metersPerSecond,
+            gapPolicy: gapPolicy,
+            cancellationProbe: { Task.isCancelled }
+        )
+    }
+
+    func compileConstantSpeed(
+        _ track: GPXTrack,
+        metersPerSecond: Double,
+        gapPolicy: GapPolicy,
+        cancellationProbe: () -> Bool
+    ) throws -> Timeline {
+        if cancellationProbe() { throw ReplayError.cancelled }
+        guard metersPerSecond.isFinite, metersPerSecond > 0, metersPerSecond <= 100 else {
+            throw ReplayError.invalidSpeed
+        }
+        guard !track.segments.isEmpty else { throw ReplayError.invalidTrack }
+        if gapPolicy == .reject, track.segments.count > 1 {
+            throw ReplayError.multipleSegments
+        }
+
+        var legs: [TimelineLeg] = []
+        legs.reserveCapacity(track.segments.count)
+        var absoluteDistanceAtLegStart = 0.0
+        var previousFinalTimestamp: Date?
+
+        for segment in track.segments {
+            if cancellationProbe() { throw ReplayError.cancelled }
+            guard !segment.points.isEmpty else { throw ReplayError.invalidTrack }
+
+            var vertices: [GPXPoint] = []
+            vertices.reserveCapacity(segment.points.count)
+            for point in segment.points {
+                if cancellationProbe() { throw ReplayError.cancelled }
+                if vertices.last?.coordinate == point.coordinate { continue }
+                vertices.append(point)
+            }
+
+            let geometry: PathGeometry
+            do {
+                geometry = try PathGeometry(vertices: vertices.map(\.coordinate))
+            } catch {
+                throw ReplayError.invalidTrack
+            }
+
+            var elapsedValues = [0.0]
+            elapsedValues.reserveCapacity(vertices.count)
+            if vertices.count > 1 {
+                for index in 0..<(vertices.count - 1) {
+                    if cancellationProbe() { throw ReplayError.cancelled }
+                    let edgeDistance = geometry.cumulativeMeters[index + 1] - geometry.cumulativeMeters[index]
+                    let edgeElapsed = edgeDistance / metersPerSecond
+                    guard edgeDistance.isFinite, edgeDistance > 0,
+                          edgeElapsed.isFinite, edgeElapsed > 0 else {
+                        throw ReplayError.invalidTrack
+                    }
+                    let nextElapsed = elapsedValues[elapsedValues.count - 1] + edgeElapsed
+                    guard nextElapsed.isFinite, nextElapsed > elapsedValues[elapsedValues.count - 1] else {
+                        throw ReplayError.invalidTrack
+                    }
+                    elapsedValues.append(nextElapsed)
+                }
+            }
+
+            let sourceGap = generatedSourceGap(
+                previousFinalTimestamp: previousFinalTimestamp,
+                currentFirstTimestamp: segment.points.first?.timestamp
+            )
+            var knots: [PlaybackFrame] = []
+            knots.reserveCapacity(vertices.count)
+            for (index, point) in vertices.enumerated() {
+                if cancellationProbe() { throw ReplayError.cancelled }
+                let absoluteDistance = absoluteDistanceAtLegStart + geometry.cumulativeMeters[index]
+                guard absoluteDistance.isFinite, absoluteDistance >= 0 else {
+                    throw ReplayError.invalidTrack
+                }
+
+                let course: Double?
+                if vertices.count == 1 {
+                    course = nil
+                } else if index + 1 < vertices.count {
+                    course = point.coordinate.bearing(to: vertices[index + 1].coordinate)
+                } else {
+                    course = vertices[index - 1].coordinate.bearing(to: point.coordinate)
+                }
+
+                knots.append(PlaybackFrame(
+                    elapsedSeconds: elapsedValues[index],
+                    coordinate: point.coordinate,
+                    distanceMeters: absoluteDistance,
+                    modeledSpeedMPS: vertices.count == 1 ? nil : metersPerSecond,
+                    modeledCourseDegrees: course
+                ))
+            }
+
+            let leg: TimelineLeg
+            do {
+                leg = try TimelineLeg(knots: knots, sourceGapBeforeSeconds: sourceGap)
+            } catch {
+                throw ReplayError.invalidTrack
+            }
+            legs.append(leg)
+            absoluteDistanceAtLegStart = try finalDistance(of: leg)
+            previousFinalTimestamp = segment.points[segment.points.count - 1].timestamp
+        }
+
+        do {
+            return try Timeline(source: .generatedGPX, legs: legs)
+        } catch {
+            throw ReplayError.invalidTrack
+        }
+    }
+
+    private func generatedSourceGap(previousFinalTimestamp: Date?, currentFirstTimestamp: Date?) -> Double? {
+        guard let previousFinalTimestamp, let currentFirstTimestamp else { return nil }
+        let gap = currentFirstTimestamp.timeIntervalSince(previousFinalTimestamp)
+        guard gap.isFinite, gap >= 0 else { return nil }
+        return gap
     }
 
     private func deduplicatedRecordedPoints(_ points: [GPXPoint]) throws -> [GPXPoint] {
