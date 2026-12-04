@@ -409,6 +409,7 @@ public final class LocationLabModel {
 
             state.routePlan = plan
             state.drivingResult = result
+            state.routeStartConfirmed = true
             state.trafficPresentation = trafficPresentation(for: plan)
             if case .estimated = state.trafficPresentation, let freshnessClock {
                 state.trafficAcceptedMonotonicNanoseconds = await freshnessClock.nowNanoseconds()

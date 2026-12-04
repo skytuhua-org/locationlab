@@ -160,7 +160,7 @@ jobs:
         run: >-
           REQUIRE_TEST_PRODUCTS=1 Scripts/test-ios-ci.sh
           '-only-testing:LocationLabUITests/LocationLabUITests/testStopUnknownFailureFakeScenario'
-          '-only-testing:LocationLabUITests/LocationLabUITests/testRoutePreviewRequiresConfirm'
+          '-only-testing:LocationLabUITests/LocationLabUITests/testRoutePreviewStartsDirectly'
           '-only-testing:LocationLabUITests/LocationLabUITests/testTrafficStaleLabel'
           '-only-testing:LocationLabUITests/LocationLabUITests/testPlaceSearchRequiresExplicitSubmission'
 

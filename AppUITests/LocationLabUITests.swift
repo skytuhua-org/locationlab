@@ -110,14 +110,13 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertFalse(app.buttons["start-hold"].isEnabled)
     }
 
-    func testRoutePreviewRequiresConfirm() {
+    func testRoutePreviewStartsDirectly() {
         let app = launchApp(extraArguments: ["-uitest-prefill-route"])
         app.buttons["mode-drive"].tap()
 
         app.buttons["calculate-route"].tap()
         XCTAssertTrue(app.staticTexts["Synthetic route preview"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["start-driving"].isEnabled)
-        app.buttons["confirm-route-origin"].tap()
+        XCTAssertFalse(app.buttons["confirm-route-origin"].exists)
         XCTAssertTrue(app.buttons["start-driving"].isEnabled)
         app.buttons["start-driving"].tap()
         XCTAssertTrue(app.staticTexts["Running"].waitForExistence(timeout: 5))
