@@ -1,0 +1,70 @@
+name: LocationLab
+options:
+  deploymentTarget:
+    iOS: '17.0'
+  minimumXcodeGenVersion: '2.42.0'
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: '6.0'
+    GENERATE_INFOPLIST_FILE: YES
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: '1'
+packages:
+  LocationLabPackages:
+    path: .
+targets:
+  LocationLab:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.skytuhua.locationlab
+        INFOPLIST_KEY_CFBundleDisplayName: LocationLab
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+    dependencies:
+      - package: LocationLabPackages
+        product: LocationContracts
+      - package: LocationLabPackages
+        product: ReplayCore
+      - package: LocationLabPackages
+        product: DrivingCore
+      - package: LocationLabPackages
+        product: DeviceRuntime
+      - package: LocationLabPackages
+        product: AppModel
+  LocationObserver:
+    type: application
+    platform: iOS
+    sources: [Observer]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.skytuhua.locationlab.observer
+        INFOPLIST_KEY_CFBundleDisplayName: Location Observer
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: Record locations delivered by iOS during an authorized development test.
+    dependencies:
+      - package: LocationLabPackages
+        product: LocationContracts
+  LocationLabUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [AppUITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.skytuhua.locationlab.uitests
+    dependencies:
+      - target: LocationLab
+schemes:
+  LocationLab:
+    build:
+      targets:
+        LocationLab: all
+        LocationLabUITests: [test]
+    test:
+      targets: [LocationLabUITests]
+  LocationObserver:
+    build:
+      targets:
+        LocationObserver: all

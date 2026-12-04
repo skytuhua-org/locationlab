@@ -1,0 +1,35 @@
+# SwiftPM / Xcode / generated projects
+.build/
+.swiftpm/
+DerivedData/
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+*.xcuserstate
+*.ipa
+*.xcarchive
+*.dSYM
+# Rust/FFI products; native sources must be explicitly reviewed
+target/
+# Secrets and personal data
+.env
+.env.*
+!.env.example
+*.mobileprovision
+*.p12
+*.p8
+*.pem
+*.key
+*.pairing
+*.pairingfile
+*pairing-record*
+*.xcconfig.local
+LocalSecrets/
+PrivateData/
+private-traces/
+*.log
+*.gpx
+!Fixtures/GPX/*.gpx
+!Fixtures/GPX/**/*.gpx
+.DS_Store
+.worktrees/

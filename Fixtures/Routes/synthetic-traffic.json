@@ -1,0 +1,10 @@
+{
+  "fixtureType": "synthetic-not-provider-data",
+  "vertices": [[0.0, 0.0], [0.01, 0.0], [0.02, 0.0], [0.02, 0.001]],
+  "coordinateOrder": "longitude, latitude",
+  "edges": [
+    {"durationSeconds": 45, "speedLimitMPS": 30, "congestion": "low"},
+    {"durationSeconds": 240, "speedLimitMPS": 30, "congestion": "severe"},
+    {"durationSeconds": 20, "speedLimitMPS": 13, "congestion": "moderate"}
+  ]
+}
