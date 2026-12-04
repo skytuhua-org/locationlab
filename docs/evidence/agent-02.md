@@ -18,7 +18,9 @@ Required base: `eae97635ec80dadc64f5fc47480c6f1907b8df7a`
 
 - `83abdde8edec4fa297ec03f5c910fe91539db92f` — `feat(driving): compile constrained traffic-aware routes`
 - `cb9dc2d8ffcc4d46c1d7c8f21bd955ab38ec58a9` — `fix(driving): preserve provider provenance and timeout taxonomy`
-- Evidence/provider documentation commit: recorded in the branch tip after this file is committed.
+- `fd44400d6a3b90d401159b6719b0ed4d9b6f475b` — initial evidence/provider documentation
+- `7e7eea2b41b5bd8d6927864168127ae72e664ed9` — `fix(driving): harden transport and geometry edge cases`
+- Evidence refresh commit: recorded in the branch tip after this file is updated.
 
 ## Commands and actual results
 
@@ -26,8 +28,8 @@ Required base: `eae97635ec80dadc64f5fc47480c6f1907b8df7a`
 |---|---|---|
 | Baseline | `Scripts/test.sh` | PASS, 10 tests, 0 failures |
 | Red | `swift test --filter DrivingCoreTests` | FAIL to compile as expected before implementation; missing `DrivingError`, `DrivingWarning`, `MapboxConfiguration`, `MapboxRoutingProvider` |
-| Green after implementation | `swift test --filter DrivingCoreTests` | PASS, 58 selected tests, 0 failures |
-| Final full package | `Scripts/test.sh` | PASS, 67 tests, 0 failures; Swift Testing runner also passed with 0 additional tests |
+| Green after implementation | `swift test --filter DrivingCoreTests` | PASS, 62 selected tests, 0 failures |
+| Final full package | `Scripts/test.sh` | PASS, 71 tests, 0 failures; Swift Testing runner also passed with 0 additional tests |
 | Whitespace | `git diff --check` | PASS, exit 0, no output |
 | iOS unsigned build | `Scripts/build-ios.sh` | PASS, Xcode project generated with XcodeGen 2.49.0 and both simulator app targets built; `** BUILD SUCCEEDED **` |
 | iOS UI tests | `SIMULATOR_ID=<uuid> Scripts/test-ios.sh` | NOT RUN; Agent 04 owns UI/integration evidence and no Agent 02 UI behavior exists |
@@ -68,6 +70,7 @@ Required base: `eae97635ec80dadc64f5fc47480c6f1907b8df7a`
 - Acceleration and braking use constant-acceleration cell kinematics and the frozen profile constraints. Curvature is a conservative planar circumradius approximation; it is not lane-level behavior.
 - Provider distance/geometry mismatch over 10% produces a warning and actual geometry remains authoritative. Missing timing produces a modeled-fallback warning. Generated duration is compared with provider ETA but never forced to match it.
 - Positive-duration zero-length edges become dwell exactly once per annotated edge; zero-duration duplicates may collapse without creating motion.
+- Planar local curvature calculations wrap longitude across the antimeridian before projecting; this remains an approximation, not geodetic lane geometry.
 
 ## Refresh handoff for Agents 03/04
 
