@@ -11,6 +11,7 @@ public enum RouteValidator {
 
     @discardableResult
     public static func validate(_ route: RoutePlan) throws -> PathGeometry {
+        guard !Task.isCancelled else { throw DrivingError.cancelled }
         guard route.policy.simulationAuthorized else { throw DrivingError.unauthorizedContent }
         guard !route.geometryVersion.isEmpty else { throw DrivingError.invalidGeometryVersion }
         guard route.vertices.count >= 2 else { throw DrivingError.invalidGeometry }
@@ -19,6 +20,7 @@ public enum RouteValidator {
         let edgeCount = route.vertices.count - 1
         guard route.annotations.count == edgeCount else { throw DrivingError.invalidAnnotationAlignment }
         for (index, annotation) in route.annotations.enumerated() {
+            if Task.isCancelled { throw DrivingError.cancelled }
             guard annotation.edgeIndex == index else { throw DrivingError.invalidAnnotationAlignment }
             try validateNonnegative(annotation.providerDistanceMeters)
             try validateNonnegative(annotation.durationSeconds)
@@ -54,6 +56,9 @@ public enum RouteValidator {
             let edgeDistance = geometry.cumulativeMeters[index + 1] - geometry.cumulativeMeters[index]
             if edgeDistance > 0, route.annotations[index].durationSeconds == 0 {
                 throw DrivingError.zeroDurationOnMovingEdge
+            }
+            if edgeDistance == 0, (route.annotations[index].providerDistanceMeters ?? 0) > 0 {
+                throw DrivingError.invalidNumericField
             }
         }
         return geometry

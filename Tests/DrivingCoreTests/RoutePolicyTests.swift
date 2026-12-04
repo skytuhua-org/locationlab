@@ -63,7 +63,7 @@ final class RoutePolicyTests: XCTestCase, @unchecked Sendable {
         let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)).queryItems ?? []
         XCTAssertEqual(query.first(where: { $0.name == "geometries" })?.value, "geojson")
         XCTAssertEqual(query.first(where: { $0.name == "overview" })?.value, "full")
-        XCTAssertEqual(query.first(where: { $0.name == "annotations" })?.value, "distance,duration,speed,congestion,maxspeed")
+        XCTAssertEqual(query.first(where: { $0.name == "annotations" })?.value, "distance,duration,speed,congestion,maxspeed,closure")
         XCTAssertNotNil(query.first(where: { $0.name == "access_token" })?.value)
     }
 
@@ -112,6 +112,14 @@ final class RoutePolicyTests: XCTestCase, @unchecked Sendable {
             }) {
                 XCTAssertEqual($0 as? DrivingError, expected)
             }
+        }
+    }
+
+    func testUnapprovedHostCannotReceiveToken() {
+        XCTAssertThrowsError(try MapboxConfiguration(
+            credential: "test-only", approvedHost: "example.invalid", profile: "mapbox/driving-traffic", policy: testPolicy()
+        )) {
+            XCTAssertEqual($0 as? DrivingError, .invalidRequest)
         }
     }
 

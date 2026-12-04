@@ -1,5 +1,8 @@
 import Foundation
 import LocationContracts
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 public struct MapboxConfiguration: Sendable {
     public let credential: String
@@ -18,11 +21,9 @@ public struct MapboxConfiguration: Sendable {
         guard !credential.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw DrivingError.missingCredential
         }
-        guard !approvedHost.isEmpty,
-              approvedHost == approvedHost.lowercased(),
-              !approvedHost.contains("/"),
-              !approvedHost.contains("://") else { throw DrivingError.invalidRequest }
-        guard !profile.isEmpty, !profile.hasPrefix("/"), !profile.hasSuffix("/") else {
+        // The approved endpoint is fixed for this adapter; never send a token to another host.
+        guard approvedHost == "api.mapbox.com" else { throw DrivingError.invalidRequest }
+        guard ["mapbox/driving-traffic", "mapbox/driving"].contains(profile) else {
             throw DrivingError.invalidRequest
         }
         self.credential = credential
@@ -49,6 +50,7 @@ public struct MapboxRoutingProvider: RoutingProvider {
     }
 
     public func route(_ request: RouteRequest) async throws -> RoutePlan {
+        guard !Task.isCancelled else { throw ContractError.cancelled }
         guard configuration.policy.simulationAuthorized else { throw DrivingError.unauthorizedContent }
         let coordinates = [request.origin] + request.waypoints + [request.destination]
         guard coordinates.count <= Self.maximumTotalCoordinates else { throw DrivingError.invalidRequest }
@@ -64,7 +66,8 @@ public struct MapboxRoutingProvider: RoutingProvider {
             URLQueryItem(name: "access_token", value: configuration.credential),
             URLQueryItem(name: "geometries", value: "geojson"),
             URLQueryItem(name: "overview", value: "full"),
-            URLQueryItem(name: "annotations", value: "distance,duration,speed,congestion,maxspeed"),
+            URLQueryItem(name: "annotations", value: configuration.profile == "mapbox/driving-traffic"
+                ? "distance,duration,speed,congestion,maxspeed,closure" : "distance,duration,speed,maxspeed"),
             URLQueryItem(name: "steps", value: "false")
         ]
         guard let url = components.url, url.scheme == "https", url.host == configuration.approvedHost else {
@@ -88,6 +91,7 @@ public struct MapboxRoutingProvider: RoutingProvider {
             throw DrivingError.transportFailure
         }
 
+        guard !Task.isCancelled else { throw ContractError.cancelled }
         switch response.statusCode {
         case 200..<300:
             do {

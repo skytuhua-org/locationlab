@@ -13,6 +13,7 @@ public enum RouteNormalizer {
         policy: RouteContentPolicy,
         provenance: TrafficProvenance = .estimatedTraffic
     ) throws -> RoutePlan {
+        guard !Task.isCancelled else { throw DrivingError.cancelled }
         guard data.count <= maximumResponseBytes else { throw DrivingError.responseLimitExceeded }
         let response: DirectionsResponse
         do {
@@ -46,6 +47,11 @@ public enum RouteNormalizer {
         var ranges: [RouteLegRange] = []
         var edgeOffset = 0
         for leg in dto.legs {
+            if Task.isCancelled { throw DrivingError.cancelled }
+            // A closure cannot be represented in RoutePlan. Refuse rather than erase it.
+            if leg.closures?.isEmpty == false || leg.incidents?.contains(where: { $0.closed == true }) == true {
+                throw DrivingError.noRoute
+            }
             guard let annotation = leg.annotation,
                   let distances = annotation.distance,
                   let durations = annotation.duration else {
@@ -124,6 +130,20 @@ private struct GeometryDTO: Decodable {
 
 private struct LegDTO: Decodable {
     let annotation: AnnotationDTO?
+    let closures: [ClosureDTO]?
+    let incidents: [IncidentDTO]?
+}
+
+private struct ClosureDTO: Decodable {
+    let geometryIndexStart: Int?
+    let geometryIndexEnd: Int?
+    enum CodingKeys: String, CodingKey {
+        case geometryIndexStart = "geometry_index_start"
+        case geometryIndexEnd = "geometry_index_end"
+    }
+}
+private struct IncidentDTO: Decodable {
+    let closed: Bool?
 }
 
 private struct AnnotationDTO: Decodable {

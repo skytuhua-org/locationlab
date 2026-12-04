@@ -44,10 +44,11 @@ enum SpeedPlanner {
 
     static func planRemaining(route: RoutePlan, profile: VehicleProfile, anchor: PlaybackFrame) throws -> SpeedPlan {
         let geometry = try RouteValidator.validate(route)
-        guard anchor.distanceMeters.isFinite, anchor.distanceMeters >= 0 else { throw DrivingError.anchorOffPath }
+        guard anchor.elapsedSeconds.isFinite, anchor.elapsedSeconds >= 0,
+              anchor.distanceMeters.isFinite, anchor.distanceMeters > 0 else { throw DrivingError.anchorOffPath }
         guard anchor.distanceMeters < geometry.totalMeters - 0.000001 else { throw DrivingError.anchorPastEnd }
         guard let anchorSpeed = anchor.modeledSpeedMPS else { throw DrivingError.missingAnchorSpeed }
-        guard anchorSpeed.isFinite, anchorSpeed >= 0 else { throw DrivingError.missingAnchorSpeed }
+        guard anchorSpeed.isFinite, anchorSpeed > 0 else { throw DrivingError.missingAnchorSpeed }
         let expected = geometry.coordinate(at: anchor.distanceMeters)
         guard expected.distance(to: anchor.coordinate) <= 0.01 else { throw DrivingError.anchorOffPath }
         guard !hasPositiveDwell(route: route, geometry: geometry, at: anchor.distanceMeters) else {
@@ -60,7 +61,7 @@ enum SpeedPlanner {
         let softTargets = nodeTargets(grid: grid, route: route, geometry: geometry, edgeReferences: references.speeds, profile: profile)
         var hardFeasible = hardCaps(grid: grid, route: route, geometry: geometry, profile: profile, forceStartZero: false)
         propagateBackward(&hardFeasible, grid: grid, braking: profile.brakingMPS2)
-        guard anchorSpeed <= hardFeasible[0] + 0.01 else { throw DrivingError.infeasibleAnchor }
+        guard anchorSpeed <= hardFeasible[0] + 1e-8 else { throw DrivingError.infeasibleAnchor }
 
         var softEnvelope = zip(softTargets, hardFeasible).map { min($0, $1) }
         propagateBackward(&softEnvelope, grid: grid, braking: profile.brakingMPS2)
@@ -70,13 +71,14 @@ enum SpeedPlanner {
         for index in 1..<grid.nodes.count {
             let ds = grid.nodes[index].distance - grid.nodes[index - 1].distance
             guard ds > distanceTolerance else { throw DrivingError.infeasibleAnchor }
+            if Task.isCancelled { throw DrivingError.cancelled }
             let desired = min(softEnvelope[index], hardFeasible[index])
             let accelerationLimit = sqrt(max(0, speeds[index - 1] * speeds[index - 1] + 2 * profile.accelerationMPS2 * ds))
             let brakingFloor = sqrt(max(0, speeds[index - 1] * speeds[index - 1] - 2 * profile.brakingMPS2 * ds))
             var speed = min(desired, accelerationLimit)
             if speed < brakingFloor { speed = brakingFloor }
             if speed > hardFeasible[index] {
-                if speed - hardFeasible[index] <= 0.01 {
+                if speed - hardFeasible[index] <= 1e-8 {
                     speed = hardFeasible[index]
                 } else {
                     throw DrivingError.infeasibleAnchor
@@ -85,7 +87,7 @@ enum SpeedPlanner {
             speeds[index] = speed
         }
         if let last = speeds.last {
-            guard last <= 0.01 else { throw DrivingError.infeasibleAnchor }
+            guard last <= 1e-8 else { throw DrivingError.infeasibleAnchor }
             speeds[speeds.count - 1] = 0
         }
         try verify(speeds: speeds, grid: grid, profile: profile)
@@ -100,6 +102,7 @@ enum SpeedPlanner {
     ) throws -> MotionGrid {
         var estimatedNodes = 0
         for index in 0..<route.annotations.count {
+            if Task.isCancelled { throw DrivingError.cancelled }
             let start = geometry.cumulativeMeters[index]
             let end = geometry.cumulativeMeters[index + 1]
             let length = end - max(start, startDistance)
@@ -126,6 +129,7 @@ enum SpeedPlanner {
         }
 
         for edgeIndex in 0..<route.annotations.count {
+            if Task.isCancelled { throw DrivingError.cancelled }
             let edgeStart = geometry.cumulativeMeters[edgeIndex]
             let edgeEnd = geometry.cumulativeMeters[edgeIndex + 1]
             let edgeLength = edgeEnd - edgeStart
@@ -153,6 +157,7 @@ enum SpeedPlanner {
             appendNode(distance: segmentStart, coordinate: startCoordinate, isOriginalVertex: startsAtOriginalVertex)
 
             for step in 1...divisions {
+                if Task.isCancelled { throw DrivingError.cancelled }
                 let distance = segmentStart + segmentLength * Double(step) / Double(divisions)
                 let isEnd = step == divisions
                 let coordinate = isEnd ? route.vertices[edgeIndex + 1] : geometry.coordinate(at: distance)
@@ -160,7 +165,9 @@ enum SpeedPlanner {
             }
         }
 
-        nodes.sort { $0.distance < $1.distance }
+        // Grid construction is already in path order. Sorting equal-distance nodes can
+        // move dwell boundaries. Reject inconsistent geometry instead of reordering it.
+        guard nodes.count <= RouteValidator.maximumGeneratedKnots else { throw DrivingError.responseLimitExceeded }
         guard nodes.count >= 2 else { throw DrivingError.unsupportedZeroDistanceRoute }
         var positiveDistance = false
         for (a, b) in zip(nodes, nodes.dropFirst()) where b.distance > a.distance + distanceTolerance {
@@ -190,6 +197,7 @@ enum SpeedPlanner {
                     if mismatch > 0.10 { hasMismatch = true }
                     reference = (mismatch <= 0.10 ? providerDistance : actual) / duration
                 } else {
+                    if annotation.providerDistanceMeters == 0 { hasMismatch = true }
                     reference = actual / duration
                 }
             } else if actual > 0 {

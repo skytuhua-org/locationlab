@@ -14,7 +14,7 @@ public enum RouteGeometryVersion {
             appendBits(normalized(vertex.latitude), into: &hash)
             appendBits(normalized(vertex.longitude), into: &hash)
         }
-        return String(format: "fnv1a64:%016llx", hash)
+        return String(format: "fnv64-v1-%016llx", hash)
     }
 
     private static func normalized(_ value: Double) -> Double {
@@ -26,7 +26,7 @@ public enum RouteGeometryVersion {
     }
 
     private static func append(_ value: UInt64, into hash: inout UInt64) {
-        for shift in stride(from: 0, through: 56, by: 8) {
+        for shift in stride(from: 56, through: 0, by: -8) {
             hash ^= UInt64(UInt8(truncatingIfNeeded: value >> UInt64(shift)))
             hash = hash &* prime
         }

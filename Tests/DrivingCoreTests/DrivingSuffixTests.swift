@@ -110,6 +110,17 @@ final class DrivingSuffixTests: XCTestCase, @unchecked Sendable {
         XCTAssertLessThanOrEqual(firstSpeed - secondSpeed, 2 * dt + 0.05)
     }
 
+    func testStoppedAnchorRejected() throws {
+        let (route, _, anchor) = try baseline()
+        let stopped = PlaybackFrame(
+            elapsedSeconds: anchor.elapsedSeconds, coordinate: anchor.coordinate,
+            distanceMeters: anchor.distanceMeters, modeledSpeedMPS: 0
+        )
+        XCTAssertThrowsError(try DrivingCompiler().compileRemaining(route: route, profile: VehicleProfile(), anchor: stopped)) {
+            XCTAssertEqual($0 as? DrivingError, .missingAnchorSpeed)
+        }
+    }
+
     func testFutureSuffixDeterministic() throws {
         let (route, _, anchor) = try baseline()
         let first = try DrivingCompiler().compileRemaining(route: route, profile: VehicleProfile(), anchor: anchor)

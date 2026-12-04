@@ -24,7 +24,7 @@ final class RouteNormalizationTests: XCTestCase, @unchecked Sendable {
 
     func testGeometryVersionGoldenDigest() throws {
         let vertices = [try testCoordinate(0, 0), try testCoordinate(0, 0.01)]
-        XCTAssertEqual(RouteGeometryVersion.digest(for: vertices), "fnv1a64:46320d319af11c61")
+        XCTAssertEqual(RouteGeometryVersion.digest(for: vertices), "fnv64-v1-690e828b29bbbef9")
     }
 
     func testGeometryVersionIncludesDuplicatesAndNormalizesNegativeZero() throws {
@@ -175,6 +175,33 @@ final class RouteNormalizationTests: XCTestCase, @unchecked Sendable {
         let json = "{\"code\":\"NoRoute\",\"routes\":[]}"
         XCTAssertThrowsError(try RouteNormalizer.normalize(data: Data(json.utf8), retrievedAt: Date(), policy: testPolicy())) {
             XCTAssertEqual($0 as? DrivingError, .noRoute)
+        }
+    }
+
+    func testReportedClosuresAndClosedIncidentsReject() throws {
+        let fixture = syntheticMapboxJSON()
+        for field in [
+            "\"closures\":[{\"geometry_index_start\":0,\"geometry_index_end\":1}],",
+            "\"incidents\":[{\"closed\":true}],"
+        ] {
+            let closed = fixture.replacingOccurrences(of: "{\"annotation\":", with: "{\(field)\"annotation\":")
+            XCTAssertThrowsError(try RouteNormalizer.normalize(
+                data: Data(closed.utf8), retrievedAt: Date(), policy: testPolicy()
+            )) {
+                XCTAssertEqual($0 as? DrivingError, .noRoute)
+            }
+        }
+    }
+
+    func testZeroLengthEdgeWithPositiveProviderDistanceRejects() throws {
+        let a = try testCoordinate(0, 0)
+        let b = try testCoordinate(0, 0.001)
+        let route = testRoute(vertices: [a, a, b], annotations: [
+            testAnnotation(edgeIndex: 0, providerDistance: 10, duration: 5),
+            testAnnotation(edgeIndex: 1)
+        ])
+        XCTAssertThrowsError(try RouteValidator.validate(route)) {
+            XCTAssertEqual($0 as? DrivingError, .invalidNumericField)
         }
     }
 

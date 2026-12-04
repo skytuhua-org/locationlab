@@ -20,6 +20,7 @@ enum DrivingTimelineBuilder {
         cellDurations.reserveCapacity(nodes.count - 1)
 
         for index in 0..<(nodes.count - 1) {
+            if Task.isCancelled { throw DrivingError.cancelled }
             let ds = nodes[index + 1].distance - nodes[index].distance
             guard ds > epsilon, ds.isFinite else { throw DrivingError.infeasibleProfile }
             let v0 = speeds[index]
@@ -32,7 +33,11 @@ enum DrivingTimelineBuilder {
                 throw DrivingError.responseLimitExceeded
             }
             cellDurations.append(dt)
-            estimatedKnots += max(1, Int(ceil(dt / maximumTimeStep)))
+            let estimate = ceil(dt / maximumTimeStep)
+            guard estimate.isFinite, estimate <= Double(RouteValidator.maximumGeneratedKnots - estimatedKnots) else {
+                throw DrivingError.responseLimitExceeded
+            }
+            estimatedKnots += max(1, Int(estimate))
             guard estimatedKnots <= RouteValidator.maximumGeneratedKnots else {
                 throw DrivingError.responseLimitExceeded
             }
@@ -94,6 +99,7 @@ enum DrivingTimelineBuilder {
 
             var localTime = maximumTimeStep
             while localTime < dt - epsilon {
+                if Task.isCancelled { throw DrivingError.cancelled }
                 let traveled = max(0, min(ds, v0 * localTime + 0.5 * acceleration * localTime * localTime))
                 let distance = nodes[index].distance + traveled
                 appendFrame(
