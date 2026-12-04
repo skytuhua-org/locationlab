@@ -202,7 +202,7 @@ final class LocationLabUITests: XCTestCase {
     func testAccessibilityIdentifiers() {
         let app = launchApp()
 
-        XCTAssertTrue(app.buttons["mode-hold"].exists)
+        XCTAssertTrue(app.buttons["mode-hold"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["mode-drive"].exists)
         XCTAssertTrue(app.buttons["mode-gpx"].exists)
         XCTAssertTrue(app.textFields["latitude-input"].exists)
