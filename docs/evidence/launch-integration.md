@@ -53,6 +53,12 @@ Launch C's original Windows VM used a Linux Docker compatibility harness for pac
    - Command: `xcodebuild ... -only-testing:LocationLabUITests/LocationLabUITests/testLargeDynamicTypeAndLandscapeKeepPrimaryControlsVisible test`
    - Result: PASS, 1 test, 0 failures.
 
+## Completion follow-up evidence
+
+The final audit found and corrected residual hardening gaps after the first merge: the recovery marker is now excluded from Apple-platform backup after atomic replacement; long untimed GPX generated-mode and draft-change invalidation regressions have explicit nonzero tests; recorded replay UI explicitly asserts Modeled speed: unavailable; user instructions now document preview/recovery behavior. Linux compatibility verification at 914291a949eacb08c38cc3e35285c4aa47a7215f: Scripts/test.sh --filter AppModelTests PASS, 81 tests, 0 failures; full Scripts/test.sh PASS, 288 tests, 0 failures. The backup-exclusion assertion is Apple-platform-only and must be confirmed by macOS/iOS CI.
+
+No physical devices were used. The simulator evidence above is the only device evidence; physical matrix, signing, transport validation, independent observation, live-provider permission, and release qualification remain blocked as listed below. Release compilation evidence is the unsigned BUILD_CONFIGURATION=Release Scripts/build-ios.sh CI build; no DEBUG validation activation path exists in Release.
+
 ## External blockers
 
 - Launch A transport/interface approval has not landed. No physical device validation, independent observer comparison, signed hardware transport test, or real validation composition can be claimed.
