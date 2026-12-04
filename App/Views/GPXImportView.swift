@@ -3,6 +3,46 @@ import UniformTypeIdentifiers
 import LocationContracts
 import AppModel
 
+
+private struct GPXTrackReviewMap: View {
+    let track: GPXTrack
+    let trackIdentity: String
+
+    @State private var segments: [[Coordinate]] = []
+    @State private var simplified = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !segments.isEmpty {
+                MapScreen(
+                    selectedCoordinate: nil,
+                    secondaryCoordinate: nil,
+                    routeCoordinates: [],
+                    gpxSegments: segments,
+                    allowsSelection: false,
+                    accessibilityID: "gpx-review-map"
+                ) { _ in }
+            }
+            if simplified {
+                Text("Large track map preview is simplified; replay compilation still uses the complete local data.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .task(id: trackIdentity) {
+            segments = []
+            simplified = false
+            let loaded = await Task.detached(priority: .userInitiated) {
+                track.segments.map { segment in segment.points.map(\.coordinate) }
+            }.value
+            guard !Task.isCancelled else { return }
+            segments = loaded
+            simplified = loaded.count > MapDisplayLimits.maximumRenderedGPXSegments ||
+                loaded.reduce(0) { $0 + $1.count } > MapDisplayLimits.maximumRenderedGPXPoints
+        }
+    }
+}
+
 struct GPXImportView: View {
     let model: LocationLabModel
 
@@ -74,23 +114,10 @@ struct GPXImportView: View {
 
                     if let selectedIndex = model.state.selectedGPXTrackIndex,
                        document.tracks.indices.contains(selectedIndex) {
-                        let segments = document.tracks[selectedIndex].segments.map { segment in
-                            segment.points.map(\.coordinate)
-                        }
-                        MapScreen(
-                            selectedCoordinate: nil,
-                            secondaryCoordinate: nil,
-                            routeCoordinates: [],
-                            gpxSegments: segments,
-                            allowsSelection: false,
-                            accessibilityID: "gpx-review-map"
-                        ) { _ in }
-                        if segments.count > MapDisplayLimits.maximumRenderedGPXSegments ||
-                            segments.reduce(0) { $0 + $1.count } > MapDisplayLimits.maximumRenderedGPXPoints {
-                            Text("Large track map preview is simplified; replay compilation still uses the complete local data.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                        GPXTrackReviewMap(
+                            track: document.tracks[selectedIndex],
+                            trackIdentity: "\(document.originalSHA256)-\(selectedIndex)"
+                        )
                     }
 
                     if !document.waypoints.isEmpty {
