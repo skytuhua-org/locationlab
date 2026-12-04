@@ -41,7 +41,62 @@ private actor UnknownStopPreviewBackend: LocationBackend {
 }
 #endif
 
+
+private actor HealthForwardingBackend: LocationBackend, BackendHealthReporting {
+    private let backend: any LocationBackend
+    private let healthSource: (any BackendHealthReporting)?
+
+    init(backend: any LocationBackend, healthSource: (any BackendHealthReporting)?) {
+        self.backend = backend
+        self.healthSource = healthSource
+    }
+
+    func prepare() async throws -> BackendCapabilities { try await backend.prepare() }
+    func setCoordinate(_ coordinate: Coordinate, sequence: UInt64) async throws -> EmissionReceipt {
+        try await backend.setCoordinate(coordinate, sequence: sequence)
+    }
+    func clear() async throws -> StopOutcome { try await backend.clear() }
+    func disconnect() async { await backend.disconnect() }
+
+    func healthEvents() async -> AsyncStream<BackendHealthEvent> {
+        guard let healthSource else {
+            return AsyncStream { continuation in continuation.finish() }
+        }
+        return await healthSource.healthEvents()
+    }
+}
+
 enum PreviewComposition {
+    static var recoveryMarkerStore: RecoveryMarkerStore {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return RecoveryMarkerStore(fileURL: base
+            .appendingPathComponent("LocationLab", isDirectory: true)
+            .appendingPathComponent("device-recovery.marker"))
+    }
+
+    static func makeSessionController(
+        backend: any LocationBackend,
+        clock: any MonotonicClock,
+        executionMode: ExecutionMode
+    ) -> any SessionControlling {
+        guard executionMode == .deviceEnabled else {
+            return SessionRunner(clock: clock, backend: backend)
+        }
+        let store = recoveryMarkerStore
+        let markingBackend = RecoveryMarkingBackend(backend: backend, markerStore: store)
+        let sessionBackend = HealthForwardingBackend(
+            backend: markingBackend,
+            healthSource: backend as? any BackendHealthReporting
+        )
+        let runner = SessionRunner(
+            clock: clock,
+            backend: sessionBackend,
+            recoveryRequired: store.markerExists()
+        )
+        return RecoveryClearingSession(session: runner, markerStore: store)
+    }
+
     static var syntheticGPXData: Data {
         let fast: Bool
         #if DEBUG
@@ -81,16 +136,16 @@ enum PreviewComposition {
         backend = PreviewBackend()
         #endif
         let clock = ContinuousMonotonicClock()
+        let executionMode: ExecutionMode = testArguments.contains("-uitest-device-unavailable")
+            ? .deviceUnavailable(reason: "Device simulation is not verified on this build")
+            : .preview
         let dependencies = AppDependencies(
             importer: GPXImporter(),
             replay: RecordedTrackCompiler(),
             driving: DrivingCompiler(),
             routing: PreviewRoutingProvider(),
-            session: SessionRunner(clock: clock, backend: backend)
+            session: makeSessionController(backend: backend, clock: clock, executionMode: executionMode)
         )
-        let executionMode: ExecutionMode = testArguments.contains("-uitest-device-unavailable")
-            ? .deviceUnavailable(reason: "Device simulation is not verified on this build")
-            : .preview
         let model = LocationLabModel(
             dependencies: dependencies,
             executionMode: executionMode,
