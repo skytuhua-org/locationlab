@@ -2,7 +2,7 @@ import XCTest
 import LocationContracts
 @testable import AppModel
 
-private final class CapabilityRecoveryStore: RecoveryMarkerStore {
+private final class CapabilityRecoveryStore: RecoveryMarkerPersisting {
     func isRecoveryRequired() throws -> Bool { false }
     func setRecoveryRequired(_ required: Bool) throws {}
 }

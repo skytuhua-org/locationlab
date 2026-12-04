@@ -23,7 +23,7 @@ public final class LocationLabModel {
     @ObservationIgnored private var routeProviderWorker: Task<RoutePlan, Error>?
     @ObservationIgnored private var routeCompileWorker: Task<DrivingResult, Error>?
     @ObservationIgnored public let refreshCoordinator: RouteRefreshCoordinator?
-    @ObservationIgnored private let recoveryStore: (any RecoveryMarkerStore)?
+    @ObservationIgnored private let recoveryStore: (any RecoveryMarkerPersisting)?
     @ObservationIgnored private let freshnessClock: (any MonotonicClock)?
 
     public init(
@@ -35,7 +35,7 @@ public final class LocationLabModel {
         initialTrafficPresentation: TrafficPresentation = .unavailable,
         trafficRefreshOptIn: Bool = false,
         refreshClock: (any MonotonicClock)? = nil,
-        recoveryStore: (any RecoveryMarkerStore)? = nil
+        recoveryStore: (any RecoveryMarkerPersisting)? = nil
     ) {
         self.dependencies = dependencies
         self.recoveryStore = recoveryStore
@@ -672,7 +672,7 @@ public final class LocationLabModel {
     private func reconcileRecoveryMarkerAfterStop(_ outcome: StopOutcome) {
         guard isRealDeviceExecution else { return }
         switch outcome {
-        case .serviceAcknowledged:
+        case .serviceAcknowledged, .notActive:
             guard let recoveryStore else {
                 state.recoveryMarker = .unreadable
                 state.recoveryRestoreRequired = true
@@ -689,7 +689,7 @@ public final class LocationLabModel {
             }
         case .unknown:
             state.recoveryRestoreRequired = true
-        case .previewStopped, .notActive:
+        case .previewStopped:
             break
         }
     }

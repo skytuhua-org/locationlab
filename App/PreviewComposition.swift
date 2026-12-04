@@ -78,12 +78,22 @@ enum PreviewComposition {
     static func makeSessionController(
         backend: any LocationBackend,
         clock: any MonotonicClock,
-        executionMode: ExecutionMode
+        executionMode: ExecutionMode,
+        markerStore: RecoveryMarkerStore? = nil
     ) -> any SessionControlling {
-        guard executionMode == .deviceEnabled else {
+        let usesRecovery: Bool
+        switch executionMode {
+        case .deviceEnabled:
+            usesRecovery = true
+        case .deviceValidation(let consented):
+            usesRecovery = consented
+        case .preview, .deviceUnavailable:
+            usesRecovery = false
+        }
+        guard usesRecovery else {
             return SessionRunner(clock: clock, backend: backend)
         }
-        let store = recoveryMarkerStore
+        let store = markerStore ?? recoveryMarkerStore
         let markingBackend = RecoveryMarkingBackend(backend: backend, markerStore: store)
         let sessionBackend = HealthForwardingBackend(
             backend: markingBackend,
