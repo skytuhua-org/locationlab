@@ -48,8 +48,8 @@ public enum RouteNormalizer {
         var edgeOffset = 0
         for leg in dto.legs {
             if Task.isCancelled { throw DrivingError.cancelled }
-            // Closures and incidents cannot be represented in RoutePlan. Refuse rather than erase them.
-            if leg.closures?.isEmpty == false || leg.incidents?.isEmpty == false {
+            // A closure cannot be represented in RoutePlan. Refuse rather than erase it.
+            if leg.closures?.isEmpty == false || leg.incidents?.contains(where: { $0.closed == true }) == true {
                 throw DrivingError.noRoute
             }
             guard let annotation = leg.annotation,

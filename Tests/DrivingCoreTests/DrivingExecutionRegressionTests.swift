@@ -154,17 +154,16 @@ final class DrivingExecutionRegressionTests: XCTestCase, @unchecked Sendable {
         }
     }
 
-    func testAnyReportedIncidentRejectsUntilSupported() {
+    func testOpenIncidentDoesNotRejectRoute() throws {
         let fixture = syntheticMapboxJSON()
         let withOpenIncident = fixture.replacingOccurrences(
             of: "{\"annotation\":",
             with: "{\"incidents\":[{\"closed\":false}],\"annotation\":"
         )
-        XCTAssertThrowsError(try RouteNormalizer.normalize(
+        let route = try RouteNormalizer.normalize(
             data: Data(withOpenIncident.utf8), retrievedAt: Date(), policy: testPolicy()
-        )) {
-            XCTAssertEqual($0 as? DrivingError, .noRoute)
-        }
+        )
+        XCTAssertEqual(route.annotations.count, 3)
     }
 
     func testNormalizedZeroLengthEdgeCompilesSingleDwell() throws {
