@@ -39,9 +39,17 @@ public struct URLSessionHTTPClient: HTTPClient {
             guard request.url?.scheme == "https" else { throw DrivingError.invalidRequest }
             try Task.checkCancellation()
             let (bytes, response) = try await session.bytes(for: request)
-            guard let http = response as? HTTPURLResponse else { throw DrivingError.transportFailure }
-            let data = try await collectBoundedBytes(bytes, maximumResponseBytes: maximumResponseBytes)
-            return HTTPResponse(statusCode: http.statusCode, data: data)
+            guard let http = response as? HTTPURLResponse else {
+                bytes.task.cancel()
+                throw DrivingError.transportFailure
+            }
+            do {
+                let data = try await collectBoundedBytes(bytes, maximumResponseBytes: maximumResponseBytes)
+                return HTTPResponse(statusCode: http.statusCode, data: data)
+            } catch {
+                bytes.task.cancel()
+                throw error
+            }
         } catch let error as DrivingError {
             throw error
         } catch is CancellationError {
