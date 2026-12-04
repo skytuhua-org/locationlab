@@ -94,14 +94,68 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
         )
     }
 
+    public func compileDynamicSpeed(_ track: GPXTrack, maximumMetersPerSecond: Double, gapPolicy: GapPolicy) throws -> Timeline {
+        try compileDynamicSpeed(
+            track,
+            maximumMetersPerSecond: maximumMetersPerSecond,
+            gapPolicy: gapPolicy,
+            cancellationProbe: { Task.isCancelled }
+        )
+    }
+
     func compileConstantSpeed(
         _ track: GPXTrack,
         metersPerSecond: Double,
         gapPolicy: GapPolicy,
         cancellationProbe: () -> Bool
     ) throws -> Timeline {
+        try compileGeneratedSpeed(
+            track,
+            referenceMetersPerSecond: metersPerSecond,
+            gapPolicy: gapPolicy,
+            cancellationProbe: cancellationProbe,
+            speedForEdge: { _, _, _ in metersPerSecond }
+        )
+    }
+
+    func compileDynamicSpeed(
+        _ track: GPXTrack,
+        maximumMetersPerSecond: Double,
+        gapPolicy: GapPolicy,
+        cancellationProbe: () -> Bool = { Task.isCancelled }
+    ) throws -> Timeline {
+        var sharpTurnOrdinal = 0
+        return try compileGeneratedSpeed(
+            track,
+            referenceMetersPerSecond: maximumMetersPerSecond,
+            gapPolicy: gapPolicy,
+            cancellationProbe: cancellationProbe,
+            speedForEdge: { edgeIndex, vertices, geometry in
+                dynamicGeneratedSpeed(
+                    edgeIndex: edgeIndex,
+                    vertices: vertices,
+                    geometry: geometry,
+                    maximumMetersPerSecond: maximumMetersPerSecond
+                )
+            },
+            dwellSecondsAtVertex: { vertexIndex, vertices, _ in
+                guard turnDegrees(atVertex: vertexIndex, in: vertices) >= 55 else { return 0 }
+                sharpTurnOrdinal += 1
+                return dynamicRedLightDwellSeconds(sharpTurnOrdinal: sharpTurnOrdinal)
+            }
+        )
+    }
+
+    private func compileGeneratedSpeed(
+        _ track: GPXTrack,
+        referenceMetersPerSecond: Double,
+        gapPolicy: GapPolicy,
+        cancellationProbe: () -> Bool,
+        speedForEdge: (_ edgeIndex: Int, _ vertices: [GPXPoint], _ geometry: PathGeometry) -> Double,
+        dwellSecondsAtVertex: (_ vertexIndex: Int, _ vertices: [GPXPoint], _ geometry: PathGeometry) -> Double = { _, _, _ in 0 }
+    ) throws -> Timeline {
         if cancellationProbe() { throw ReplayError.cancelled }
-        guard metersPerSecond.isFinite, metersPerSecond > 0, metersPerSecond <= 100 else {
+        guard referenceMetersPerSecond.isFinite, referenceMetersPerSecond > 0, referenceMetersPerSecond <= 100 else {
             throw ReplayError.invalidSpeed
         }
         try validateResourceLimits(track)
@@ -134,54 +188,90 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
                 throw ReplayError.invalidTrack
             }
 
-            var elapsedValues = [0.0]
-            elapsedValues.reserveCapacity(vertices.count)
-            if vertices.count > 1 {
-                for index in 0..<(vertices.count - 1) {
-                    if cancellationProbe() { throw ReplayError.cancelled }
-                    let edgeDistance = geometry.cumulativeMeters[index + 1] - geometry.cumulativeMeters[index]
-                    let edgeElapsed = edgeDistance / metersPerSecond
-                    guard edgeDistance.isFinite, edgeDistance > 0,
-                          edgeElapsed.isFinite, edgeElapsed > 0 else {
-                        throw ReplayError.invalidTrack
-                    }
-                    let nextElapsed = elapsedValues[elapsedValues.count - 1] + edgeElapsed
-                    guard nextElapsed.isFinite, nextElapsed > elapsedValues[elapsedValues.count - 1] else {
-                        throw ReplayError.invalidTrack
-                    }
-                    elapsedValues.append(nextElapsed)
-                }
-            }
-
             let sourceGap = generatedSourceGap(
                 previousFinalTimestamp: previousFinalTimestamp,
                 currentFirstTimestamp: segment.points.first?.timestamp
             )
-            var knots: [PlaybackFrame] = []
-            knots.reserveCapacity(vertices.count)
-            for (index, point) in vertices.enumerated() {
+            var edgeSpeeds: [Double] = []
+            edgeSpeeds.reserveCapacity(max(0, vertices.count - 1))
+            if vertices.count > 1 {
+                for index in 0..<(vertices.count - 1) {
+                    if cancellationProbe() { throw ReplayError.cancelled }
+                    let edgeDistance = geometry.cumulativeMeters[index + 1] - geometry.cumulativeMeters[index]
+                    let edgeSpeed = speedForEdge(index, vertices, geometry)
+                    let edgeElapsed = edgeDistance / edgeSpeed
+                    guard edgeDistance.isFinite, edgeDistance > 0,
+                          edgeSpeed.isFinite, edgeSpeed > 0, edgeSpeed <= 100,
+                          edgeElapsed.isFinite, edgeElapsed > 0 else {
+                        throw ReplayError.invalidTrack
+                    }
+                    edgeSpeeds.append(edgeSpeed)
+                }
+            }
+
+            var dwellByVertex = [Double](repeating: 0, count: vertices.count)
+            for vertexIndex in vertices.indices {
                 if cancellationProbe() { throw ReplayError.cancelled }
-                let absoluteDistance = absoluteDistanceAtLegStart + geometry.cumulativeMeters[index]
-                guard absoluteDistance.isFinite, absoluteDistance >= 0 else {
-                    throw ReplayError.invalidTrack
-                }
+                let dwell = dwellSecondsAtVertex(vertexIndex, vertices, geometry)
+                guard dwell.isFinite, dwell >= 0, dwell <= 120 else { throw ReplayError.invalidTrack }
+                dwellByVertex[vertexIndex] = dwell
+            }
 
-                let course: Double?
-                if vertices.count == 1 {
-                    course = nil
-                } else if index + 1 < vertices.count {
-                    course = point.coordinate.bearing(to: vertices[index + 1].coordinate)
-                } else {
-                    course = vertices[index - 1].coordinate.bearing(to: point.coordinate)
-                }
+            var knots: [PlaybackFrame] = []
+            knots.reserveCapacity(vertices.count * 2)
+            var elapsed = 0.0
 
+            func appendKnot(vertexIndex: Int, elapsedSeconds: Double, speed: Double?, course: Double?) {
+                let point = vertices[vertexIndex]
+                let absoluteDistance = absoluteDistanceAtLegStart + geometry.cumulativeMeters[vertexIndex]
                 knots.append(PlaybackFrame(
-                    elapsedSeconds: elapsedValues[index],
+                    elapsedSeconds: elapsedSeconds,
                     coordinate: point.coordinate,
                     distanceMeters: absoluteDistance,
-                    modeledSpeedMPS: vertices.count == 1 ? 0 : metersPerSecond,
+                    modeledSpeedMPS: speed,
                     modeledCourseDegrees: course
                 ))
+            }
+
+            appendKnot(
+                vertexIndex: 0,
+                elapsedSeconds: 0,
+                speed: vertices.count == 1 ? 0 : edgeSpeeds.first,
+                course: vertices.count > 1 ? vertices[0].coordinate.bearing(to: vertices[1].coordinate) : nil
+            )
+
+            if vertices.count > 1 {
+                for index in 0..<(vertices.count - 1) {
+                    if cancellationProbe() { throw ReplayError.cancelled }
+                    let edgeDistance = geometry.cumulativeMeters[index + 1] - geometry.cumulativeMeters[index]
+                    let edgeSpeed = edgeSpeeds[index]
+                    elapsed += edgeDistance / edgeSpeed
+                    guard elapsed.isFinite, elapsed > 0 else { throw ReplayError.invalidTrack }
+
+                    let vertexIndex = index + 1
+                    let incomingCourse = vertices[index].coordinate.bearing(to: vertices[vertexIndex].coordinate)
+                    let outgoingCourse = vertexIndex + 1 < vertices.count
+                        ? vertices[vertexIndex].coordinate.bearing(to: vertices[vertexIndex + 1].coordinate)
+                        : nil
+                    let dwell = dwellByVertex[vertexIndex]
+
+                    if dwell > 0 {
+                        appendKnot(vertexIndex: vertexIndex, elapsedSeconds: elapsed, speed: 0, course: incomingCourse)
+                        elapsed += dwell
+                        guard elapsed.isFinite else { throw ReplayError.invalidTrack }
+                        appendKnot(vertexIndex: vertexIndex, elapsedSeconds: elapsed, speed: 0, course: outgoingCourse ?? incomingCourse)
+                    } else {
+                        let speed = vertexIndex + 1 < vertices.count ? edgeSpeeds[vertexIndex] : edgeSpeed
+                        appendKnot(vertexIndex: vertexIndex, elapsedSeconds: elapsed, speed: speed, course: outgoingCourse ?? incomingCourse)
+                    }
+                }
+            }
+
+            for knot in knots {
+                guard knot.elapsedSeconds.isFinite, knot.distanceMeters.isFinite,
+                      knot.elapsedSeconds >= 0, knot.distanceMeters >= 0 else {
+                    throw ReplayError.invalidTrack
+                }
             }
 
             let leg: TimelineLeg
@@ -200,6 +290,71 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
         } catch {
             throw ReplayError.invalidTrack
         }
+    }
+
+    private func dynamicGeneratedSpeed(
+        edgeIndex: Int,
+        vertices: [GPXPoint],
+        geometry: PathGeometry,
+        maximumMetersPerSecond: Double
+    ) -> Double {
+        let edgeStart = geometry.cumulativeMeters[edgeIndex]
+        let edgeEnd = geometry.cumulativeMeters[edgeIndex + 1]
+        let centerDistance = (edgeStart + edgeEnd) / 2
+        let curvatureDegrees = max(
+            windowedCurvatureDegrees(at: centerDistance, geometry: geometry),
+            max(
+                turnDegrees(atVertex: edgeIndex, in: vertices),
+                turnDegrees(atVertex: edgeIndex + 1, in: vertices)
+            )
+        )
+
+        let factor: Double
+        if curvatureDegrees >= 45 {
+            factor = 0.35
+        } else if curvatureDegrees >= 20 {
+            factor = 0.55
+        } else if curvatureDegrees >= 8 {
+            factor = 0.75
+        } else {
+            factor = 1.0
+        }
+        return maximumMetersPerSecond * factor
+    }
+
+    private func dynamicRedLightDwellSeconds(sharpTurnOrdinal: Int) -> Double {
+        sharpTurnOrdinal.isMultiple(of: 2) ? 0 : 6
+    }
+
+    private func windowedCurvatureDegrees(at distanceMeters: Double, geometry: PathGeometry) -> Double {
+        guard geometry.totalMeters > 0 else { return 0 }
+        let windowMeters = min(100, max(10, geometry.totalMeters / 4))
+        let beforeDistance = max(0, distanceMeters - windowMeters)
+        let afterDistance = min(geometry.totalMeters, distanceMeters + windowMeters)
+        guard afterDistance > beforeDistance else { return 0 }
+
+        let before = geometry.coordinate(at: beforeDistance)
+        let middle = geometry.coordinate(at: distanceMeters)
+        let after = geometry.coordinate(at: afterDistance)
+        return bearingDeltaDegrees(
+            before.bearing(to: middle),
+            middle.bearing(to: after)
+        )
+    }
+
+    private func bearingDeltaDegrees(_ first: Double?, _ second: Double?) -> Double {
+        guard let first, let second else { return 0 }
+        let difference = abs(second - first)
+        return min(difference, 360 - difference)
+    }
+
+    private func turnDegrees(atVertex index: Int, in vertices: [GPXPoint]) -> Double {
+        guard index > 0, index + 1 < vertices.count,
+              let incoming = vertices[index - 1].coordinate.bearing(to: vertices[index].coordinate),
+              let outgoing = vertices[index].coordinate.bearing(to: vertices[index + 1].coordinate) else {
+            return 0
+        }
+        return bearingDeltaDegrees(incoming, outgoing)
     }
 
     private func validateResourceLimits(_ track: GPXTrack) throws {

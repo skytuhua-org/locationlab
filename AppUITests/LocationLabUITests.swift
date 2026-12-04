@@ -189,6 +189,7 @@ final class LocationLabUITests: XCTestCase {
 
         app.buttons["mode-gpx"].tap()
         app.buttons["load-synthetic-gpx"].tap()
+        XCTAssertTrue(app.staticTexts["dynamic-speed-explanation"].waitForExistence(timeout: 5))
         app.buttons["compile-recorded-gpx"].tap()
         let start = app.buttons["start-replay"]
         XCTAssertTrue(start.waitForExistence(timeout: 5))

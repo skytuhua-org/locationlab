@@ -204,8 +204,8 @@ public final class LocationLabModel {
     }
 
     public func compileGPX(mode: GPXTimingMode, gapPolicy: GapPolicy) async {
-        if case .constantSpeed(let speed) = mode, !Self.isValidGPXSpeed(speed) {
-            state.errorMessage = "Enter a finite generated speed greater than zero and at most 100 meters per second."
+        if case .dynamicSpeed(let speed) = mode, !Self.isValidGPXSpeed(speed) {
+            state.errorMessage = "Enter a finite maximum generated speed greater than zero and at most 100 meters per second."
             return
         }
         guard let document = state.gpxDocument,
@@ -232,8 +232,8 @@ public final class LocationLabModel {
             switch mode {
             case .recorded:
                 timeline = try compiler.compile(track, gapPolicy: gapPolicy)
-            case .constantSpeed(let speed):
-                timeline = try compiler.compileConstantSpeed(track, metersPerSecond: speed, gapPolicy: gapPolicy)
+            case .dynamicSpeed(let speed):
+                timeline = try compiler.compileDynamicSpeed(track, maximumMetersPerSecond: speed, gapPolicy: gapPolicy)
             }
             try Task.checkCancellation()
             return timeline
@@ -255,7 +255,7 @@ public final class LocationLabModel {
             state.compiledGPXTimeline = nil
             if missingTimestamp, case .recorded = mode {
                 state.canUseGeneratedTiming = true
-                state.errorMessage = "Recorded timing is unavailable. Choose constant-speed generated timing instead."
+                state.errorMessage = "Recorded timing is unavailable. Choose geometry-dependent generated timing instead."
             } else if error is CancellationError {
                 state.errorMessage = nil
             } else {

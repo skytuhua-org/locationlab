@@ -218,18 +218,18 @@ final class FakeImporter: GPXImporting, @unchecked Sendable {
 final class FakeReplayCompiler: RecordedTrackCompiling, @unchecked Sendable {
     private struct State {
         var recordedResult: Result<Timeline, Error> = .failure(TestFixtureError.noResponse)
-        var constantResult: Result<Timeline, Error> = .failure(TestFixtureError.noResponse)
+        var dynamicResult: Result<Timeline, Error> = .failure(TestFixtureError.noResponse)
         var recordedCalls: [(track: GPXTrack, gapPolicy: GapPolicy)] = []
-        var constantCalls: [(track: GPXTrack, speed: Double, gapPolicy: GapPolicy)] = []
+        var dynamicCalls: [(track: GPXTrack, speed: Double, gapPolicy: GapPolicy)] = []
         var gate: BlockingGate?
     }
     private let state = LockedBox(State())
 
     func setRecordedResult(_ result: Result<Timeline, Error>) { state.withValue { $0.recordedResult = result } }
-    func setConstantResult(_ result: Result<Timeline, Error>) { state.withValue { $0.constantResult = result } }
+    func setDynamicResult(_ result: Result<Timeline, Error>) { state.withValue { $0.dynamicResult = result } }
     func setGate(_ gate: BlockingGate?) { state.withValue { $0.gate = gate } }
     func recordedCalls() -> [(track: GPXTrack, gapPolicy: GapPolicy)] { state.withValue { $0.recordedCalls } }
-    func constantCalls() -> [(track: GPXTrack, speed: Double, gapPolicy: GapPolicy)] { state.withValue { $0.constantCalls } }
+    func dynamicCalls() -> [(track: GPXTrack, speed: Double, gapPolicy: GapPolicy)] { state.withValue { $0.dynamicCalls } }
 
     func compile(_ track: GPXTrack, gapPolicy: GapPolicy) throws -> Timeline {
         let (result, gate) = state.withValue { state -> (Result<Timeline, Error>, BlockingGate?) in
@@ -241,9 +241,13 @@ final class FakeReplayCompiler: RecordedTrackCompiling, @unchecked Sendable {
     }
 
     func compileConstantSpeed(_ track: GPXTrack, metersPerSecond: Double, gapPolicy: GapPolicy) throws -> Timeline {
+        try compileDynamicSpeed(track, maximumMetersPerSecond: metersPerSecond, gapPolicy: gapPolicy)
+    }
+
+    func compileDynamicSpeed(_ track: GPXTrack, maximumMetersPerSecond: Double, gapPolicy: GapPolicy) throws -> Timeline {
         let (result, gate) = state.withValue { state -> (Result<Timeline, Error>, BlockingGate?) in
-            state.constantCalls.append((track, metersPerSecond, gapPolicy))
-            return (state.constantResult, state.gate)
+            state.dynamicCalls.append((track, maximumMetersPerSecond, gapPolicy))
+            return (state.dynamicResult, state.gate)
         }
         gate?.wait()
         return try result.get()

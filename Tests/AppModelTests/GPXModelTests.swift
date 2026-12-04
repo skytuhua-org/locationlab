@@ -73,7 +73,7 @@ final class GPXModelTests: XCTestCase {
         let importer = FakeImporter(result: .success(fixtureDocument()))
         let replay = FakeReplayCompiler()
         replay.setRecordedResult(.success(fixtureTimeline(source: .recordedGPX)))
-        replay.setConstantResult(.success(fixtureTimeline(source: .generatedGPX)))
+        replay.setDynamicResult(.success(fixtureTimeline(source: .generatedGPX)))
         let model = makeModel(importer: importer, replay: replay)
         await model.importGPX(Data("gpx".utf8))
         model.selectTrack(index: 0)
@@ -81,19 +81,19 @@ final class GPXModelTests: XCTestCase {
         await model.compileGPX(mode: .recorded, gapPolicy: .pauseAtBoundary)
         XCTAssertEqual(model.state.compiledGPXTimeline?.source, .recordedGPX)
         XCTAssertEqual(replay.recordedCalls().count, 1)
-        XCTAssertEqual(replay.constantCalls().count, 0)
+        XCTAssertEqual(replay.dynamicCalls().count, 0)
 
-        await model.compileGPX(mode: .constantSpeed(metersPerSecond: 5), gapPolicy: .pauseAtBoundary)
+        await model.compileGPX(mode: .dynamicSpeed(maximumMetersPerSecond: 5), gapPolicy: .pauseAtBoundary)
         XCTAssertEqual(model.state.compiledGPXTimeline?.source, .generatedGPX)
-        XCTAssertEqual(replay.constantCalls().count, 1)
-        XCTAssertEqual(replay.constantCalls().first?.speed, 5)
+        XCTAssertEqual(replay.dynamicCalls().count, 1)
+        XCTAssertEqual(replay.dynamicCalls().first?.speed, 5)
     }
 
     func testMissingTimestampErrorOffersGeneratedMode() async {
         let importer = FakeImporter(result: .success(fixtureDocument(timed: false, diagnostics: [ImportDiagnostic(code: .missingTimestamp, trackIndex: 0)])))
         let replay = FakeReplayCompiler()
         replay.setRecordedResult(.failure(ContractError.invalidInput))
-        replay.setConstantResult(.success(fixtureTimeline(source: .generatedGPX)))
+        replay.setDynamicResult(.success(fixtureTimeline(source: .generatedGPX)))
         let model = makeModel(importer: importer, replay: replay)
         await model.importGPX(Data("gpx".utf8))
         model.selectTrack(index: 0)
@@ -101,10 +101,10 @@ final class GPXModelTests: XCTestCase {
         await model.compileGPX(mode: .recorded, gapPolicy: .pauseAtBoundary)
 
         XCTAssertTrue(model.state.canUseGeneratedTiming)
-        XCTAssertEqual(model.state.errorMessage, "Recorded timing is unavailable. Choose constant-speed generated timing instead.")
+        XCTAssertEqual(model.state.errorMessage, "Recorded timing is unavailable. Choose geometry-dependent generated timing instead.")
         XCTAssertNil(model.state.compiledGPXTimeline)
 
-        await model.compileGPX(mode: .constantSpeed(metersPerSecond: 4), gapPolicy: .pauseAtBoundary)
+        await model.compileGPX(mode: .dynamicSpeed(maximumMetersPerSecond: 4), gapPolicy: .pauseAtBoundary)
         XCTAssertEqual(model.state.compiledGPXTimeline?.source, .generatedGPX)
     }
 
@@ -271,7 +271,7 @@ final class GPXModelTests: XCTestCase {
         XCTAssertTrue(model.state.canUseGeneratedTiming)
         XCTAssertNil(model.state.compiledGPXTimeline)
 
-        await model.compileGPX(mode: .constantSpeed(metersPerSecond: 4), gapPolicy: .pauseAtBoundary)
+        await model.compileGPX(mode: .dynamicSpeed(maximumMetersPerSecond: 4), gapPolicy: .pauseAtBoundary)
         XCTAssertEqual(model.state.compiledGPXTimeline?.source, .generatedGPX)
         XCTAssertEqual(model.state.compiledGPXTimeline?.legs.first?.knots.count, pointCount)
     }
@@ -298,16 +298,16 @@ final class GPXModelTests: XCTestCase {
         let session = FakeSession()
         let importer = FakeImporter(result: .success(fixtureDocument()))
         let replay = FakeReplayCompiler()
-        replay.setConstantResult(.success(fixtureTimeline(source: .generatedGPX)))
+        replay.setDynamicResult(.success(fixtureTimeline(source: .generatedGPX)))
         let model = makeModel(session: session, importer: importer, replay: replay)
         await model.importGPX(Data("gpx".utf8))
         model.selectTrack(index: 0)
 
-        await model.compileGPX(mode: .constantSpeed(metersPerSecond: 0), gapPolicy: .pauseAtBoundary)
-        XCTAssertEqual(replay.constantCalls().count, 0)
+        await model.compileGPX(mode: .dynamicSpeed(maximumMetersPerSecond: 0), gapPolicy: .pauseAtBoundary)
+        XCTAssertEqual(replay.dynamicCalls().count, 0)
         XCTAssertNotNil(model.state.errorMessage)
 
-        await model.compileGPX(mode: .constantSpeed(metersPerSecond: 5), gapPolicy: .pauseAtBoundary)
+        await model.compileGPX(mode: .dynamicSpeed(maximumMetersPerSecond: 5), gapPolicy: .pauseAtBoundary)
         await model.startGPX(playbackRate: 0)
         var counts = await session.invocationCounts()
         XCTAssertEqual(counts.start, 0)

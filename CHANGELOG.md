@@ -6,7 +6,7 @@ Baseline: [74f6faf](https://github.com/skytuhua-org/locationlab/commit/74f6faf0b
 
 ### Added
 
-- Bounded local GPX parsing and deterministic recorded/generated replay compilation.
+- Bounded local GPX parsing and deterministic recorded replay plus geometry-dependent dynamic generated replay compilation with synthetic red-light-style stops.
 - Route normalization, speed/acceleration constraints, traffic estimate interfaces and future suffix compilation.
 - Monotonic session control, ordered backend writes, timeout/quarantine handling and explicit clear/recovery outcomes.
 - SwiftUI hold, GPX and synthetic drive workflows, observer target, and concrete core/runtime integration.
