@@ -2,7 +2,7 @@
 
 Evidence date: December 4, 2026 UTC. Issue: [#11](https://github.com/skytuhua-org/locationlab/issues/11). Branch: `launch/02-routing`.
 
-Current follow-up implementation commit: `1cfb21f6e1f8b605f7c50c6f3620e33ba984200b` (`test(driving): close launch routing regression gaps`). Accepted worktree base: `c58dae77e0aa08d87335b71542c982c43d4ba50b`. This documentation commit follows the validated code commit and does not change behavior.
+Current validated test/documentation head before final evidence commit: `199b4bfaa679b1903c9016b225619b0ecf3cf86b` (`test(driving): align incident oracle with execution spec`). Accepted worktree base: `c58dae77e0aa08d87335b71542c982c43d4ba50b`. The cumulative branch changes regression tests and owned documentation; it does not change production behavior. This documentation commit follows the validated test commit and does not change behavior.
 
 Earlier merged qualification evidence remains relevant below; it validated commit `ab4280b0eb489baa691b15c3cdba64030645dd32` and PR [#20](https://github.com/skytuhua-org/locationlab/pull/20).
 
@@ -11,7 +11,7 @@ Earlier merged qualification evidence remains relevant below; it validated commi
 | Command/check | Result | Evidence |
 |---|---|---|
 | Baseline `Scripts/test.sh` before follow-up changes | PASS | 301/301 package XCTest cases, 0 failures |
-| New regression suite before incident hardening | RED as intended | 13 tests executed; only `testAnyReportedIncidentRejectsUntilSupported` failed because open incidents were silently ignored |
+| Incident oracle correction before finalization | RED then GREEN | `testOpenIncidentDoesNotRejectRoute` failed against an overstrict all-incident rejection during review, then passed after restoring the execution specification behavior: closures and closed incidents reject; open incidents do not by themselves make a route unusable |
 | `swift test --filter DrivingExecutionRegressionTests` after repair | PASS | 13/13 tests, 0 failures |
 | `swift test --filter DrivingCoreTests` after repair | PASS | 79/79 tests, 0 failures |
 | `Scripts/test.sh` after repair | PASS | 306/306 package XCTest cases, 0 failures |
@@ -20,6 +20,7 @@ Earlier merged qualification evidence remains relevant below; it validated commi
 | `git diff --check` | PASS | no whitespace errors |
 | `Scripts/build-ios.sh` (Debug) | PASS | both app targets built unsigned/adhoc for iPhoneSimulator; artifact inspection passed |
 | `BUILD_CONFIGURATION=Release Scripts/build-ios.sh` | PASS | both app targets built unsigned/adhoc for iPhoneSimulator; artifact inspection passed |
+| `Scripts/test-ios-ci.sh` | PASS | 26/26 integrated simulator UI/platform XCTest cases, 0 failures |
 | Live provider request | NOT RUN / BLOCKED | no owner-approved provider use, account, credential, budget, billing approval, intended-use permission or regional validation |
 
 ## Required oracle coverage added or confirmed
@@ -28,7 +29,7 @@ Current follow-up coverage:
 
 - unexpected host/profile cannot be configured and therefore cannot receive a token;
 - malformed or misaligned optional `speed`, `congestion` and `maxspeed` arrays reject instead of silently diverging from edge ordering;
-- any reported incident rejects until the frozen route model can represent incidents, so provider safety information is not silently erased;
+- closures and closed incidents reject, while open incidents do not by themselves make a route unusable under the v1 execution specification;
 - normalized zero-length edges compile to exactly one bounded dwell without duplicate stops or timeline reset;
 - the committed synthetic fixture verifies original coordinate ordering, stable geometry identity and explicit estimated-traffic provenance.
 
@@ -47,7 +48,7 @@ Coverage confirmed from the merged Launch B/base suites:
 
 ## Repair summary
 
-`RouteNormalizer` now rejects any reported incident, not only incidents explicitly marked closed. `RoutePlan` has no incident representation, so accepting an open incident while discarding its metadata would erase provider safety information. This is fail-closed behavior only; it does not enable live routing.
+`RouteNormalizer` incident behavior was reviewed against the mandatory execution specification. The cumulative branch preserves the specified behavior: closures and closed incidents reject because they cannot be represented safely in `RoutePlan`; open incidents do not reject by themselves. No live routing is enabled.
 
 The earlier merged Launch B repair remains in force: `SpeedPlanner` applies the execution specification's 1e-8 tolerance to speed-squared inequalities, and `URLSessionHTTPClient` uses bounded streaming accumulation, no retry, no redirect following and explicit cancellation when response handling fails.
 

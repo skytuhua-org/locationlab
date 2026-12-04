@@ -40,5 +40,5 @@ The merged app/model interface already distinguishes `unavailable`, `synthetic`,
 3. Real provider content remains deny-by-default. It must not be exported to GPX, stored persistently, published as a fixture, or displayed without the required attribution and compatible basemap/UI review.
 4. Strict local GPX replay must not upload private GPX data to a routing provider.
 5. The optional `MapboxRoutingProvider` adapter is present only so the transport boundary can be tested offline. Production composition must use unavailable/synthetic routing unless explicit owner authorization is supplied.
-6. Any reported closure or incident is rejected until the frozen route model can represent it; the adapter must not silently erase provider safety information.
+6. Any reported closure or incident marked closed is rejected until the frozen route model can represent it; the adapter must not silently erase closure evidence. Open incidents are not represented in the v1 route model and must never be presented as observed traffic.
 7. If authorization is later supplied, perform one bounded, owner-approved regional smoke test, record only redacted status/policy evidence, and keep raw provider responses and credentials out of the repository.
