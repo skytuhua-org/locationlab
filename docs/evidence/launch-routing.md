@@ -2,7 +2,7 @@
 
 Evidence date: December 4, 2026 UTC. Issue: [#11](https://github.com/skytuhua-org/locationlab/issues/11). Branch: `launch/02-routing`.
 
-Current validated test/documentation head before final evidence commit: `199b4bfaa679b1903c9016b225619b0ecf3cf86b` (`test(driving): align incident oracle with execution spec`). Accepted worktree base: `c58dae77e0aa08d87335b71542c982c43d4ba50b`. The cumulative branch changes regression tests and owned documentation; it does not change production behavior. This documentation commit follows the validated test commit and does not change behavior.
+Current integrated branch head before this final evidence update: `8ad97634fa6f59afe1b556f3a5dfecdc647d7ef4`, a normal merge of accepted main `7ea4b4cb69a7e97f32f25eff6a3ead6cae2dc1b1` into `launch/02-routing`. Accepted worktree base: `c58dae77e0aa08d87335b71542c982c43d4ba50b`. Compared with current main, the cumulative branch changes regression tests and owned routing documentation only; it does not change production behavior. This documentation commit follows the validated integrated head and does not change behavior.
 
 Earlier merged qualification evidence remains relevant below; it validated commit `ab4280b0eb489baa691b15c3cdba64030645dd32` and PR [#20](https://github.com/skytuhua-org/locationlab/pull/20).
 
@@ -21,6 +21,10 @@ Earlier merged qualification evidence remains relevant below; it validated commi
 | `Scripts/build-ios.sh` (Debug) | PASS | both app targets built unsigned/adhoc for iPhoneSimulator; artifact inspection passed |
 | `BUILD_CONFIGURATION=Release Scripts/build-ios.sh` | PASS | both app targets built unsigned/adhoc for iPhoneSimulator; artifact inspection passed |
 | `Scripts/test-ios-ci.sh` | PASS | 26/26 integrated simulator UI/platform XCTest cases, 0 failures |
+| `Scripts/test.sh` on integrated head `8ad97634fa6f59afe1b556f3a5dfecdc647d7ef4` | PASS | 308/308 package XCTest cases, 0 failures |
+| `Scripts/build-ios.sh` (Debug) on integrated head | PASS | both app targets built unsigned/adhoc for iPhoneSimulator; artifact inspection passed |
+| `BUILD_CONFIGURATION=Release Scripts/build-ios.sh` on integrated head | PASS | both app targets built unsigned/adhoc for iPhoneSimulator; artifact inspection passed; no debug hooks |
+| `Scripts/test-ios-ci.sh` on integrated head | PASS | 26/26 integrated simulator UI/platform XCTest cases, 0 failures |
 | Live provider request | NOT RUN / BLOCKED | no owner-approved provider use, account, credential, budget, billing approval, intended-use permission or regional validation |
 
 ## Required oracle coverage added or confirmed
