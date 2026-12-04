@@ -47,6 +47,24 @@ The tests use `ManualClock` registration/completion barriers and synthetic coord
 - bounded device transport serialization, timeout quarantine, static redacted errors, clear-before-close, and idempotent disconnect;
 - preview acknowledgements remain local-only (`serviceAcknowledged == false`).
 
+## Agent 04 composition handoff
+
+Exact offline composition APIs:
+
+```swift
+let clock = ContinuousMonotonicClock()
+let preview = PreviewBackend()
+let runner = SessionRunner(clock: clock, backend: preview)
+```
+
+Use `UnavailableBackend()` for fail-closed real mode. Construct `DeviceServiceBackend(transport:clock:)` only after an authorized `DeveloperTransport` implementation is validated; no such production transport exists in this branch. Recovery startup uses `SessionRunner(clock:backend:recoveryRequired:)` and performs no device write during initialization.
+
+Snapshot meanings: `planned` is the timeline position the runtime intends to emit; `lastAcknowledgedCoordinate` and `lastAcknowledgedSequence` are set only from matching backend receipts. `serviceAcknowledged == false` preview receipts never mean device/service acceptance. `isPreviewOnly` mirrors backend capabilities. `stopOutcome == .serviceAcknowledged` means only that the service acknowledged clear; physical restoration was not independently observed.
+
+Transition contract implemented by `SessionRunner`: idle/stopped -> preparing -> holding/running; running -> paused only by explicit pause or bounded scheduler stall; running -> awaitingBoundaryConfirmation at a nonfinal endpoint and -> holding at final endpoint; awaitingBoundaryConfirmation -> running only through `confirmNextLeg`; active states -> stopping through `stopAndClear`; stopping -> stopped only for `.serviceAcknowledged`, `.previewStopped`, or `.notActive`, otherwise unknown. Startup uncertainty remains unknown until explicit recovery through `stopAndClear` prepares, clears, and disconnects successfully.
+
+Capability flags: `BackendCapabilities(canSetCoordinate:isPreviewOnly:)` is the only runtime capability input. `PreviewBackend` reports `(true, true)`; `UnavailableBackend` remains fail closed; fake-tested `DeviceServiceBackend` reports `(true, false)` only after transport preparation verifies an authorized device and available location service.
+
 ## Hardware, provider, and native-integration gates
 
 BLOCKED — no physical device, exact iOS build, pairing record, Developer Mode state, tunnel, native `idevice` ABI, or authorized live developer-service connection was available or measured. No physical test is marked PASS.
