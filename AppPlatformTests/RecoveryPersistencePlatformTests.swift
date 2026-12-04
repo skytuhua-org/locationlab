@@ -50,6 +50,13 @@ final class RecoveryPersistencePlatformTests: XCTestCase {
         } catch {}
     }
 
+    func testMalformedMarkerRemainsRecoveryRequired() throws {
+        let store = makeStore()
+        try Data([0, 1, 2, 3]).write(to: store.fileURL)
+
+        XCTAssertTrue(store.markerExists())
+    }
+
     func testAbsentMarkerConstructsIdleRunner() async {
         let session = PreviewComposition.makeSessionController(
             backend: PreviewBackend(), clock: ContinuousMonotonicClock(), executionMode: .deviceEnabled, markerStore: makeStore()
