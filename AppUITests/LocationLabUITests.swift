@@ -38,8 +38,7 @@ final class LocationLabUITests: XCTestCase {
     }
 
     func testExplicitHoldStartPreview() {
-        let app = launchApp()
-        enterHoldCoordinate(app)
+        let app = launchApp(extraArguments: ["-uitest-prefill-hold"])
 
         let start = app.buttons["start-hold"]
         XCTAssertTrue(start.waitForExistence(timeout: 5))
@@ -49,6 +48,13 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Holding"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["stop-session"].exists)
         XCTAssertTrue(app.staticTexts["Last service acknowledgement: none"].exists)
+        app.buttons["mode-gpx"].tap()
+        let importButton = app.buttons["import-gpx"]
+        let syntheticButton = app.buttons["load-synthetic-gpx"]
+        XCTAssertTrue(importButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(syntheticButton.waitForExistence(timeout: 5))
+        XCTAssertFalse(importButton.isEnabled)
+        XCTAssertFalse(syntheticButton.isEnabled)
     }
 
     func testPauseResumeGPXSyntheticTrack() {
@@ -118,6 +124,7 @@ final class LocationLabUITests: XCTestCase {
         let app = launchApp(extraArguments: ["-uitest-traffic-stale"])
 
         XCTAssertTrue(app.staticTexts["traffic-status"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Traffic: stale; last usable estimate retained"].exists)
     }
 
     func testDeniedUnavailableRealMode() {
