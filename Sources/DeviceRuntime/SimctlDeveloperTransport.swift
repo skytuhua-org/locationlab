@@ -1,7 +1,7 @@
 import Foundation
 import LocationContracts
 
-public struct SimctlCommandResult: Equatable, Sendable {
+public struct ExternalCommandResult: Equatable, Sendable {
     public let exitStatus: Int32
     public let standardOutput: String
     public let standardError: String
@@ -13,17 +13,17 @@ public struct SimctlCommandResult: Equatable, Sendable {
     }
 }
 
-public protocol SimctlCommandRunning: Sendable {
-    func run(arguments: [String]) async throws -> SimctlCommandResult
+public protocol ExternalCommandRunning: Sendable {
+    func run(arguments: [String]) async throws -> ExternalCommandResult
 }
 
 /// Host-side Apple simulator location transport for development validation only.
 /// It cannot provide physical-device evidence and is unavailable inside an iOS app process.
 public struct SimctlDeveloperTransport: DeveloperTransport {
     private let deviceID: String
-    private let runner: any SimctlCommandRunning
+    private let runner: any ExternalCommandRunning
 
-    public init(deviceID: String, runner: any SimctlCommandRunning) {
+    public init(deviceID: String, runner: any ExternalCommandRunning) {
         self.deviceID = deviceID
         self.runner = runner
     }
@@ -51,7 +51,7 @@ public struct SimctlDeveloperTransport: DeveloperTransport {
 
     public func close() async {}
 
-    private func run(_ arguments: [String]) async throws -> SimctlCommandResult {
+    private func run(_ arguments: [String]) async throws -> ExternalCommandResult {
         guard deviceID.count <= 128, deviceID.allSatisfy({ $0.isHexDigit || $0 == "-" }) else {
             throw RuntimeError.backendUnavailable
         }
@@ -73,15 +73,21 @@ public struct SimctlDeveloperTransport: DeveloperTransport {
 }
 
 #if os(macOS)
-public struct ProcessSimctlCommandRunner: SimctlCommandRunning {
-    public init() {}
+public struct ProcessExternalCommandRunner: ExternalCommandRunning {
+    private let executablePath: String
+    private let fixedArguments: [String]
 
-    public func run(arguments: [String]) async throws -> SimctlCommandResult {
+    public init(executablePath: String = "/usr/bin/xcrun", fixedArguments: [String] = ["simctl"]) {
+        self.executablePath = executablePath
+        self.fixedArguments = fixedArguments
+    }
+
+    public func run(arguments: [String]) async throws -> ExternalCommandResult {
         let process = Process()
         let output = Pipe()
         let error = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        process.arguments = ["simctl"] + arguments
+        process.executableURL = URL(fileURLWithPath: executablePath)
+        process.arguments = fixedArguments + arguments
         process.standardOutput = output
         process.standardError = error
         return try await withTaskCancellationHandler {
@@ -89,7 +95,7 @@ public struct ProcessSimctlCommandRunner: SimctlCommandRunning {
                 process.terminationHandler = { terminated in
                     let out = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
                     let err = String(data: error.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-                    continuation.resume(returning: SimctlCommandResult(exitStatus: terminated.terminationStatus, standardOutput: out, standardError: err))
+                    continuation.resume(returning: ExternalCommandResult(exitStatus: terminated.terminationStatus, standardOutput: out, standardError: err))
                 }
                 let watchdog = Task {
                     try? await Task.sleep(nanoseconds: 2_500_000_000)

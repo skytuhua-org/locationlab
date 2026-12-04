@@ -63,6 +63,21 @@ No physical-device native dependency was integrated. The existing `DeviceService
 
 The process-backed runner applies a 2.5 second watchdog and terminates the child process when the calling task is cancelled. Synthetic tests cover booted/shutdown preparation, exact set/clear arguments, nonzero command failure, invalid coordinate rejection, and a live booted-simulator integration path. The live path is opt-in through `LIVE_SIMCTL_DEVICE_ID` and uses only a synthetic coordinate.
 
+## Physical-device helper build added in this continuation
+
+The reviewed upstream feature list was corrected to include `tcp`, which the example requires for `idevice_tcp_provider_new`. The host macOS `idevice-ffi` static library and helper were then built successfully at reviewed revision `49e95846aede47a819177fcd51fcfbf92f1087a1`:
+
+```sh
+cargo build -p idevice-ffi --release --no-default-features \
+  --features 'dvt,location_simulation,rsd,remote_pairing,tunnel_tcp_stack,rustcrypto,tcp'
+clang docs/evidence/idevice-location-helper.c -Iffi \
+  -o build-tools/locationlab-location-helper target/release/libidevice_ffi.a \
+  -framework CoreFoundation -framework Security -framework SystemConfiguration \
+  -framework CoreServices -framework IOKit -framework CFNetwork
+```
+
+The resulting host helper was approximately 14 MB and printed its usage contract. `IdeviceCommandLineTransport` implements the existing `DeveloperTransport` contract around an operator-supplied helper: prepare/set/clear are bounded by `DeviceServiceBackend`, child processes have cancellation/watchdog termination, nonzero exits fail closed, and `serviceAcknowledged` is true only when a helper explicitly prints `service-acknowledged`. The included reference helper prints only `transport-complete` because the reviewed FFI discards DVT reply contents; therefore it can execute operations but must not produce acknowledged receipts. The helper binary, pairing file, device IP, UDID and physical observations are local operator materials and are not committed.
+
 ## Validation performed for this record
 
 - Baseline `Scripts/test.sh` on accepted main `c58dae77e0aa08d87335b71542c982c43d4ba50b`: PASS, 301 tests, 0 failures.
@@ -72,7 +87,7 @@ The process-backed runner applies a 2.5 second watchdog and terminates the child
 - Post-change `Scripts/test.sh`: PASS, 303 tests, 0 failures.
 - Ten consecutive `swift test --filter DeviceServiceBackendTests` runs: PASS, 10/10 runs, 0 failures.
 - Pre-simulator-transport unsigned Debug/Release simulator builds and 26 integrated simulator UI/hosted tests: PASS. Post-simulator-transport unsigned Debug/Release simulator builds: PASS, `BUILD SUCCEEDED`, artifact inspection passed.
-- Simulator transport validation: PASS. `swift test` executed 309 tests with 1 intentionally skipped opt-in live test and 0 failures; with `LIVE_SIMCTL_DEVICE_ID=E0224A22-F874-4B8C-83FB-EB084492C493`, `testLiveBootedSimulatorWhenRequested` passed in 0.710 s through `DeviceServiceBackend` set/clear/disconnect. Post-integration Debug/Release unsigned simulator builds passed artifact inspection.
+- Simulator transport validation: PASS. `swift test` executed 313 tests with 1 intentionally skipped opt-in live test and 0 failures; with `LIVE_SIMCTL_DEVICE_ID=E0224A22-F874-4B8C-83FB-EB084492C493`, `testLiveBootedSimulatorWhenRequested` passed in 0.710 s through `DeviceServiceBackend` set/clear/disconnect. Post-integration Debug/Release unsigned simulator builds passed artifact inspection.
 - Physical/device/provider validation: NOT RUN — this Mac currently has only simulated iPhone devices visible (`devicectl` reports Reality `simulated`) and `security find-identity -v -p codesigning` reports zero valid signing identities. No physical device, pairing credential, signing identity or approved physical native build exists in this environment.
 
 The exact final commit SHA and CI links belong in the pull request because a commit cannot portably contain its own hash.
