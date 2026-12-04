@@ -2,7 +2,7 @@
 
 Evidence date: December 4, 2026 UTC. Issue: [#11](https://github.com/skytuhua-org/locationlab/issues/11). Branch: `launch/02-routing`.
 
-Validated implementation commit: `6a459100c9a45edc1dab78e9ff14eb59c45081d8` (`Qualify driving execution edge cases`). This evidence file is added in a following documentation-only commit, so the PR head SHA is newer; no behavior changes are required after the validated commit for the results below.
+Validated implementation commit: `ab4280b0eb489baa691b15c3cdba64030645dd32` (`Cancel streaming request when response handling fails`). This evidence file is added in a following documentation-only commit, so the PR head SHA is newer; no behavior changes are required after the validated commit for the results below.
 
 ## Offline qualification results
 
@@ -11,7 +11,7 @@ Validated implementation commit: `6a459100c9a45edc1dab78e9ff14eb59c45081d8` (`Qu
 | New execution regression suite before the numeric repair | RED as intended | 8 tests executed; `testSuffixDeceleratesInsteadOfResetting` failed with `infeasibleAnchor` because roundoff at the mandatory final stop was compared as an absolute speed difference rather than a speed-squared tolerance |
 | `swift test --filter DrivingExecutionRegressionTests` after repair | PASS | 8/8 tests, 0 failures |
 | `swift test --filter DrivingCoreTests` after repair | PASS | 74/74 tests, 0 failures |
-| `Scripts/test.sh` after repair | PASS | 294/294 package XCTest cases, 0 failures |
+| `Scripts/test.sh` after repair and streaming cancellation hardening | PASS | 294/294 package XCTest cases, 0 failures |
 | `git diff --check` | PASS | no whitespace errors |
 | `Scripts/build-ios.sh` (Debug) | PASS | both LocationLab and LocationObserver built unsigned for iphonesimulator26.5 |
 | `BUILD_CONFIGURATION=Release Scripts/build-ios.sh` | PASS | both LocationLab and LocationObserver built unsigned for iphonesimulator26.5 |
@@ -35,7 +35,7 @@ Validated implementation commit: `6a459100c9a45edc1dab78e9ff14eb59c45081d8` (`Qu
 
 `SpeedPlanner` now applies the execution specification's 1e-8 tolerance to speed-squared inequalities. Previously, exact-boundary suffix braking could produce a tiny positive final speed solely from floating-point roundoff and then reject the anchor as infeasible. The same squared tolerance is used for anchor feasibility and final acceleration/braking verification. No physical-speed constraint was relaxed beyond the specified roundoff tolerance.
 
-`URLSessionHTTPClient` still uses an ephemeral HTTPS-only streaming transport with no retry or redirect following. Its byte accumulation is now a testable bounded helper; production behavior is unchanged except for the direct regression coverage proving the cap is enforced before full accumulation.
+`URLSessionHTTPClient` still uses an ephemeral HTTPS-only streaming transport with no retry or redirect following. Its byte accumulation is now a testable bounded helper. The regression coverage proves the cap is enforced before full accumulation, and response-handling failures now explicitly cancel the underlying streaming task so a rejected oversized/error response is abandoned rather than left consuming the body.
 
 ## Provider and release status
 
