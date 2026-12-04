@@ -172,6 +172,22 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertTrue(app.buttons["mode-gpx"].isHittable)
     }
 
+
+    func testGPXInvalidNumericInputDisablesActions() {
+        let app = launchApp()
+
+        app.buttons["mode-gpx"].tap()
+        app.buttons["load-synthetic-gpx"].tap()
+        app.buttons["compile-recorded-gpx"].tap()
+        let start = app.buttons["start-replay"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+
+        typeText("abc", into: app.textFields["generated-speed-input"])
+        XCTAssertFalse(app.buttons["compile-generated-gpx"].isEnabled)
+        typeText("abc", into: app.textFields["playback-rate-input"])
+        XCTAssertFalse(start.isEnabled)
+    }
+
     func testAccessibilityIdentifiers() {
         let app = launchApp()
 
