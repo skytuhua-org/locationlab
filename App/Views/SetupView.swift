@@ -86,6 +86,7 @@ struct SetupView: View {
                 fullBleedMap
                     .ignoresSafeArea()
             }
+            .scrollDismissesKeyboard(.immediately)
 
             VStack(spacing: 0) {
                 topChrome
