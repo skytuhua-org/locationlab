@@ -3,120 +3,166 @@ import LocationContracts
 import AppModel
 
 struct HoldView: View {
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
     let model: LocationLabModel
+    @Binding var latitudeText: String
+    @Binding var longitudeText: String
 
-    @State private var latitudeText = ""
-    @State private var longitudeText = ""
     @State private var searchText = ""
     @State private var searchResults: [PlaceSearchResult] = []
     @State private var searchMessage: String?
+    @State private var isSearching = false
     @State private var searchService = PlaceSearchService()
 
     private var coordinateIsValid: Bool {
         (try? CoordinateTextParser.parse(latitudeText: latitudeText, longitudeText: longitudeText)) != nil
     }
 
+    private var searchIsDisabled: Bool {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if verticalSizeClass != .compact {
-                Text("Choose a coordinate explicitly. The pin is a draft preview, not the phone's actual location.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-
-                MapScreen(
-                    selectedCoordinate: model.state.holdCoordinate,
-                    secondaryCoordinate: nil,
-                    routeCoordinates: [],
-                    gpxSegments: []
-                ) { coordinate in
-                    latitudeText = String(format: "%.7f", coordinate.latitude)
-                    longitudeText = String(format: "%.7f", coordinate.longitude)
-                    try? model.setHoldCoordinate(latitudeText: latitudeText, longitudeText: longitudeText)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Label("Hold Location", systemImage: "mappin.and.ellipse")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 8)
+                if !latitudeText.isEmpty || !longitudeText.isEmpty {
+                    Button {
+                        latitudeText = ""
+                        longitudeText = ""
+                    } label: {
+                        Text("Clear")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Color(.tertiarySystemFill), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text("Tap map to drop pin")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                if verticalSizeClass != .compact {
-                    Text("Manual coordinate")
-                        .font(.headline)
-                }
-                HStack {
-                    TextField("Latitude", text: $latitudeText)
-                        .keyboardType(.numbersAndPunctuation)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("latitude-input")
-                    TextField("Longitude", text: $longitudeText)
-                        .keyboardType(.numbersAndPunctuation)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("longitude-input")
-                }
-                if !latitudeText.isEmpty && !longitudeText.isEmpty && !coordinateIsValid {
-                    Text(AppErrorPresentation.invalidCoordinate)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                }
-            }
-
-            Button {
-                try? model.setHoldCoordinate(latitudeText: latitudeText, longitudeText: longitudeText)
-                Task { await model.startHold() }
-            } label: {
-                Label("Start Hold", systemImage: "play.fill")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(!coordinateIsValid || model.state.isStarting || !model.state.canRequestNewSession)
-            .accessibilityIdentifier("start-hold")
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Place search")
-                    .font(.headline)
-                HStack {
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
                     TextField("Search for a place", text: $searchText)
-                        .textFieldStyle(.roundedBorder)
+                        .font(.subheadline)
                         .submitLabel(.search)
                         .accessibilityIdentifier("place-search-input")
                         .onSubmit { runSearch() }
-                    Button("Search") { runSearch() }
-                        .disabled(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .accessibilityIdentifier("place-search-submit")
-                }
-                if let searchMessage {
-                    Text(searchMessage)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(searchResults) { result in
-                    Button {
-                        latitudeText = String(format: "%.7f", result.coordinate.latitude)
-                        longitudeText = String(format: "%.7f", result.coordinate.longitude)
-                        try? model.setHoldCoordinate(latitudeText: latitudeText, longitudeText: longitudeText)
-                    } label: {
-                        Label(result.name, systemImage: "mappin")
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    if !searchText.isEmpty {
+                        Button {
+                            searchText = ""
+                            searchResults = []
+                            searchMessage = nil
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.borderless)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: LabDesign.controlCornerRadius, style: .continuous))
+
+                Button {
+                    runSearch()
+                } label: {
+                    Text("Search")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(searchIsDisabled ? Color.secondary : Color.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(
+                            searchIsDisabled ? Color(.tertiarySystemFill) : Color.blue,
+                            in: RoundedRectangle(cornerRadius: LabDesign.controlCornerRadius, style: .continuous)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(searchIsDisabled)
+                .accessibilityIdentifier("place-search-submit")
+            }
+
+            if let searchMessage {
+                Text(searchMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if !searchResults.isEmpty {
+                VStack(spacing: 4) {
+                    ForEach(searchResults.prefix(4)) { result in
+                        Button {
+                            latitudeText = String(format: "%.6f", result.coordinate.latitude)
+                            longitudeText = String(format: "%.6f", result.coordinate.longitude)
+                            try? model.setHoldCoordinate(latitudeText: latitudeText, longitudeText: longitudeText)
+                            searchResults = []
+                            searchMessage = nil
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "mappin.circle.fill")
+                                    .foregroundStyle(.blue)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(result.name)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Text(String(format: "%.5f, %.5f", result.coordinate.latitude, result.coordinate.longitude))
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
 
-            if model.state.executionMode == .preview {
-                Text("Preview only: no device location is changed and service acknowledgement is not expected.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("preview-label")
+            LabCoordinateInputRow(
+                latitude: $latitudeText,
+                longitude: $longitudeText,
+                latitudeID: "latitude-input",
+                longitudeID: "longitude-input"
+            )
+
+            if !latitudeText.isEmpty && !longitudeText.isEmpty && !coordinateIsValid {
+                Label(AppErrorPresentation.invalidCoordinate, systemImage: "exclamationmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(.red)
             }
-        }
-        .onAppear {
-            if latitudeText.isEmpty, longitudeText.isEmpty, let coordinate = model.state.holdCoordinate {
-                latitudeText = String(format: "%.7f", coordinate.latitude)
-                longitudeText = String(format: "%.7f", coordinate.longitude)
+
+            LabPrimaryActionButton(
+                title: "Start Hold",
+                systemImage: "play.fill",
+                tint: .blue,
+                isLoading: model.state.isStarting,
+                isDisabled: !coordinateIsValid || model.state.isStarting || !model.state.canRequestNewSession,
+                identifier: "start-hold"
+            ) {
+                try? model.setHoldCoordinate(latitudeText: latitudeText, longitudeText: longitudeText)
+                Task { await model.startHold() }
             }
         }
     }
 
     private func runSearch() {
+        isSearching = true
         Task {
+            defer { isSearching = false }
             do {
                 searchResults = try await searchService.search(query: searchText)
                 searchMessage = nil
