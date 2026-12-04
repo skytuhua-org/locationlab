@@ -61,6 +61,32 @@ final class LifecycleModelTests: XCTestCase {
         XCTAssertEqual(driving.compileCalls().count, 0)
     }
 
+    func testOlderOverlappingSnapshotCannotOverwriteNewerRefresh() async {
+        let session = FakeSession()
+        let gate = AsyncGate()
+        await session.setSnapshotGate(gate)
+        await session.setSnapshot(SessionSnapshot(phase: .running, generation: 2, isPreviewOnly: true))
+        let model = LocationLabModel(dependencies: dependencies(session: session), executionMode: .preview)
+
+        let staleRefresh = Task { await model.refreshSnapshot() }
+        var snapshotCalls = 0
+        for _ in 0..<100 {
+            snapshotCalls = await session.snapshotCallCount()
+            if snapshotCalls == 1 { break }
+            await Task.yield()
+        }
+        XCTAssertEqual(snapshotCalls, 1)
+
+        await session.setSnapshot(SessionSnapshot(phase: .paused, generation: 2, isPreviewOnly: true))
+        await model.refreshSnapshot()
+        XCTAssertEqual(model.state.session.phase, .paused)
+
+        await gate.open()
+        await staleRefresh.value
+
+        XCTAssertEqual(model.state.session.phase, .paused)
+    }
+
     func testForegroundReadsSnapshotWithoutAutoResume() async {
         let session = FakeSession()
         await session.setSnapshot(SessionSnapshot(phase: .paused, generation: 4, isPreviewOnly: true))

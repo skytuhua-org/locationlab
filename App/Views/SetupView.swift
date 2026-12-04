@@ -7,9 +7,11 @@ struct SetupView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            modeSelector
+                .padding(.horizontal)
+                .padding(.top, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    modeSelector
                     if let error = model.state.errorMessage {
                         Text(error)
                             .font(.footnote)

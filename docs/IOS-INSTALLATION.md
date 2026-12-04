@@ -35,6 +35,26 @@ SIMULATOR_ID=<simulator-UUID> Scripts/test-ios.sh
 
 All automated builds are unsigned simulator builds; they are not an IPA or an App Store archive. The generated project and local signing changes are ignored by Git. Do not run the old publish script on this repository.
 
+For release evidence, first record the exact toolchain and validate the release helpers:
+
+```sh
+Scripts/validate-release-scripts.sh
+Scripts/toolchain-report.sh
+```
+
+`Scripts/test.sh` and `Scripts/test-ios.sh` fail if their logs do not prove a nonzero XCTest count. `Scripts/test-ios-ci.sh` creates a temporary dedicated iPhone simulator unless the operator explicitly supplies `SIMULATOR_ID`. Build products use `.build/xcode` by default so the generated app bundles can be inspected consistently:
+
+```sh
+python3 Scripts/inspect_ios_artifact.py \
+  .build/xcode/Build/Products/Release-iphonesimulator/LocationLab.app \
+  --project-file project.yml --target LocationLab
+python3 Scripts/inspect_ios_artifact.py \
+  .build/xcode/Build/Products/Release-iphonesimulator/LocationObserver.app \
+  --project-file project.yml --target LocationObserver
+```
+
+The inspection reports bundle identifiers, version/build, deployment target, platforms, device family, architectures, signing state, entitlement output and privacy manifests. It does not certify signing, physical-device behavior or distribution eligibility. See [release engineering](RELEASE-ENGINEERING.md) before any signed archive or distribution decision.
+
 ## 2. Install a development-signed preview
 
 This validates ordinary installation, not real simulation.

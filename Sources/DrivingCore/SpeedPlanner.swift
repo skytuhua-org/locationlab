@@ -61,7 +61,7 @@ enum SpeedPlanner {
         let softTargets = nodeTargets(grid: grid, route: route, geometry: geometry, edgeReferences: references.speeds, profile: profile)
         var hardFeasible = hardCaps(grid: grid, route: route, geometry: geometry, profile: profile, forceStartZero: false)
         propagateBackward(&hardFeasible, grid: grid, braking: profile.brakingMPS2)
-        guard anchorSpeed <= hardFeasible[0] + 1e-8 else { throw DrivingError.infeasibleAnchor }
+        guard anchorSpeed <= hardFeasible[0] || anchorSpeed * anchorSpeed - hardFeasible[0] * hardFeasible[0] <= 1e-8 else { throw DrivingError.infeasibleAnchor }
 
         var softEnvelope = zip(softTargets, hardFeasible).map { min($0, $1) }
         propagateBackward(&softEnvelope, grid: grid, braking: profile.brakingMPS2)
@@ -78,7 +78,7 @@ enum SpeedPlanner {
             var speed = min(desired, accelerationLimit)
             if speed < brakingFloor { speed = brakingFloor }
             if speed > hardFeasible[index] {
-                if speed - hardFeasible[index] <= 1e-8 {
+                if speed * speed - hardFeasible[index] * hardFeasible[index] <= 1e-8 {
                     speed = hardFeasible[index]
                 } else {
                     throw DrivingError.infeasibleAnchor
@@ -291,8 +291,8 @@ enum SpeedPlanner {
             guard ds > distanceTolerance else { continue }
             let v0 = speeds[index - 1]
             let v1 = speeds[index]
-            guard v1 * v1 - v0 * v0 <= 2 * profile.accelerationMPS2 * ds + 0.001,
-                  v0 * v0 - v1 * v1 <= 2 * profile.brakingMPS2 * ds + 0.001 else {
+            guard v1 * v1 - v0 * v0 <= 2 * profile.accelerationMPS2 * ds + 1e-8,
+                  v0 * v0 - v1 * v1 <= 2 * profile.brakingMPS2 * ds + 1e-8 else {
                 throw DrivingError.infeasibleProfile
             }
         }

@@ -26,7 +26,8 @@ public protocol DeveloperTransport: Sendable {
 }
 
 /// Bounded device-service adapter. It never fabricates acknowledgements and quarantines
-/// a channel after any uncertain timeout instead of reusing it behind an in-flight operation.
+/// a channel after an uncertain timeout or close during an in-flight operation instead of
+/// reusing it behind work whose service-side effect is unknown.
 public actor DeviceServiceBackend: LocationBackend, BackendHealthReporting {
     private let transport: any DeveloperTransport
     private let clock: any MonotonicClock
@@ -113,6 +114,7 @@ public actor DeviceServiceBackend: LocationBackend, BackendHealthReporting {
 
     public func disconnect() async {
         guard !closed, !closing else { return }
+        if operationInProgress { quarantined = true }
         closing = true
         closeEpoch &+= 1
         closed = true

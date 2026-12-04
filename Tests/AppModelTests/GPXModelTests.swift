@@ -1,5 +1,6 @@
 import XCTest
 import LocationContracts
+import ReplayCore
 @testable import AppModel
 
 @MainActor
@@ -194,53 +195,103 @@ final class GPXModelTests: XCTestCase {
         XCTAssertNil(model.state.errorMessage)
     }
 
-    func testLongUntimedImportOffersGeneratedMode() async {
-        let points = (0..<200).map { index in
-            GPXPoint(coordinate: fixtureCoordinate(37 + Double(index) * 0.00001, -122), timestamp: nil)
-        }
-        let track = GPXTrack(name: "Long untimed", kind: .track, segments: [GPXSegment(points: points)])
-        let document = GPXDocument(
-            tracks: [track],
-            waypoints: [],
-            diagnostics: [ImportDiagnostic(code: .missingTimestamp, trackIndex: 0, segmentIndex: 0, pointIndex: 0)],
-            originalSHA256: String(repeating: "a", count: 64)
-        )
-        let importer = FakeImporter(result: .success(document))
-        let replay = FakeReplayCompiler()
-        replay.setConstantResult(.success(fixtureTimeline(source: .generatedGPX)))
-        let model = makeModel(importer: importer, replay: replay)
-
-        await model.importGPX(Data("long untimed".utf8))
-        model.selectTrack(index: 0)
-
-        XCTAssertTrue(model.state.canUseGeneratedTiming)
-        await model.compileGPX(mode: .constantSpeed(metersPerSecond: 4), gapPolicy: .pauseAtBoundary)
-        XCTAssertEqual(model.state.compiledGPXTimeline?.source, .generatedGPX)
-    }
-
-    func testDraftChangeInvalidatesCompiledTimeline() async {
+    func testParentCancellationDoesNotPublishCompiledGPX() async {
         let importer = FakeImporter(result: .success(fixtureDocument()))
         let replay = FakeReplayCompiler()
-        let staleTimeline = fixtureTimeline(source: .recordedGPX, duration: 20)
-        let replacementTimeline = fixtureTimeline(source: .generatedGPX, duration: 30)
-        replay.setRecordedResult(.success(staleTimeline))
-        replay.setConstantResult(.success(replacementTimeline))
-        let recordedGate = BlockingGate()
-        replay.setRecordedGate(recordedGate)
+        let gate = BlockingGate()
+        replay.setGate(gate)
+        replay.setRecordedResult(.success(fixtureTimeline(source: .recordedGPX)))
         let model = makeModel(importer: importer, replay: replay)
         await model.importGPX(Data("gpx".utf8))
         model.selectTrack(index: 0)
 
-        let staleCompile = Task { await model.compileGPX(mode: .recorded, gapPolicy: .pauseAtBoundary) }
+        let task = Task { await model.compileGPX(mode: .recorded, gapPolicy: .pauseAtBoundary) }
         for _ in 0..<100 where replay.recordedCalls().isEmpty { await Task.yield() }
         XCTAssertEqual(replay.recordedCalls().count, 1)
 
-        await model.compileGPX(mode: .constantSpeed(metersPerSecond: 5), gapPolicy: .pauseAtBoundary)
-        recordedGate.open()
-        await staleCompile.value
+        task.cancel()
+        gate.open()
+        await task.value
 
-        XCTAssertEqual(model.state.compiledGPXTimeline, replacementTimeline)
-        XCTAssertNotEqual(model.state.compiledGPXTimeline, staleTimeline)
+        XCTAssertNil(model.state.compiledGPXTimeline)
+        XCTAssertFalse(model.state.isCompilingGPX)
+    }
+
+    func testDraftChangeInvalidatesCompiledTimeline() async {
+        let importer = FakeImporter(result: .success(fixtureDocument(trackCount: 2)))
+        let replay = FakeReplayCompiler()
+        let gate = BlockingGate()
+        replay.setGate(gate)
+        replay.setRecordedResult(.success(fixtureTimeline(source: .recordedGPX)))
+        let model = makeModel(importer: importer, replay: replay)
+        await model.importGPX(Data("gpx".utf8))
+        model.selectTrack(index: 0)
+
+        let compileTask = Task { await model.compileGPX(mode: .recorded, gapPolicy: .pauseAtBoundary) }
+        for _ in 0..<100 where replay.recordedCalls().isEmpty { await Task.yield() }
+        XCTAssertEqual(replay.recordedCalls().count, 1)
+
+        model.selectTrack(index: 1)
+        gate.open()
+        await compileTask.value
+
+        XCTAssertNil(model.state.compiledGPXTimeline)
+        XCTAssertFalse(model.state.isCompilingGPX)
+    }
+
+    func testLongUntimedImportOffersGeneratedMode() async {
+        let pointCount = 1_200
+        let points = (0..<pointCount).map { index in
+            "<trkpt lat=\"\(37.0 + Double(index) * 0.000001)\" lon=\"-122\"/>"
+        }.joined(separator: "\n")
+        let data = Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Long untimed</name><trkseg>
+        \(points)
+        </trkseg></trk></gpx>
+        """.utf8)
+        let session = FakeSession()
+        let model = LocationLabModel(
+            dependencies: AppDependencies(
+                importer: GPXImporter(),
+                replay: RecordedTrackCompiler(),
+                driving: FakeDrivingCompiler(),
+                routing: FakeRoutingProvider(),
+                session: session
+            ),
+            executionMode: .preview,
+            mode: .gpx
+        )
+
+        await model.importGPX(data)
+        XCTAssertEqual(model.state.gpxDocument?.tracks.count, 1)
+        XCTAssertTrue(model.state.canUseGeneratedTiming)
+
+        await model.compileGPX(mode: .recorded, gapPolicy: .pauseAtBoundary)
+        XCTAssertTrue(model.state.canUseGeneratedTiming)
+        XCTAssertNil(model.state.compiledGPXTimeline)
+
+        await model.compileGPX(mode: .constantSpeed(metersPerSecond: 4), gapPolicy: .pauseAtBoundary)
+        XCTAssertEqual(model.state.compiledGPXTimeline?.source, .generatedGPX)
+        XCTAssertEqual(model.state.compiledGPXTimeline?.legs.first?.knots.count, pointCount)
+    }
+
+    func testParentCancellationDoesNotPublishImport() async {
+        let importer = FakeImporter(result: .success(fixtureDocument(trackCount: 2)))
+        let gate = BlockingGate()
+        importer.setGate(gate)
+        let model = makeModel(importer: importer)
+
+        let task = Task { await model.importGPX(Data("cancelled".utf8)) }
+        for _ in 0..<100 where importer.parseCount() == 0 { await Task.yield() }
+        XCTAssertEqual(importer.parseCount(), 1)
+
+        task.cancel()
+        gate.open()
+        await task.value
+
+        XCTAssertNil(model.state.gpxDocument)
+        XCTAssertFalse(model.state.isImportingGPX)
     }
 
     func testInvalidSpeedRejected() async {

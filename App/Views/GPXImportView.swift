@@ -3,6 +3,68 @@ import UniformTypeIdentifiers
 import LocationContracts
 import AppModel
 
+
+private struct GPXTrackReviewMap: View {
+    let track: GPXTrack
+    let trackIdentity: String
+
+    @State private var segments: [[Coordinate]] = []
+    @State private var simplified = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !segments.isEmpty {
+                MapScreen(
+                    selectedCoordinate: nil,
+                    secondaryCoordinate: nil,
+                    routeCoordinates: [],
+                    gpxSegments: segments,
+                    allowsSelection: false,
+                    accessibilityID: "gpx-review-map"
+                ) { _ in }
+            }
+            if simplified {
+                Text("Large track map preview is simplified; replay compilation still uses the complete local data.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .task(id: trackIdentity) {
+            segments = []
+            simplified = false
+            let worker = Task.detached(priority: .userInitiated) { () throws -> [[Coordinate]] in
+                var loaded: [[Coordinate]] = []
+                loaded.reserveCapacity(track.segments.count)
+                for segment in track.segments {
+                    try Task.checkCancellation()
+                    var coordinates: [Coordinate] = []
+                    coordinates.reserveCapacity(segment.points.count)
+                    for point in segment.points {
+                        try Task.checkCancellation()
+                        coordinates.append(point.coordinate)
+                    }
+                    loaded.append(coordinates)
+                }
+                return loaded
+            }
+            let loaded: [[Coordinate]]
+            do {
+                loaded = try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            segments = loaded
+            simplified = loaded.count > MapDisplayLimits.maximumRenderedGPXSegments ||
+                loaded.reduce(0) { $0 + $1.count } > MapDisplayLimits.maximumRenderedGPXPoints
+        }
+    }
+}
+
 struct GPXImportView: View {
     let model: LocationLabModel
 
@@ -72,6 +134,14 @@ struct GPXImportView: View {
                         .accessibilityIdentifier(index == 0 ? "track-picker" : "track-picker-\(index)")
                     }
 
+                    if let selectedIndex = model.state.selectedGPXTrackIndex,
+                       document.tracks.indices.contains(selectedIndex) {
+                        GPXTrackReviewMap(
+                            track: document.tracks[selectedIndex],
+                            trackIdentity: "\(document.originalSHA256)-\(selectedIndex)"
+                        )
+                    }
+
                     if !document.waypoints.isEmpty {
                         Text("Waypoints are hold locations only.")
                             .font(.footnote)
@@ -116,7 +186,7 @@ struct GPXImportView: View {
                             Task { await model.compileGPX(mode: .constantSpeed(metersPerSecond: speed), gapPolicy: .pauseAtBoundary) }
                         }
                         .buttonStyle(.bordered)
-                        .disabled(model.state.selectedGPXTrackIndex == nil || model.state.isCompilingGPX)
+                        .disabled(model.state.selectedGPXTrackIndex == nil || model.state.isCompilingGPX || Double(constantSpeedText) == nil)
                         .accessibilityIdentifier("compile-generated-gpx")
                     }
                 }
@@ -134,7 +204,7 @@ struct GPXImportView: View {
                             Task { await model.startGPX(playbackRate: rate) }
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(!model.state.canRequestNewSession)
+                        .disabled(!model.state.canRequestNewSession || Double(playbackRateText) == nil)
                         .accessibilityIdentifier("start-replay")
                     }
                 }

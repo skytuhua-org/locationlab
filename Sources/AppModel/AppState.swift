@@ -180,6 +180,12 @@ public struct AppState: Equatable, Sendable {
         return false
     }
 
+    public var canStopOrRecoverSession: Bool {
+        let backendMayBeActive = session.phase != .idle && session.phase != .stopped
+        let operationInFlight = isStarting || isImportingGPX || isCompilingGPX || isCalculatingRoute || isCompilingRoute
+        return activeSessionKind != .none || backendMayBeActive || operationInFlight || recoveryRestoreRequired || hasUnresolvedUnknownStop
+    }
+
     public var canRequestNewSession: Bool {
         let validationDenied = if case .deviceValidation(let consented) = executionMode { !consented } else { false }
         let realExecution = switch executionMode {

@@ -69,6 +69,15 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Running"].waitForExistence(timeout: 5))
     }
 
+    func testNilRecordedSpeedIsNotDisplayedAsMovingOrZero() {
+        let app = launchApp()
+        startSyntheticReplay(app)
+
+        XCTAssertTrue(app.staticTexts["Running"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Modeled speed: unavailable"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Modeled speed: 0.0 m/s"].exists)
+    }
+
     func testBoundaryConfirmation() {
         let app = launchApp(extraArguments: ["-uitest-fast-gpx"])
         startSyntheticReplay(app)
@@ -83,6 +92,7 @@ final class LocationLabUITests: XCTestCase {
         app.buttons["mode-gpx"].tap()
         XCTAssertTrue(app.buttons["load-synthetic-gpx"].waitForExistence(timeout: 5))
         app.buttons["load-synthetic-gpx"].tap()
+        XCTAssertTrue(app.otherElements["gpx-review-map"].waitForExistence(timeout: 5))
         let compile = app.buttons["compile-recorded-gpx"]
         XCTAssertTrue(compile.waitForExistence(timeout: 5))
         compile.tap()
@@ -148,6 +158,45 @@ final class LocationLabUITests: XCTestCase {
         typeText("Synthetic test place", into: input)
         XCTAssertTrue(submit.isEnabled)
         XCTAssertTrue(app.staticTexts["preview-label"].exists)
+    }
+
+    func testStopPreviewDisabledAfterAcknowledgedPreviewStop() {
+        let app = launchApp(extraArguments: ["-uitest-prefill-hold"])
+
+        app.buttons["start-hold"].tap()
+        XCTAssertTrue(app.staticTexts["Holding"].waitForExistence(timeout: 5))
+        app.buttons["stop-session"].tap()
+        XCTAssertTrue(app.staticTexts["Stopped"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["stop-session"].exists)
+        XCTAssertFalse(app.buttons["stop-session"].isEnabled)
+    }
+
+    func testModeSelectorRemainsHittableAfterScrolling() {
+        let app = launchApp(extraArguments: ["-uitest-prefill-hold"])
+
+        app.buttons["start-hold"].tap()
+        XCTAssertTrue(app.staticTexts["Holding"].waitForExistence(timeout: 5))
+        app.buttons["stop-session"].tap()
+        XCTAssertTrue(app.staticTexts["Stopped"].waitForExistence(timeout: 5))
+        app.buttons["mode-drive"].tap()
+        app.swipeUp()
+        XCTAssertTrue(app.buttons["mode-gpx"].isHittable)
+    }
+
+
+    func testGPXInvalidNumericInputDisablesActions() {
+        let app = launchApp()
+
+        app.buttons["mode-gpx"].tap()
+        app.buttons["load-synthetic-gpx"].tap()
+        app.buttons["compile-recorded-gpx"].tap()
+        let start = app.buttons["start-replay"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+
+        typeText("abc", into: app.textFields["generated-speed-input"])
+        XCTAssertFalse(app.buttons["compile-generated-gpx"].isEnabled)
+        typeText("abc", into: app.textFields["playback-rate-input"])
+        XCTAssertFalse(start.isEnabled)
     }
 
     func testAccessibilityIdentifiers() {

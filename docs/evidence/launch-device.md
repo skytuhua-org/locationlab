@@ -1,0 +1,71 @@
+# Launch A device validation evidence
+
+Status date: December 4, 2026 UTC. Issue: #10. This is an A1 feasibility record only. No physical device write was attempted, no pairing credential was used, no native dependency is integrated, and no device is supported yet.
+
+## A1 feasibility review
+
+Candidate low-level library reviewed from public source: `jkcoxson/idevice` at revision `49e95846aede47a819177fcd51fcfbf92f1087a1`.
+
+Facts verified by reading that exact source revision:
+
+- License: MIT, copyright Jackson Coxson, in `LICENSE.txt`. The license text must be included if the library is distributed.
+- Location service: `idevice/src/services/dvt/location_simulation.rs` opens `com.apple.instruments.server.services.LocationSimulation`, sends `simulateLocationWithLatitude:longitude:`, and implements `stopLocationSimulation`.
+- The service client exposes latitude/longitude only. It does not expose speed, course, altitude, horizontal accuracy or vertical accuracy injection. LocationLab may model those values internally but must not claim they are written to Core Location fields.
+- The upstream documentation states that a connection must be maintained to keep location simulated.
+- The FFI layer exposes opaque handles and synchronous `run_sync` calls for `location_simulation_new`, `set`, `clear`, and `free`; it has no explicit per-call cancellation token or completion-generation API.
+- Remote-server internals have close/closed-notification handling and abort the reader task when the client is dropped, but the exact cancellation behavior of an in-flight blocking FFI `set`/`clear` call is not established by this review.
+- The source tree does not contain a ready-made `IDevice.xcframework`; its `justfile` creates one from Rust static libraries using Apple targets. Build provenance, reproducibility, exact Rust transitive dependencies, binary hashes and notice inventory are therefore not yet established.
+- StikDebug at `63713ea2100660dc7066ee0e8d962858026f97aa` is an AGPL-licensed architectural reference for pairing-file handling and persistent location-service handles. No StikDebug source was copied. Its use of background audio/location modes is incompatible with LocationLab's no-hidden-background-workaround constraint and is not a design input.
+
+## Interface and activation decision
+
+Conditional interface choice: a narrow LocationLab-owned adapter around the pinned idevice FFI is the only currently plausible candidate, behind existing `DeveloperTransport`, with PreviewBackend retained as default and UnavailableBackend retained whenever pairing, consent, entitlement, signing or device evidence is absent.
+
+Decision: **A2 implementation remains blocked for release activation.** The following exact prerequisites are still missing:
+
+1. Authorized physical device model and exact iOS build.
+2. Signing method and development environment for that device.
+3. Documented entitlement/network-extension requirement, if any, for the chosen tunnel transport.
+4. Maintainer-approved reproducible Rust/Xcode build plan, pinned source artifact, transitive license/notice inventory, and binary provenance.
+5. An adapter design proving bounded cancellation, close-during-write, redacted errors, one in-flight operation, and no acknowledgement without a genuine service response.
+6. User-supplied pairing material at runtime only; no credential or UDID in Git.
+
+Until those prerequisites exist, no native transport may be enabled in ordinary Release, and no compatibility matrix row may be marked supported. Compilation alone is not activation evidence.
+
+## Compile and ABI validation actually performed
+
+In a disposable upstream checkout at the reviewed revision, using macOS 26.6 arm64, Xcode 26.6 (17F113), and rustc 1.99.0, the following feature set was checked and built without modifying upstream source:
+
+```sh
+cargo check -p idevice-ffi --target aarch64-apple-ios \
+  --no-default-features --features 'dvt,location_simulation,rsd,remote_pairing,tunnel_tcp_stack,rustcrypto'
+cargo check -p idevice-ffi --target aarch64-apple-ios-sim \
+  --no-default-features --features 'dvt,location_simulation,rsd,remote_pairing,tunnel_tcp_stack,rustcrypto'
+cargo build -p idevice-ffi --release --target aarch64-apple-ios \
+  --no-default-features --features 'dvt,location_simulation,rsd,remote_pairing,tunnel_tcp_stack,rustcrypto'
+cargo build -p idevice-ffi --release --target aarch64-apple-ios-sim \
+  --no-default-features --features 'dvt,location_simulation,rsd,remote_pairing,tunnel_tcp_stack,rustcrypto'
+```
+
+Results: both `cargo check` commands passed. Both release builds passed and produced arm64 `libidevice_ffi.a` artifacts of approximately 81 MB before linker dead-stripping. Both release builds also emitted a local rustup warning that `rust-objcopy` could not load `libLLVM.dylib` while still exiting zero; a reproducible integration build must eliminate or explicitly account for that toolchain warning. No XCFramework, linked app, signed binary, device connection, pairing, service acknowledgement or physical observation was produced.
+
+Cargo metadata for the reviewed feature set reported 227 reachable normal dependency packages including the root crate. Most licenses are MIT/Apache-2.0-compatible or otherwise permissive. Notable review items are the root `idevice-ffi` crate's missing license metadata despite the repository-level MIT license, one MPL-2.0 build-time-only `cbindgen` package in the full metadata graph, and `r-efi` license expressions that include an LGPL alternative alongside MIT/Apache options. This is a mechanical metadata review, not legal approval.
+
+Additional source inspection after the first evidence commit found that the DVT location client reads one reply for set/clear but discards its contents. An integration must therefore validate reply semantics before reporting `serviceAcknowledged`; transport completion alone is not a genuine acknowledgement. The public FFI also blocks calling threads through `run_sync`/`run_sync_local` and has no per-operation cancellation or location-write deadline, so it cannot satisfy the LocationLab bounded-operation contract without a reviewed shim or upstream change.
+
+## Offline adapter hardening in this continuation
+
+No native dependency was integrated. The existing `DeviceServiceBackend` adapter was hardened so that closing the transport while prepare or a coordinate write is in flight quarantines that backend; the service-side effect of the interrupted operation is unknown, so reuse could otherwise hide a stale write. New synthetic tests cover close-during-prepare and close-during-write behavior. These tests validate adapter failure semantics only and are not native transport evidence.
+
+## Validation performed for this record
+
+- Baseline `Scripts/test.sh` on accepted main `c58dae77e0aa08d87335b71542c982c43d4ba50b`: PASS, 301 tests, 0 failures.
+- Red check before hardening: `swift test --filter DeviceServiceBackendTests` executed 13 tests with the two intended failures in `testCloseDuringPrepareQuarantinesChannel` and `testCloseDuringWriteQuarantinesChannel`.
+- Green targeted check after hardening: `swift test --filter DeviceServiceBackendTests` PASS, 13 tests, 0 failures.
+- Post-change `swift test --filter DeviceRuntimeTests`: PASS, 72 tests, 0 failures.
+- Post-change `Scripts/test.sh`: PASS, 303 tests, 0 failures.
+- Ten consecutive `swift test --filter DeviceServiceBackendTests` runs: PASS, 10/10 runs, 0 failures.
+- Unsigned Debug simulator build: PASS, `BUILD SUCCEEDED`, unsigned/adhoc artifact inspection passed. Unsigned Release simulator build: PASS, `BUILD SUCCEEDED`, unsigned/adhoc artifact inspection passed. Integrated simulator UI/hosted tests: PASS, 26 tests, 0 failures.
+- Physical/device/provider validation: NOT RUN — no authorized physical device, pairing credential, signing identity or approved native build exists in this environment.
+
+The exact final commit SHA and CI links belong in the pull request because a commit cannot portably contain its own hash.

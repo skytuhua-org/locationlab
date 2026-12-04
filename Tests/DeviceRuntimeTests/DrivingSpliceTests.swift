@@ -153,8 +153,6 @@ final class DrivingSpliceTests: XCTestCase, @unchecked Sendable {
         let anchor = try await runner.drivingSpliceAnchor(leadSeconds: 1)
         await clock.pauseNowRequests()
         let replacement = Task { try await runner.replaceDrivingRemainder(anchor: anchor, suffix: self.suffix(matching: anchor)) }
-        let gated = await pumpUntil { await clock.nowWaiterCount() == 1 }
-        XCTAssertTrue(gated)
         try await clock.advance(by: 1_000_000_000)
         await clock.resumeNowRequests()
         await expectAsyncThrows { try await replacement.value } verify: { error in

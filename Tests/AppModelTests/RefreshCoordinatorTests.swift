@@ -96,6 +96,34 @@ final class RefreshCoordinatorTests: XCTestCase {
         await assertRequestCount(2, routing: routing)
     }
 
+    func testMissedRefreshSlotsRemainOnAbsoluteSchedule() async {
+        let (_, routing, _, clock, coordinator, route, request) = await makeRunningFixture()
+        let gate = AsyncGate()
+        await routing.setGate(gate)
+        await routing.pushResponse(.success(route))
+        await routing.pushResponse(.success(route))
+        start(coordinator, route: route, request: request)
+        await settle()
+
+        await clock.advance(by: 120)
+        await settle()
+        await assertRequestCount(1, routing: routing)
+
+        await clock.advance(by: 230)
+        await gate.open()
+        await settle()
+
+        await clock.advance(by: 9)
+        await settle()
+        await assertRequestCount(1, routing: routing)
+        await clock.advance(by: 1)
+        await settle()
+        await assertRequestCount(2, routing: routing)
+        await clock.advance(by: 110)
+        await settle()
+        await assertRequestCount(2, routing: routing)
+    }
+
     func testChangedGeometryRetainsOldTimeline() async {
         let (session, routing, _, clock, coordinator, route, request) = await makeRunningFixture()
         let changed = fixtureRoutePlan(version: "v2", vertices: [fixtureCoordinate(1, 1), fixtureCoordinate(2, 2)])

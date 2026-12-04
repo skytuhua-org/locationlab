@@ -39,15 +39,17 @@ public struct URLSessionHTTPClient: HTTPClient {
             guard request.url?.scheme == "https" else { throw DrivingError.invalidRequest }
             try Task.checkCancellation()
             let (bytes, response) = try await session.bytes(for: request)
-            guard let http = response as? HTTPURLResponse else { throw DrivingError.transportFailure }
-            var data = Data()
-            data.reserveCapacity(min(maximumResponseBytes, 1024 * 1024))
-            for try await byte in bytes {
-                if data.count >= maximumResponseBytes { throw DrivingError.responseLimitExceeded }
-                data.append(byte)
-                try Task.checkCancellation()
+            guard let http = response as? HTTPURLResponse else {
+                bytes.task.cancel()
+                throw DrivingError.transportFailure
             }
-            return HTTPResponse(statusCode: http.statusCode, data: data)
+            do {
+                let data = try await collectBoundedBytes(bytes, maximumResponseBytes: maximumResponseBytes)
+                return HTTPResponse(statusCode: http.statusCode, data: data)
+            } catch {
+                bytes.task.cancel()
+                throw error
+            }
         } catch let error as DrivingError {
             throw error
         } catch is CancellationError {
@@ -63,9 +65,25 @@ public struct URLSessionHTTPClient: HTTPClient {
     }
 }
 
+/// Accumulates an asynchronous byte stream only until the configured response cap.
+/// Throwing at cap+1 abandons the stream before the remainder is consumed.
+func collectBoundedBytes<Bytes: AsyncSequence>(
+    _ bytes: Bytes,
+    maximumResponseBytes: Int
+) async throws -> Data where Bytes.Element == UInt8 {
+    var data = Data()
+    data.reserveCapacity(min(maximumResponseBytes, 1024 * 1024))
+    for try await byte in bytes {
+        if data.count >= maximumResponseBytes { throw DrivingError.responseLimitExceeded }
+        data.append(byte)
+        try Task.checkCancellation()
+    }
+    return data
+}
+
 /// Immutable delegate; unchecked Sendable is scoped to Foundation's delegate callback
 /// requirements and no mutable state exists.
-private final class NoRedirectDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
+final class NoRedirectDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,

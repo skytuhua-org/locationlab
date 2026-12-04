@@ -11,6 +11,7 @@ public final class LocationLabModel {
 
     @ObservationIgnored private let dependencies: AppDependencies
     @ObservationIgnored private var sessionEpoch: UInt64 = 0
+    @ObservationIgnored private var snapshotRefreshEpoch: UInt64 = 0
     @ObservationIgnored private var draftEpoch: UInt64 = 0
     @ObservationIgnored private var nextOperationID: UInt64 = 0
     @ObservationIgnored private var activeHoldOperationID: UInt64?
@@ -148,8 +149,13 @@ public final class LocationLabModel {
         importWorker = worker
 
         do {
-            let document = try await worker.value
+            let document = try await withTaskCancellationHandler {
+                try await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
             guard epoch == draftEpoch else { return }
+            try Task.checkCancellation()
             state.gpxDocument = document
             state.selectedGPXTrackIndex = document.tracks.count == 1 ? 0 : nil
             state.compiledGPXTimeline = nil
@@ -235,8 +241,13 @@ public final class LocationLabModel {
         compileWorker = worker
 
         do {
-            let timeline = try await worker.value
+            let timeline = try await withTaskCancellationHandler {
+                try await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
             guard epoch == draftEpoch else { return }
+            try Task.checkCancellation()
             state.compiledGPXTimeline = timeline
             state.canUseGeneratedTiming = missingTimestamp
         } catch {
@@ -367,8 +378,13 @@ public final class LocationLabModel {
         routeProviderWorker = providerWorker
 
         do {
-            let plan = try await providerWorker.value
+            let plan = try await withTaskCancellationHandler {
+                try await providerWorker.value
+            } onCancel: {
+                providerWorker.cancel()
+            }
             guard epoch == routeEpoch, activeRouteOperationID == operationID else { return }
+            try Task.checkCancellation()
             guard plan.policy.simulationAuthorized else { throw ContractError.notAuthorized }
             guard plan.vertices.count >= 2, !plan.geometryVersion.isEmpty else { throw ContractError.invalidResponse }
 
@@ -382,8 +398,13 @@ public final class LocationLabModel {
                 return result
             }
             routeCompileWorker = compileWorker
-            let result = try await compileWorker.value
+            let result = try await withTaskCancellationHandler {
+                try await compileWorker.value
+            } onCancel: {
+                compileWorker.cancel()
+            }
             guard epoch == routeEpoch, activeRouteOperationID == operationID else { return }
+            try Task.checkCancellation()
             guard result.timeline.source == .generatedDriving else { throw ContractError.invalidResponse }
 
             state.routePlan = plan
@@ -533,9 +554,7 @@ public final class LocationLabModel {
 
     public func stop() async {
         guard !state.isStopping else { return }
-        let backendMayBeActive = state.session.phase != .idle && state.session.phase != .stopped
-        let operationInFlight = state.isStarting || state.isImportingGPX || state.isCompilingGPX || state.isCalculatingRoute || state.isCompilingRoute
-        guard state.activeSessionKind != .none || backendMayBeActive || operationInFlight || state.recoveryRestoreRequired || state.hasUnresolvedUnknownStop else { return }
+        guard state.canStopOrRecoverSession else { return }
         sessionEpoch &+= 1
         let epoch = sessionEpoch
         draftEpoch &+= 1
@@ -566,9 +585,11 @@ public final class LocationLabModel {
     }
 
     public func refreshSnapshot() async {
+        snapshotRefreshEpoch &+= 1
+        let refreshEpoch = snapshotRefreshEpoch
         let epoch = sessionEpoch
         let snapshot = await dependencies.session.snapshot()
-        guard epoch == sessionEpoch else { return }
+        guard refreshEpoch == snapshotRefreshEpoch, epoch == sessionEpoch else { return }
         state.session = snapshot
         if isRealDeviceExecution, (snapshot.phase == .unknown || snapshot.stopOutcome == .unknown) {
             state.recoveryRestoreRequired = true

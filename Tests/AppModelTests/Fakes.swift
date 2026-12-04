@@ -81,6 +81,8 @@ actor FakeSession: SessionControlling {
     private var stopOutcomeValue: StopOutcome = .previewStopped
     private var holdGate: AsyncGate?
     private var startGate: AsyncGate?
+    private var snapshotGate: AsyncGate?
+    private var snapshotCalls = 0
     private var nextAnchor: DrivingSpliceAnchor?
 
     func setSnapshot(_ snapshot: SessionSnapshot) { snapshotValue = snapshot }
@@ -91,6 +93,8 @@ actor FakeSession: SessionControlling {
     func setStopOutcome(_ outcome: StopOutcome) { stopOutcomeValue = outcome }
     func setHoldGate(_ gate: AsyncGate?) { holdGate = gate }
     func setStartGate(_ gate: AsyncGate?) { startGate = gate }
+    func setSnapshotGate(_ gate: AsyncGate?) { snapshotGate = gate }
+    func snapshotCallCount() -> Int { snapshotCalls }
     func setAnchor(_ anchor: DrivingSpliceAnchor) { nextAnchor = anchor }
     func pushAnchorError(_ error: Error) { anchorErrors.append(error) }
     func pushReplacementError(_ error: Error) { replacementErrors.append(error) }
@@ -103,7 +107,14 @@ actor FakeSession: SessionControlling {
     func recordedStarts() -> [(timeline: Timeline, rate: Double)] { starts }
     func recordedReplacements() -> [(anchor: DrivingSpliceAnchor, suffix: TimelineLeg)] { replacements }
 
-    func snapshot() async -> SessionSnapshot { snapshotValue }
+    func snapshot() async -> SessionSnapshot {
+        snapshotCalls += 1
+        let value = snapshotValue
+        let gate = snapshotGate
+        snapshotGate = nil
+        if let gate { await gate.wait() }
+        return value
+    }
 
     func hold(_ coordinate: Coordinate) async throws {
         holdCoordinates.append(coordinate)
@@ -210,22 +221,20 @@ final class FakeReplayCompiler: RecordedTrackCompiling, @unchecked Sendable {
         var constantResult: Result<Timeline, Error> = .failure(TestFixtureError.noResponse)
         var recordedCalls: [(track: GPXTrack, gapPolicy: GapPolicy)] = []
         var constantCalls: [(track: GPXTrack, speed: Double, gapPolicy: GapPolicy)] = []
-        var recordedGate: BlockingGate?
-        var constantGate: BlockingGate?
+        var gate: BlockingGate?
     }
     private let state = LockedBox(State())
 
     func setRecordedResult(_ result: Result<Timeline, Error>) { state.withValue { $0.recordedResult = result } }
     func setConstantResult(_ result: Result<Timeline, Error>) { state.withValue { $0.constantResult = result } }
-    func setRecordedGate(_ gate: BlockingGate?) { state.withValue { $0.recordedGate = gate } }
-    func setConstantGate(_ gate: BlockingGate?) { state.withValue { $0.constantGate = gate } }
+    func setGate(_ gate: BlockingGate?) { state.withValue { $0.gate = gate } }
     func recordedCalls() -> [(track: GPXTrack, gapPolicy: GapPolicy)] { state.withValue { $0.recordedCalls } }
     func constantCalls() -> [(track: GPXTrack, speed: Double, gapPolicy: GapPolicy)] { state.withValue { $0.constantCalls } }
 
     func compile(_ track: GPXTrack, gapPolicy: GapPolicy) throws -> Timeline {
         let (result, gate) = state.withValue { state -> (Result<Timeline, Error>, BlockingGate?) in
             state.recordedCalls.append((track, gapPolicy))
-            return (state.recordedResult, state.recordedGate)
+            return (state.recordedResult, state.gate)
         }
         gate?.wait()
         return try result.get()
@@ -234,7 +243,7 @@ final class FakeReplayCompiler: RecordedTrackCompiling, @unchecked Sendable {
     func compileConstantSpeed(_ track: GPXTrack, metersPerSecond: Double, gapPolicy: GapPolicy) throws -> Timeline {
         let (result, gate) = state.withValue { state -> (Result<Timeline, Error>, BlockingGate?) in
             state.constantCalls.append((track, metersPerSecond, gapPolicy))
-            return (state.constantResult, state.constantGate)
+            return (state.constantResult, state.gate)
         }
         gate?.wait()
         return try result.get()
