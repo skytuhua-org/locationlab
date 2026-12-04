@@ -17,6 +17,7 @@ use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::time::{Duration, timeout};
 
 const LOCATION_SERVICE: &str = "com.apple.instruments.server.services.LocationSimulation";
 const SET_METHOD: &str = "simulateLocationWithLatitude:longitude:";
@@ -155,8 +156,41 @@ async fn pair_host(output_path: &str) -> HelperResult<()> {
     Ok(())
 }
 
-async fn serve_remote_pairing(device_ip: &str, pairing_path: &str, port: u16) -> HelperResult<()> {
+async fn discover_remote_pairing_port(address: IpAddr, fallback_port: u16) -> u16 {
+    let IpAddr::V4(target) = address else {
+        return fallback_port;
+    };
+    let Ok(mdns) = mdns_sd::ServiceDaemon::new() else {
+        return fallback_port;
+    };
+    let Ok(receiver) = mdns.browse("_remotepairing._tcp.local.") else {
+        return fallback_port;
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return fallback_port;
+        }
+        let event = match timeout(remaining, receiver.recv_async()).await {
+            Ok(Ok(event)) => event,
+            _ => return fallback_port,
+        };
+        if let mdns_sd::ServiceEvent::ServiceResolved(resolved) = event {
+            if resolved.port != 0 && resolved.get_addresses_v4().contains(&target) {
+                return resolved.port;
+            }
+        }
+    }
+}
+
+async fn serve_remote_pairing(
+    device_ip: &str,
+    pairing_path: &str,
+    fallback_port: u16,
+) -> HelperResult<()> {
     let address: IpAddr = device_ip.parse()?;
+    let port = discover_remote_pairing_port(address, fallback_port).await;
     let mut pairing_file = RpPairingFile::read_from_file(pairing_path).await?;
     let pairing_addr = SocketAddr::new(address, port);
     let stream = TcpStream::connect(pairing_addr).await?;
