@@ -6,17 +6,32 @@ enum LocalGPXReaderError: Error, Equatable {
     case unreadable
 }
 
+protocol SecurityScopedResourceAccessing: Sendable {
+    func startAccessing(_ url: URL) -> Bool
+    func stopAccessing(_ url: URL)
+}
+
+struct SystemSecurityScopedResourceAccessing: SecurityScopedResourceAccessing {
+    func startAccessing(_ url: URL) -> Bool { url.startAccessingSecurityScopedResource() }
+    func stopAccessing(_ url: URL) { url.stopAccessingSecurityScopedResource() }
+}
+
 /// Bounded local-only GPX byte reader. It never follows network URLs or exposes file paths in errors.
 struct LocalGPXReader: Sendable {
     static let maximumBytes = 25 * 1024 * 1024
+    private let securityScope: any SecurityScopedResourceAccessing
+
+    init(securityScope: any SecurityScopedResourceAccessing = SystemSecurityScopedResourceAccessing()) {
+        self.securityScope = securityScope
+    }
 
     func read(url: URL) async throws -> Data {
         guard url.isFileURL else { throw LocalGPXReaderError.unreadable }
         let worker = Task.detached(priority: .userInitiated) {
                 try Task.checkCancellation()
-                let accessingScope = url.startAccessingSecurityScopedResource()
+                let accessingScope = self.securityScope.startAccessing(url)
                 defer {
-                    if accessingScope { url.stopAccessingSecurityScopedResource() }
+                    if accessingScope { self.securityScope.stopAccessing(url) }
                 }
 
                 let handle: FileHandle

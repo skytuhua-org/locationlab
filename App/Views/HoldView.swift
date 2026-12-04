@@ -3,6 +3,7 @@ import LocationContracts
 import AppModel
 
 struct HoldView: View {
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     let model: LocationLabModel
 
     @State private var latitudeText = ""
@@ -18,24 +19,28 @@ struct HoldView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Choose a coordinate explicitly. The pin is a draft preview, not the phone's actual location.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            if verticalSizeClass != .compact {
+                Text("Choose a coordinate explicitly. The pin is a draft preview, not the phone's actual location.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
 
-            MapScreen(
-                selectedCoordinate: model.state.holdCoordinate,
-                secondaryCoordinate: nil,
-                routeCoordinates: [],
-                gpxCoordinates: []
-            ) { coordinate in
-                latitudeText = String(format: "%.7f", coordinate.latitude)
-                longitudeText = String(format: "%.7f", coordinate.longitude)
-                try? model.setHoldCoordinate(latitudeText: latitudeText, longitudeText: longitudeText)
+                MapScreen(
+                    selectedCoordinate: model.state.holdCoordinate,
+                    secondaryCoordinate: nil,
+                    routeCoordinates: [],
+                    gpxCoordinates: []
+                ) { coordinate in
+                    latitudeText = String(format: "%.7f", coordinate.latitude)
+                    longitudeText = String(format: "%.7f", coordinate.longitude)
+                    try? model.setHoldCoordinate(latitudeText: latitudeText, longitudeText: longitudeText)
+                }
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("Manual coordinate")
-                    .font(.headline)
+                if verticalSizeClass != .compact {
+                    Text("Manual coordinate")
+                        .font(.headline)
+                }
                 HStack {
                     TextField("Latitude", text: $latitudeText)
                         .keyboardType(.numbersAndPunctuation)
@@ -52,6 +57,17 @@ struct HoldView: View {
                         .foregroundStyle(.red)
                 }
             }
+
+            Button {
+                try? model.setHoldCoordinate(latitudeText: latitudeText, longitudeText: longitudeText)
+                Task { await model.startHold() }
+            } label: {
+                Label("Start Hold", systemImage: "play.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(!coordinateIsValid || model.state.isStarting || !model.state.canRequestNewSession)
+            .accessibilityIdentifier("start-hold")
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("Place search")
@@ -83,17 +99,6 @@ struct HoldView: View {
                     .buttonStyle(.borderless)
                 }
             }
-
-            Button {
-                try? model.setHoldCoordinate(latitudeText: latitudeText, longitudeText: longitudeText)
-                Task { await model.startHold() }
-            } label: {
-                Label("Start Hold", systemImage: "play.fill")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(!coordinateIsValid || model.state.isStarting || !model.state.canRequestNewSession)
-            .accessibilityIdentifier("start-hold")
 
             if model.state.executionMode == .preview {
                 Text("Preview only: no device location is changed and service acknowledgement is not expected.")

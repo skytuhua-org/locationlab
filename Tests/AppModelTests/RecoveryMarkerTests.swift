@@ -149,6 +149,16 @@ final class RecoveryClearingSessionTests: XCTestCase {
         XCTAssertFalse(store.markerExists())
     }
 
+    func testNotActiveDoesNotResolvePriorProcessMarker() async throws {
+        let (store, directory) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try store.mark()
+        let session = RecoveryClearingSession(session: ProbeSession(outcome: .notActive), markerStore: store)
+        let outcome = await session.stopAndClear()
+        XCTAssertEqual(outcome, .notActive)
+        XCTAssertTrue(store.markerExists())
+    }
+
     func testFinalUnknownOutcomeRetainsMarker() async throws {
         let (store, directory) = try makeStore()
         defer { try? FileManager.default.removeItem(at: directory) }

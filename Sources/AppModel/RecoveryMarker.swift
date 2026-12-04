@@ -27,7 +27,7 @@ public struct RecoveryMarkerStore: Sendable {
 }
 
 /// Conservative real-device wrapper: persist recovery state before the first possible write.
-/// RecoveryClearingSession clears it only after a non-unknown final stop outcome. Never wrap a preview backend.
+/// RecoveryClearingSession clears it only after a service-acknowledged final stop outcome. Never wrap a preview backend.
 public actor RecoveryMarkingBackend: LocationBackend {
     private let backend: any LocationBackend
     private let markerStore: RecoveryMarkerStore
@@ -58,7 +58,7 @@ public actor RecoveryMarkingBackend: LocationBackend {
 }
 
 /// Clears the persistent recovery marker only when the runtime's complete stop-and-clear
-/// operation reaches a non-unknown final outcome. A failed marker deletion is conservative:
+/// operation reaches service acknowledgement. A failed marker deletion is conservative:
 /// the next launch simply requires recovery again.
 public actor RecoveryClearingSession: SessionControlling {
     private let session: any SessionControlling
@@ -84,7 +84,7 @@ public actor RecoveryClearingSession: SessionControlling {
 
     public func stopAndClear() async -> StopOutcome {
         let outcome = await session.stopAndClear()
-        if outcome != .unknown {
+        if outcome == .serviceAcknowledged {
             try? markerStore.clear()
         }
         return outcome

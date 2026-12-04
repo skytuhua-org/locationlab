@@ -23,6 +23,9 @@ public enum AppErrorPresentation {
     public static let disconnected = "The device connection is disconnected."
     public static let unsupported = "This operation is unsupported."
     public static let genericFailure = "The operation could not be completed."
+    public static let operatorConsentRequired = "Explicit operator consent is required before unverified device validation."
+    public static let recoveryStoreUnavailable = "The device recovery marker could not be written. Device simulation remains blocked."
+    public static let recoveryRequired = "A previous device session is unresolved. Restore and clear it before starting again."
 
     public static func coordinateMessage(for error: CoordinateInputError) -> String {
         invalidCoordinate
