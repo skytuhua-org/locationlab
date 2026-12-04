@@ -137,7 +137,7 @@ async fn pair_host(output_path: &str) -> HelperResult<()> {
     mdns.register(service)?;
     println!("pairing-ready port={port}");
     println!(
-        "On an iOS/iPadOS 27+ device, open Settings → Privacy & Security → Developer Mode and choose this host."
+        "On an iOS/iPadOS 27+ device with Developer Mode enabled, open Settings → Developer → Paired Macs and choose this host."
     );
     std::io::stdout().flush().ok();
 
