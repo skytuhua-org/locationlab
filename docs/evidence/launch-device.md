@@ -55,7 +55,7 @@ Additional source inspection after the first evidence commit found that the DVT 
 
 ## Offline adapter hardening in this continuation
 
-No physical-device native dependency was integrated. The existing `DeviceServiceBackend` adapter was hardened so that closing the transport while prepare or a coordinate write is in flight quarantines that backend; the service-side effect of the interrupted operation is unknown, so reuse could otherwise hide a stale write. Synthetic tests cover close-during-prepare and close-during-write behavior. These tests validate adapter failure semantics only and are not native transport evidence.
+No physical-device write was performed. The existing `DeviceServiceBackend` adapter was hardened so that closing the transport while prepare or a coordinate write is in flight quarantines that backend; the service-side effect of the interrupted operation is unknown, so reuse could otherwise hide a stale write. Synthetic tests cover close-during-prepare and close-during-write behavior. These tests validate adapter failure semantics only and are not native transport evidence.
 
 ## Simulator development transport added in this continuation
 
@@ -63,20 +63,28 @@ No physical-device native dependency was integrated. The existing `DeviceService
 
 The process-backed runner applies a 2.5 second watchdog and terminates the child process when the calling task is cancelled. Synthetic tests cover booted/shutdown preparation, exact set/clear arguments, nonzero command failure, invalid device identifier rejection, and a live booted-simulator integration path. The live path is opt-in through `LIVE_SIMCTL_DEVICE_ID` and uses only a synthetic coordinate.
 
-## Physical-device compile/operator probe build added in this continuation
+## Persistent physical-device host helper added in this continuation
 
-The reviewed upstream feature list was corrected to include `tcp`, which the example requires for `idevice_tcp_provider_new`. The host macOS `idevice-ffi` static library and one-shot probe were then built successfully at reviewed revision `49e95846aede47a819177fcd51fcfbf92f1087a1`:
+The one-shot C operator probe is superseded and must not be used as a transport. Its reconnect-per-command shape conflicted with the upstream requirement that the location-simulation connection remain open.
 
-```sh
-cargo build -p idevice-ffi --release --no-default-features \
-  --features 'dvt,location_simulation,rsd,remote_pairing,tunnel_tcp_stack,rustcrypto,tcp'
-clang docs/evidence/idevice-location-probe.c -Iffi \
-  -o build-tools/locationlab-location-probe target/release/libidevice_ffi.a \
-  -framework CoreFoundation -framework Security -framework SystemConfiguration \
-  -framework CoreServices -framework IOKit -framework CFNetwork
+`tools/location-helper` now contains a pinned Rust host helper using upstream `idevice` directly at revision `49e95846aede47a819177fcd51fcfbf92f1087a1`. The helper keeps the CoreDeviceProxy tunnel, RSD connection, remote-server client, and LocationSimulation channel open for the lifetime of one operator-controlled process. It is built with `Scripts/build-location-helper.sh`; `Cargo.lock` and `rust-toolchain.toml` are committed for dependency/toolchain reproducibility. The helper does not embed pairing material, device identifiers, credentials or private traces.
+
+Process protocol, one line in and one line out:
+
+```text
+locationlab-location-helper serve <device-ip> <pairing-file>
+stdout: ready
+stdin:  set <latitude> <longitude>
+stdout: set-service-acknowledged | set-transport-complete | set-error transport-failed
+stdin:  clear
+stdout: clear-service-acknowledged | clear-transport-complete | clear-error transport-failed
+stdin:  close
+stdout: closed
 ```
 
-The resulting one-shot compile/operator probe was approximately 14 MB and printed its usage contract. Probe source SHA-256 `3e6ba7cf4b569c499a272dd127d5f4533d86d152eb8261bb4631a4db4fa75264`; locally linked probe SHA-256 `1768836aee41c75bcc41984dc087dcff42655ce1754f2bfb5e9243a94b1b9094`. It is not a validated `DeveloperTransport`: it reconnects per invocation, closes the native session immediately, and prints only `transport-complete` because the reviewed FFI discards DVT reply contents. Therefore it cannot produce acknowledged receipts or prove continuous physical session semantics. It is retained only as auditable build/probe evidence while physical transport validation is deferred. The probe binary, pairing file, device IP, UDID and physical observations are local operator materials and are not committed.
+The helper treats only an empty DVT method reply as `service-acknowledged`. A nonempty or uninterpreted reply is `transport-complete`, never acknowledgement. This is stricter than the reviewed upstream FFI, which reads but discards the reply. Because no physical device exists in this environment, the exact physical reply shape remains unvalidated and must be confirmed on authorized hardware before release activation. Compilation does not certify device compatibility.
+
+`IdevicePersistentTransport` adapts this persistent process to `DeveloperTransport`. It never converts process completion or transport completion into service acknowledgement. `ProcessPersistentCommandSession` keeps stdin/stdout open across writes, rejects multiline commands, closes the child on cancellation of the backend operation, and terminates the helper if graceful close does not finish promptly. Synthetic process tests prove one process can serve prepare, multiple writes and clear; they are not physical evidence.
 
 ## Independent observer simulator validation
 
@@ -92,6 +100,7 @@ Simulator-only validation (not physical evidence) was performed on a booted iPho
 - Ten consecutive `swift test --filter DeviceServiceBackendTests` runs: PASS, 10/10 runs, 0 failures.
 - Pre-simulator-transport unsigned Debug/Release simulator builds and 26 integrated simulator UI/hosted tests: PASS. Post-simulator-transport unsigned Debug/Release simulator builds: PASS, `BUILD SUCCEEDED`, artifact inspection passed.
 - Simulator transport validation: XCTest reported 309 total cases with 1 intentionally skipped opt-in live test and 0 failures, so the validator counts 308 non-skipped executed cases. Maintainer reran the opt-in live test with `LIVE_SIMCTL_DEVICE_ID` set to a booted local simulator identifier; `testLiveBootedSimulatorWhenRequested` passed through `DeviceServiceBackend` set/clear/disconnect. The concrete simulator identifier is intentionally redacted from public evidence.
-- Physical/device/provider validation: DEFERRED at maintainer direction / NOT RUN — this Mac currently has only simulated iPhone devices visible and zero valid signing identities. No physical device, pairing credential, signing identity or approved physical native build exists in this environment.
+- Persistent helper compile validation: `cargo check` and `cargo build --release --locked` in `tools/location-helper` pass locally at the pinned upstream revision. Swift protocol tests pass locally; exact counts are recorded in the PR.
+- Physical/device/provider validation: NOT RUN — this Mac currently has only simulated iPhone devices visible and zero valid signing identities. No physical device, pairing credential, signing identity or approved physical native build exists in this environment. The persistent helper has not been used against hardware and must not yet be represented as validated physical-device support.
 
 The exact final commit SHA and CI links belong in the pull request because a commit cannot portably contain its own hash.

@@ -1,0 +1,26 @@
+[package]
+name = "locationlab-location-helper"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+idevice = { git = "https://github.com/jkcoxson/idevice.git", rev = "49e95846aede47a819177fcd51fcfbf92f1087a1", default-features = false, features = [
+  "core_device_proxy",
+  "dvt",
+  "location_simulation",
+  "remote_pairing",
+  "rsd",
+  "tcp",
+  "tunnel_tcp_stack",
+  "xpc",
+  "rustcrypto"
+] }
+plist = "1.8"
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "rt-multi-thread"] }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
