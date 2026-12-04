@@ -11,5 +11,9 @@ for scheme in LocationLab LocationObserver; do
     -derivedDataPath "$derived_data" \
     CODE_SIGNING_ALLOWED=NO build
   app_path="${derived_data}/Build/Products/${configuration}-iphonesimulator/${scheme}.app"
-  python3 Scripts/inspect_ios_artifact.py "$app_path" --project-file project.yml --target "$scheme"
+  inspect_args=(--project-file project.yml --target "$scheme")
+  if [[ "$configuration" == Release ]]; then
+    inspect_args+=(--forbid-debug-hooks)
+  fi
+  python3 Scripts/inspect_ios_artifact.py "$app_path" "${inspect_args[@]}"
 done
