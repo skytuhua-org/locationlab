@@ -3,13 +3,19 @@ use idevice::dvt::message::{AuxValue, Message};
 use idevice::dvt::remote_server::{Channel, RemoteServerClient};
 use idevice::pairing_file::PairingFile;
 use idevice::provider::{IdeviceProvider, RsdProvider, TcpProvider};
+use idevice::remote_pairing::{
+    PAIRABLE_HOST_SERVICE_TYPE, PairableHost, PairableHostInfo, RemotePairingClient, RpPairingFile,
+    RpPairingSocket, connect_tls_psk_tunnel_native,
+};
 use idevice::rsd::RsdHandshake;
 use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdDevice};
 use idevice::{IdeviceError, IdeviceService, ReadWrite};
 use plist::Value;
 use std::error::Error;
-use std::net::IpAddr;
+use std::io::Write;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
 
 const LOCATION_SERVICE: &str = "com.apple.instruments.server.services.LocationSimulation";
 const SET_METHOD: &str = "simulateLocationWithLatitude:longitude:";
@@ -37,9 +43,26 @@ async fn run() -> HelperResult<()> {
     if arguments.len() == 5 && arguments[1] == "serve" && arguments[2] == "tcp" {
         return serve_tcp(&arguments[3], &arguments[4]).await;
     }
+    if (arguments.len() == 5 || arguments.len() == 6)
+        && arguments[1] == "serve"
+        && arguments[2] == "rp"
+    {
+        let pairing_path = &arguments[4];
+        let port = if arguments.len() == 6 {
+            arguments[5]
+                .parse::<u16>()
+                .map_err(|_| "invalid remote-pairing port")?
+        } else {
+            49_152
+        };
+        return serve_remote_pairing(&arguments[3], pairing_path, port).await;
+    }
+    if arguments.len() == 3 && arguments[1] == "pair" {
+        return pair_host(&arguments[2]).await;
+    }
     eprintln!(
-        "usage: {} serve usb | {} serve tcp <device-ip> <pairing-file>",
-        arguments[0], arguments[0]
+        "usage: {} serve usb | {} serve tcp <device-ip> <pairing-file> | {} serve rp <device-ip> <rp-pairing-file> [port] | {} pair <rp-pairing-output>",
+        arguments[0], arguments[0], arguments[0], arguments[0]
     );
     Err("invalid arguments".into())
 }
@@ -77,12 +100,90 @@ async fn serve_tcp(device_ip: &str, pairing_path: &str) -> HelperResult<()> {
     serve_with_provider(&provider).await
 }
 
+async fn pair_host(output_path: &str) -> HelperResult<()> {
+    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
+    let port = listener.local_addr()?.port();
+    let host_name = "LocationLab";
+    let model = "Mac17,7";
+    let mut pairing_file = RpPairingFile::generate(host_name);
+    let host_info = PairableHostInfo::generate(host_name, model);
+    let service_identifier = pairing_file.identifier.clone();
+    let mdns = mdns_sd::ServiceDaemon::new()?;
+    mdns.set_service_name_len_max(30)?;
+    let txt = host_info.mdns_txt_records(&service_identifier);
+    let properties: Vec<(&str, &str)> = txt
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    let service = mdns_sd::ServiceInfo::new(
+        PAIRABLE_HOST_SERVICE_TYPE,
+        &service_identifier,
+        &format!("locationlab-{}.local.", &service_identifier[..8]),
+        "",
+        port,
+        &properties[..],
+    )?
+    .enable_addr_auto();
+    mdns.register(service)?;
+    println!("pairing-ready port={port}");
+    println!(
+        "On an iOS/iPadOS 27+ device, open Settings → Privacy & Security → Developer Mode and choose this host."
+    );
+    std::io::stdout().flush().ok();
+
+    let (stream, peer_address) = listener.accept().await?;
+    let socket = RpPairingSocket::new_device(stream);
+    let mut host = PairableHost::new(socket, host_info);
+    let _peer = host
+        .accept(&mut pairing_file, |pin| async move {
+            println!("pairing-pin {pin}");
+            std::io::stdout().flush().ok();
+        })
+        .await?;
+    pairing_file.write_to_file(output_path).await?;
+    println!("pairing-peer-ip {}", peer_address.ip());
+    println!("pairing-complete");
+    Ok(())
+}
+
+async fn serve_remote_pairing(device_ip: &str, pairing_path: &str, port: u16) -> HelperResult<()> {
+    let address: IpAddr = device_ip.parse()?;
+    let mut pairing_file = RpPairingFile::read_from_file(pairing_path).await?;
+    let pairing_addr = SocketAddr::new(address, port);
+    let stream = TcpStream::connect(pairing_addr).await?;
+    let socket = RpPairingSocket::new(stream);
+    let mut client = RemotePairingClient::new(socket, "LocationLabValidation");
+    client
+        .connect(&mut pairing_file, async || "000000".to_string())
+        .await?;
+    pairing_file.write_to_file(pairing_path).await?;
+
+    let tunnel_port = client.create_tcp_listener().await?;
+    let tunnel_stream = TcpStream::connect(SocketAddr::new(address, tunnel_port)).await?;
+    let tunnel = connect_tls_psk_tunnel_native(tunnel_stream, client.encryption_key()).await?;
+    let client_ip: IpAddr = tunnel.info.client_address.parse()?;
+    let server_ip: IpAddr = tunnel.info.server_address.parse()?;
+    let rsd_port = tunnel.info.server_rsd_port;
+    let mtu = tunnel.info.mtu as usize;
+    let raw = tunnel.into_inner();
+    let mut adapter = idevice::tcp::adapter::Adapter::new(Box::new(raw), client_ip, server_ip);
+    adapter.set_mss(mtu.min(8192) - 60);
+    let handle = adapter.to_async_handle();
+    serve_with_tunnel(handle, rsd_port).await
+}
+
 async fn serve_with_provider(provider: &dyn IdeviceProvider) -> HelperResult<()> {
     let proxy = CoreDeviceProxy::connect(provider).await?;
     let rsd_port = proxy.tunnel_info().server_rsd_port;
     let adapter = proxy.create_software_tunnel()?;
-    let mut handle = adapter.to_async_handle();
+    let handle = adapter.to_async_handle();
+    serve_with_tunnel(handle, rsd_port).await
+}
 
+async fn serve_with_tunnel(
+    mut handle: idevice::tcp::handle::AdapterHandle,
+    rsd_port: u16,
+) -> HelperResult<()> {
     let rsd_stream = handle.connect_to_service_port(rsd_port).await?;
     let mut handshake = RsdHandshake::new(rsd_stream).await?;
     if !handshake

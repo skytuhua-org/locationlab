@@ -67,13 +67,15 @@ The process-backed runner applies a 2.5 second watchdog and terminates the child
 
 The one-shot C operator probe is superseded and must not be used as a transport. Its reconnect-per-command shape conflicted with the upstream requirement that the location-simulation connection remain open.
 
-`tools/location-helper` now contains a pinned Rust host helper using upstream `idevice` directly at revision `49e95846aede47a819177fcd51fcfbf92f1087a1`. The helper keeps the CoreDeviceProxy tunnel, RSD connection, remote-server client, and LocationSimulation channel open for the lifetime of one operator-controlled process. USB mode uses usbmuxd-provided pairing records and intentionally does not print a device identifier. It requires exactly one USB-connected authorized device and fails closed when zero or multiple USB devices are present; it never falls back to a network device. TCP mode remains available for an explicitly supplied network address and pairing file. It is built with `Scripts/build-location-helper.sh`; `Cargo.lock` and `rust-toolchain.toml` are committed for dependency/toolchain reproducibility. The helper does not embed pairing material, device identifiers, credentials or private traces.
+`tools/location-helper` now contains a pinned Rust host helper using upstream `idevice` directly at revision `49e95846aede47a819177fcd51fcfbf92f1087a1`. The helper keeps the CoreDeviceProxy tunnel, RSD connection, remote-server client, and LocationSimulation channel open for the lifetime of one operator-controlled process. USB mode uses usbmuxd-provided pairing records and intentionally does not print a device identifier. It requires exactly one USB-connected authorized device and fails closed when zero or multiple USB devices are present; it never falls back to a network device. TCP mode remains available for an explicitly supplied network address and classic pairing file. Remote-pairing mode uses an operator-generated `RpPairingFile` and the `_remotepairing` service port currently fixed in the helper at 49152; the cable-free pairing subcommand can advertise this Mac as a pairable host for iOS/iPadOS 27+ device-initiated pairing. Pairing output is a credential, must remain local/private, and is never committed. It is built with `Scripts/build-location-helper.sh`; `Cargo.lock` and `rust-toolchain.toml` are committed for dependency/toolchain reproducibility. The helper does not embed pairing material, device identifiers, credentials or private traces.
 
 Process protocol, one line in and one line out:
 
 ```text
 locationlab-location-helper serve usb
 locationlab-location-helper serve tcp <device-ip> <pairing-file>
+locationlab-location-helper serve rp <device-ip> <rp-pairing-file> [port]
+locationlab-location-helper pair <rp-pairing-output>
 stdout: ready
 stdin:  set <latitude> <longitude>
 stdout: set-service-acknowledged | set-transport-complete | set-error transport-failed
@@ -83,7 +85,7 @@ stdin:  close
 stdout: closed
 ```
 
-The helper treats only an empty DVT method reply as `service-acknowledged`. A nonempty or uninterpreted reply is `transport-complete`, never acknowledgement. This is stricter than the reviewed upstream FFI, which reads but discards the reply. Because no physical device exists in this environment, the exact physical reply shape remains unvalidated and must be confirmed on authorized hardware before release activation. Compilation does not certify device compatibility.
+The helper treats only an empty DVT method reply as `service-acknowledged`. A nonempty or uninterpreted reply is `transport-complete`, never acknowledgement. This is stricter than the reviewed upstream FFI, which reads but discards the reply. Because no physical device exists in this environment, the exact physical reply shape remains unvalidated and must be confirmed on authorized hardware before release activation. Compilation does not certify device compatibility; the remote-pairing port, cable-free pairing flow, service reply shape and physical behavior are all unvalidated until authorized hardware is available.
 
 `IdevicePersistentTransport` adapts this persistent process to `DeveloperTransport`. It never converts process completion or transport completion into service acknowledgement. Protocol errors, transport failures and I/O failures invalidate and close the persistent session instead of silently reusing a channel whose service-side state may be uncertain. `ProcessPersistentCommandSession` keeps stdin/stdout open across writes, rejects multiline commands, closes the child on cancellation of the backend operation, and terminates the helper if graceful close does not finish promptly. Synthetic process tests prove one process can serve prepare, multiple writes and clear; they are not physical evidence.
 
