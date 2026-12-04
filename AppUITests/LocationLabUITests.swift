@@ -11,13 +11,13 @@ final class LocationLabUITests: XCTestCase {
 
     private func typeText(_ text: String, into field: XCUIElement, in app: XCUIApplication) {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let hittablePredicate = NSPredicate(format: "hittable == true")
         for _ in 0..<4 where !field.isHittable {
             app.swipeUp()
+            let reveal = XCTNSPredicateExpectation(predicate: hittablePredicate, object: field)
+            _ = XCTWaiter.wait(for: [reveal], timeout: 1)
         }
-        let hittable = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "hittable == true"),
-            object: field
-        )
+        let hittable = XCTNSPredicateExpectation(predicate: hittablePredicate, object: field)
         XCTAssertEqual(XCTWaiter.wait(for: [hittable], timeout: 5), .completed)
         field.tap()
         field.typeText(text)
