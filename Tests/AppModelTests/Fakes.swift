@@ -312,6 +312,10 @@ actor ManualMonotonicClock: MonotonicClock {
 
     func nowNanoseconds() async -> UInt64 { now }
 
+    func pendingDeadline() -> UInt64? {
+        waiters.map(\.deadline).min()
+    }
+
     func sleep(untilNanoseconds deadline: UInt64) async throws {
         if now >= deadline { return }
         let id = nextID
