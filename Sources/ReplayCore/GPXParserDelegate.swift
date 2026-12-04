@@ -9,6 +9,8 @@ struct GPXParserLimits: Sendable {
     var maximumXMLDepth: Int
     var maximumCapturedTextBytes: Int
     var maximumDiagnosticCount: Int
+    var maximumTrackCount: Int = 1_024
+    var maximumSegmentCount: Int = 4_096
 
     static let `default` = GPXParserLimits(
         maximumPointCount: GPXImporter.maximumPointCount,
@@ -74,6 +76,8 @@ final class GPXParserDelegate: NSObject, XMLParserDelegate {
     private var currentPoint: PointBuilder?
     private var capture: Capture?
     private var pointCount = 0
+    private var trackCount = 0
+    private var segmentCount = 0
 
     private(set) var tracks: [GPXTrack] = []
     private(set) var waypoints: [GPXPoint] = []
@@ -118,7 +122,7 @@ final class GPXParserDelegate: NSObject, XMLParserDelegate {
         }
 
         let isGPX = isRoot || (normalizedNamespace == rootNamespace)
-        let ignored = (parent?.ignored ?? false) || elementName == "extensions"
+        let ignored = (parent?.ignored ?? false) || !isGPX || elementName == "extensions"
         let frame = ElementFrame(
             localName: elementName,
             namespaceURI: normalizedNamespace,
@@ -139,12 +143,14 @@ final class GPXParserDelegate: NSObject, XMLParserDelegate {
                 fail(.invalidStructure, parser: parser)
                 return
             }
+            guard reserveTrack(parser) else { return }
             currentTrack = TrackBuilder(kind: .track)
         case "rte":
             guard parent?.localName == "gpx", parent?.isGPX == true, currentTrack == nil else {
                 fail(.invalidStructure, parser: parser)
                 return
             }
+            guard reserveTrack(parser), reserveSegment(parser) else { return }
             currentTrack = TrackBuilder(kind: .route)
         case "wpt":
             guard parent?.localName == "gpx", parent?.isGPX == true, currentPoint == nil else {
@@ -158,6 +164,7 @@ final class GPXParserDelegate: NSObject, XMLParserDelegate {
                 fail(.invalidStructure, parser: parser)
                 return
             }
+            guard reserveSegment(parser) else { return }
             currentSegmentPoints = []
         case "trkpt":
             guard parent?.localName == "trkseg", parent?.isGPX == true,
@@ -206,6 +213,15 @@ final class GPXParserDelegate: NSObject, XMLParserDelegate {
         default:
             return
         }
+    }
+
+    func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+        guard capture != nil else { return }
+        guard let text = String(data: CDATABlock, encoding: .utf8) else {
+            fail(.unsupportedEncoding, parser: parser)
+            return
+        }
+        self.parser(parser, foundCharacters: text)
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
@@ -313,6 +329,24 @@ final class GPXParserDelegate: NSObject, XMLParserDelegate {
         rootSeen = true
         rootNamespace = namespaceURI
         rootVersion = version
+        return true
+    }
+
+    private func reserveTrack(_ parser: XMLParser) -> Bool {
+        guard trackCount < limits.maximumTrackCount else {
+            fail(.resourceLimit, parser: parser)
+            return false
+        }
+        trackCount += 1
+        return true
+    }
+
+    private func reserveSegment(_ parser: XMLParser) -> Bool {
+        guard segmentCount < limits.maximumSegmentCount else {
+            fail(.resourceLimit, parser: parser)
+            return false
+        }
+        segmentCount += 1
         return true
     }
 

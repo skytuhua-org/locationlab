@@ -19,6 +19,8 @@ final class RecordedTrackCompilerTests: XCTestCase {
         let leg = timeline.legs[0]
         XCTAssertEqual(leg.frame(at: 0).coordinate, ReplayTestFixtures.coordinate(0, 0))
         XCTAssertEqual(leg.frame(at: 5).coordinate, ReplayTestFixtures.coordinate(0, 0))
+        XCTAssertNil(leg.frame(at: 5).modeledSpeedMPS)
+        XCTAssertTrue(leg.knots.allSatisfy { $0.modeledSpeedMPS == nil && $0.modeledCourseDegrees == nil })
         XCTAssertEqual(leg.frame(at: 10).coordinate, ReplayTestFixtures.coordinate(0, 0))
         let midpointDistance = leg.frame(at: 15).coordinate.distance(to: ReplayTestFixtures.coordinate(0, 0))
         XCTAssertEqual(midpointDistance, 55.597, accuracy: 0.2)
@@ -51,16 +53,9 @@ final class RecordedTrackCompilerTests: XCTestCase {
 
         XCTAssertEqual(frame.coordinate, start.interpolated(to: middle, fraction: 0.5))
         XCTAssertEqual(frame.distanceMeters, start.distance(to: middle) / 2, accuracy: 0.000_001)
-        XCTAssertEqual(
-            try XCTUnwrap(timeline.legs[0].knots.first?.modeledSpeedMPS),
-            start.distance(to: middle) / 10,
-            accuracy: 0.000_001
-        )
-        XCTAssertEqual(
-            try XCTUnwrap(timeline.legs[0].knots.last?.modeledSpeedMPS),
-            middle.distance(to: end) / 15,
-            accuracy: 0.000_001
-        )
+        XCTAssertNil(timeline.legs[0].knots.first?.modeledSpeedMPS)
+        XCTAssertNil(timeline.legs[0].knots.last?.modeledSpeedMPS)
+        XCTAssertNil(frame.modeledSpeedMPS)
     }
 
     func testEqualTimeDuplicateCollapses() throws {
@@ -270,7 +265,7 @@ final class RecordedTrackCompilerTests: XCTestCase {
         XCTAssertEqual(singletonTimeline.legs[0].knots.count, 1)
         XCTAssertEqual(singletonTimeline.durationSeconds, 0)
         XCTAssertEqual(singletonTimeline.legs[0].knots[0].distanceMeters, 0)
-        XCTAssertNil(singletonTimeline.legs[0].knots[0].modeledSpeedMPS)
+        XCTAssertEqual(singletonTimeline.legs[0].knots[0].modeledSpeedMPS, 0)
     }
 
     func testGeneratedSegmentGapNoBridge() throws {

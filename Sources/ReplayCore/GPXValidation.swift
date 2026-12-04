@@ -17,11 +17,26 @@ enum GPXValidation {
         var sanitizedTracks: [GPXTrack] = []
         sanitizedTracks.reserveCapacity(tracks.count)
 
+        let order: [ImportDiagnostic.Code] = [
+            .segmentGap, .emptySegment, .missingTimestamp, .invalidElevation,
+            .nonMonotonicTimestamp, .equalTimeConflict, .sparseSamples, .extremeJump
+        ]
+        var firstByCode: [ImportDiagnostic.Code: ImportDiagnostic] = [:]
         func append(_ diagnostic: ImportDiagnostic) throws {
-            guard diagnostics.count < maximumDiagnosticCount else {
-                throw ReplayError.resourceLimit
+            // Traversal is in ascending point order, with boundary diagnostics first.
+            if firstByCode[diagnostic.code] == nil {
+                firstByCode[diagnostic.code] = diagnostic
             }
-            diagnostics.append(diagnostic)
+        }
+        func flushSegment() throws {
+            for code in order {
+                guard let diagnostic = firstByCode[code] else { continue }
+                guard diagnostics.count < maximumDiagnosticCount else {
+                    throw ReplayError.resourceLimit
+                }
+                diagnostics.append(diagnostic)
+            }
+            firstByCode.removeAll(keepingCapacity: true)
         }
 
         for (trackIndex, track) in tracks.enumerated() {
@@ -131,6 +146,7 @@ enum GPXValidation {
                     previousPoint = point
                 }
 
+                try flushSegment()
                 sanitizedSegments.append(GPXSegment(points: sanitizedPoints))
                 if let last = segment.points.last {
                     previousBoundaryPoint = last

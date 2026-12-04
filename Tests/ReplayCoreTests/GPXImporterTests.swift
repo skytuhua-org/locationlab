@@ -351,13 +351,47 @@ final class GPXImporterTests: XCTestCase {
         var limits = GPXParserLimits.default
         limits.maximumDiagnosticCount = 1
         let xml = ReplayTestFixtures.xmlDocument(body: """
-        <trk><trkseg><trkpt lat="0" lon="0" /><trkpt lat="0" lon="1" /></trkseg></trk>
+        <trk><trkseg><trkpt lat="0" lon="0" /><trkpt lat="0" lon="1"><ele>bad</ele></trkpt></trkseg></trk>
         """)
         assertParseError(
             ReplayTestFixtures.data(xml),
             expected: .resourceLimit,
             importer: GPXImporter(limits: limits)
         )
+    }
+
+    func testLongUntimedTrackHasBoundedDiagnostics() throws {
+        let points = (0..<10_001).map { "<trkpt lat=\"0\" lon=\"\(Double($0) * 0.000001)\"/>" }.joined()
+        let xml = ReplayTestFixtures.xmlDocument(body: "<trk><trkseg>\(points)</trkseg></trk>")
+        let document = try GPXImporter().parse(Data(xml.utf8))
+        XCTAssertEqual(document.tracks[0].segments[0].points.count, 10_001)
+        XCTAssertEqual(document.diagnostics, [
+            ImportDiagnostic(code: .missingTimestamp, trackIndex: 0, segmentIndex: 0, pointIndex: 0)
+        ])
+        XCTAssertNoThrow(try RecordedTrackCompiler().compileConstantSpeed(
+            document.tracks[0], metersPerSecond: 10, gapPolicy: .pauseAtBoundary
+        ))
+    }
+
+    func testContainerCapsIncludeEmptySegments() throws {
+        var limits = GPXParserLimits.default
+        limits.maximumTrackCount = 2
+        limits.maximumSegmentCount = 2
+        let importer = GPXImporter(limits: limits)
+        let valid = ReplayTestFixtures.xmlDocument(body: "<trk><trkseg/></trk><rte/>")
+        XCTAssertEqual(try importer.parse(Data(valid.utf8)).tracks.count, 2)
+        let extraTrack = ReplayTestFixtures.xmlDocument(body: "<trk/><trk/><trk/>")
+        assertParseError(Data(extraTrack.utf8), expected: .resourceLimit, importer: importer)
+        let extraSegment = ReplayTestFixtures.xmlDocument(body: "<trk><trkseg/><trkseg/><trkseg/></trk>")
+        assertParseError(Data(extraSegment.utf8), expected: .resourceLimit, importer: importer)
+    }
+
+    func testCDATAUsesSameScalarLimit() throws {
+        let xml = ReplayTestFixtures.xmlDocument(body: "<trk><name>a<![CDATA[bc]]>d</name><trkseg/></trk>")
+        XCTAssertEqual(try GPXImporter().parse(Data(xml.utf8)).tracks[0].name, "abcd")
+        var limits = GPXParserLimits.default
+        limits.maximumCapturedTextBytes = 3
+        assertParseError(Data(xml.utf8), expected: .resourceLimit, importer: GPXImporter(limits: limits))
     }
 
     func testOriginalDigestUsesRawFixtureBytes() throws {

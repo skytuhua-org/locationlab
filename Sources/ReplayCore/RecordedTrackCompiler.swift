@@ -8,6 +8,7 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
 
     public func compile(_ track: GPXTrack, gapPolicy: GapPolicy) throws -> Timeline {
         if Task.isCancelled { throw ReplayError.cancelled }
+        try validateResourceLimits(track)
         guard !track.segments.isEmpty else { throw ReplayError.invalidTrack }
         if gapPolicy == .reject, track.segments.count > 1 {
             throw ReplayError.multipleSegments
@@ -40,6 +41,7 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
             var elapsedValues: [Double] = []
             elapsedValues.reserveCapacity(points.count)
             for point in points {
+                if Task.isCancelled { throw ReplayError.cancelled }
                 let timestamp = try requireValidTimestamp(point)
                 let elapsed = timestamp.timeIntervalSince(startTimestamp)
                 guard elapsed.isFinite, elapsed >= 0 else {
@@ -50,46 +52,18 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
 
             var knots: [PlaybackFrame] = []
             knots.reserveCapacity(points.count)
-            var intervalSpeeds: [Double] = []
-            var intervalCourses: [Double?] = []
-            if points.count > 1 {
-                intervalSpeeds.reserveCapacity(points.count - 1)
-                intervalCourses.reserveCapacity(points.count - 1)
-                for index in 0..<(points.count - 1) {
-                    let intervalElapsed = elapsedValues[index + 1] - elapsedValues[index]
-                    let intervalDistance = geometry.cumulativeMeters[index + 1] - geometry.cumulativeMeters[index]
-                    guard intervalElapsed > 0, intervalElapsed.isFinite,
-                          intervalDistance.isFinite, intervalDistance >= 0 else {
-                        throw ReplayError.invalidTrack
-                    }
-                    intervalSpeeds.append(intervalDistance / intervalElapsed)
-                    intervalCourses.append(points[index].coordinate.bearing(to: points[index + 1].coordinate))
-                }
-            }
-
             for (index, point) in points.enumerated() {
+                if Task.isCancelled { throw ReplayError.cancelled }
                 let distance = absoluteDistanceAtLegStart + geometry.cumulativeMeters[index]
                 guard distance.isFinite, distance >= 0 else {
                     throw ReplayError.invalidTrack
-                }
-                let speed: Double?
-                let course: Double?
-                if index < intervalSpeeds.count {
-                    speed = intervalSpeeds[index]
-                    course = intervalCourses[index]
-                } else if !intervalSpeeds.isEmpty {
-                    speed = intervalSpeeds[intervalSpeeds.count - 1]
-                    course = intervalCourses[intervalCourses.count - 1]
-                } else {
-                    speed = nil
-                    course = nil
                 }
                 knots.append(PlaybackFrame(
                     elapsedSeconds: elapsedValues[index],
                     coordinate: point.coordinate,
                     distanceMeters: distance,
-                    modeledSpeedMPS: speed,
-                    modeledCourseDegrees: course
+                    modeledSpeedMPS: nil,
+                    modeledCourseDegrees: nil
                 ))
             }
 
@@ -130,6 +104,7 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
         guard metersPerSecond.isFinite, metersPerSecond > 0, metersPerSecond <= 100 else {
             throw ReplayError.invalidSpeed
         }
+        try validateResourceLimits(track)
         guard !track.segments.isEmpty else { throw ReplayError.invalidTrack }
         if gapPolicy == .reject, track.segments.count > 1 {
             throw ReplayError.multipleSegments
@@ -204,7 +179,7 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
                     elapsedSeconds: elapsedValues[index],
                     coordinate: point.coordinate,
                     distanceMeters: absoluteDistance,
-                    modeledSpeedMPS: vertices.count == 1 ? nil : metersPerSecond,
+                    modeledSpeedMPS: vertices.count == 1 ? 0 : metersPerSecond,
                     modeledCourseDegrees: course
                 ))
             }
@@ -224,6 +199,18 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
             return try Timeline(source: .generatedGPX, legs: legs)
         } catch {
             throw ReplayError.invalidTrack
+        }
+    }
+
+    private func validateResourceLimits(_ track: GPXTrack) throws {
+        guard track.segments.count <= 4_096 else { throw ReplayError.resourceLimit }
+        var count = 0
+        for segment in track.segments {
+            if Task.isCancelled { throw ReplayError.cancelled }
+            guard segment.points.count <= GPXImporter.maximumPointCount - count else {
+                throw ReplayError.resourceLimit
+            }
+            count += segment.points.count
         }
     }
 
