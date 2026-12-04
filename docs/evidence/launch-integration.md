@@ -53,6 +53,14 @@ Launch C's original Windows VM used a Linux Docker compatibility harness for pac
    - Command: `xcodebuild ... -only-testing:LocationLabUITests/LocationLabUITests/testLargeDynamicTypeAndLandscapeKeepPrimaryControlsVisible test`
    - Result: PASS, 1 test, 0 failures.
 
+## Completion follow-up evidence
+
+The final audit initially found residual gaps after the first Launch C merge. Current main 7ea4b4cb69a7e97f32f25eff6a3ead6cae2dc1b1 already contains the explicit long-untimed-GPX generated-mode, draft-change invalidation, and nil-recorded-speed UI regressions through normal merged maintenance. The remaining correction in this follow-up is narrower: the recovery marker backing file is excluded from Apple-platform backup after atomic replacement, with package and hosted assertions. Existing README user instructions were re-audited and already describe preview operation, explicit recovery, unavailable real capabilities, build commands, and unsupported claims, so no unapproved common-document edit is included.
+
+Linux compatibility verification at pre-integration revision 914291a949eacb08c38cc3e35285c4aa47a7215f: Scripts/test.sh --filter AppModelTests PASS, 81 tests, 0 failures; full Scripts/test.sh PASS, 288 tests, 0 failures. Exact final integrated revision results must be taken from the PR CI below because the backup-exclusion package assertion is Apple-platform-only and hosted assertions cannot run in the Linux harness.
+
+No physical devices were used. Simulator evidence is the only device evidence; physical matrix, signing, transport validation, independent observation, live-provider permission, and release qualification remain blocked as listed below. Release compilation evidence is the unsigned BUILD_CONFIGURATION=Release Scripts/build-ios.sh CI build; no DEBUG validation activation path exists in Release.
+
 ## External blockers
 
 - Launch A transport/interface approval has not landed. No physical device validation, independent observer comparison, signed hardware transport test, or real validation composition can be claimed.
