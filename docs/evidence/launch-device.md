@@ -63,20 +63,20 @@ No physical-device native dependency was integrated. The existing `DeviceService
 
 The process-backed runner applies a 2.5 second watchdog and terminates the child process when the calling task is cancelled. Synthetic tests cover booted/shutdown preparation, exact set/clear arguments, nonzero command failure, invalid device identifier rejection, and a live booted-simulator integration path. The live path is opt-in through `LIVE_SIMCTL_DEVICE_ID` and uses only a synthetic coordinate.
 
-## Physical-device helper build added in this continuation
+## Physical-device compile/operator probe build added in this continuation
 
-The reviewed upstream feature list was corrected to include `tcp`, which the example requires for `idevice_tcp_provider_new`. The host macOS `idevice-ffi` static library and helper were then built successfully at reviewed revision `49e95846aede47a819177fcd51fcfbf92f1087a1`:
+The reviewed upstream feature list was corrected to include `tcp`, which the example requires for `idevice_tcp_provider_new`. The host macOS `idevice-ffi` static library and one-shot probe were then built successfully at reviewed revision `49e95846aede47a819177fcd51fcfbf92f1087a1`:
 
 ```sh
 cargo build -p idevice-ffi --release --no-default-features \
   --features 'dvt,location_simulation,rsd,remote_pairing,tunnel_tcp_stack,rustcrypto,tcp'
-clang docs/evidence/idevice-location-helper.c -Iffi \
-  -o build-tools/locationlab-location-helper target/release/libidevice_ffi.a \
+clang docs/evidence/idevice-location-probe.c -Iffi \
+  -o build-tools/locationlab-location-probe target/release/libidevice_ffi.a \
   -framework CoreFoundation -framework Security -framework SystemConfiguration \
   -framework CoreServices -framework IOKit -framework CFNetwork
 ```
 
-The resulting host helper was approximately 14 MB and printed its usage contract. Local build provenance on macOS 26.6.2 (25G83) with Apple clang 21.0.0: helper source SHA-256 `9f0d807292cbfc181e4a065f70a721c70af69771f7d7641a28eabf277faaf131`; linked helper SHA-256 `c8f962d9d2a33b259d1764da3088b3c72f218a290d887d9554d42c4e622ae780`. The binary hash is local evidence only, not a distributable release artifact. `IdeviceCommandLineTransport` implements the existing `DeveloperTransport` contract around an operator-supplied helper: prepare/set/clear are bounded by `DeviceServiceBackend`, child processes have cancellation/watchdog termination, nonzero exits fail closed, and `serviceAcknowledged` is true only when a helper explicitly prints `service-acknowledged`. The included reference helper prints only `transport-complete` because the reviewed FFI discards DVT reply contents; therefore it can execute operations but must not produce acknowledged receipts. The helper binary, pairing file, device IP, UDID and physical observations are local operator materials and are not committed.
+The resulting one-shot compile/operator probe was approximately 14 MB and printed its usage contract. Probe source SHA-256 `3e6ba7cf4b569c499a272dd127d5f4533d86d152eb8261bb4631a4db4fa75264`; locally linked probe SHA-256 `1768836aee41c75bcc41984dc087dcff42655ce1754f2bfb5e9243a94b1b9094`. It is not a validated `DeveloperTransport`: it reconnects per invocation, closes the native session immediately, and prints only `transport-complete` because the reviewed FFI discards DVT reply contents. Therefore it cannot produce acknowledged receipts or prove continuous physical session semantics. It is retained only as auditable build/probe evidence while physical transport validation is deferred. The probe binary, pairing file, device IP, UDID and physical observations are local operator materials and are not committed.
 
 ## Independent observer simulator validation
 
@@ -91,7 +91,7 @@ Simulator-only validation (not physical evidence) was performed on a booted iPho
 - Post-change `Scripts/test.sh`: PASS, 303 tests, 0 failures.
 - Ten consecutive `swift test --filter DeviceServiceBackendTests` runs: PASS, 10/10 runs, 0 failures.
 - Pre-simulator-transport unsigned Debug/Release simulator builds and 26 integrated simulator UI/hosted tests: PASS. Post-simulator-transport unsigned Debug/Release simulator builds: PASS, `BUILD SUCCEEDED`, artifact inspection passed.
-- Simulator transport validation: XCTest reported 313 total cases with 1 intentionally skipped opt-in live test and 0 failures, so the validator counts 312 non-skipped executed cases. Maintainer reran the opt-in live test with `LIVE_SIMCTL_DEVICE_ID` set to a booted local simulator identifier; `testLiveBootedSimulatorWhenRequested` passed through `DeviceServiceBackend` set/clear/disconnect. The concrete simulator identifier is intentionally redacted from public evidence.
-- Physical/device/provider validation: NOT RUN — this Mac currently has only simulated iPhone devices visible and zero valid signing identities. No physical device, pairing credential, signing identity or approved physical native build exists in this environment.
+- Simulator transport validation: XCTest reported 309 total cases with 1 intentionally skipped opt-in live test and 0 failures, so the validator counts 308 non-skipped executed cases. Maintainer reran the opt-in live test with `LIVE_SIMCTL_DEVICE_ID` set to a booted local simulator identifier; `testLiveBootedSimulatorWhenRequested` passed through `DeviceServiceBackend` set/clear/disconnect. The concrete simulator identifier is intentionally redacted from public evidence.
+- Physical/device/provider validation: DEFERRED / NOT RUN — this Mac currently has only simulated iPhone devices visible and zero valid signing identities. No physical device, pairing credential, signing identity or approved physical native build exists in this environment.
 
 The exact final commit SHA and CI links belong in the pull request because a commit cannot portably contain its own hash.

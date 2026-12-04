@@ -1,7 +1,7 @@
-// Development-only physical-device validation helper for macOS operators.
+// Development-only compile/operator probe for macOS operators.
 // Build against the reviewed idevice revision documented in launch-device.md.
-// This helper intentionally prints transport-complete, not service-acknowledged,
-// because the reviewed FFI reads but discards the DVT reply contents.
+// This one-shot probe intentionally prints transport-complete, not service-acknowledged;
+// it is not a validated DeveloperTransport and does not preserve the required long-lived session.
 
 #include "idevice.h"
 #include <arpa/inet.h>
@@ -72,7 +72,7 @@ static int open_session(const char *device_ip, const char *pairing_path,
 
 int main(int argc, char **argv) {
   if (argc < 4) {
-    fprintf(stderr, "usage: %s prepare|clear <device-ip> <pairing-file> | set <device-ip> <pairing-file> <lat,lon>\n", argv[0]);
+    fprintf(stderr, "probe usage: %s prepare|clear <device-ip> <pairing-file> | set <device-ip> <pairing-file> <lat,lon>\n", argv[0]);
     return 2;
   }
   const char *action = argv[1];
