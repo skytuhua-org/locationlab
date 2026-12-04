@@ -22,6 +22,14 @@ struct DiagnosticsView: View {
                     LabeledContent("Observed physical location", value: "Not independently measured")
                 }
 
+                if let attribution = model.state.routePlan?.policy.attribution ?? model.state.activeRoutePlan?.policy.attribution {
+                    Section("Route Source") {
+                        Text(attribution)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 if model.state.recoveryRestoreRequired {
                     Section("Recovery") {
                         Label("Previous device session unresolved. Use Restore Actual Location to clear it.", systemImage: "exclamationmark.triangle.fill")
