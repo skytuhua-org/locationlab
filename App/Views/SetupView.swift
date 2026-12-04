@@ -60,8 +60,10 @@ struct SetupView: View {
     }
 
     private var mapRouteCoordinates: [Coordinate] {
-        guard model.state.mode == .drive, model.state.routeDataIsSynthetic else { return [] }
-        return model.state.routePlan?.vertices ?? []
+        guard model.state.mode == .drive,
+              let plan = model.state.routePlan,
+              plan.policy.simulationAuthorized else { return [] }
+        return plan.vertices
     }
 
     private var mapGPXSegments: [[Coordinate]] {
@@ -107,6 +109,7 @@ struct SetupView: View {
         }
         .onAppear {
             syncHoldFromModel()
+            syncDriveFromModel()
         }
         .onChange(of: model.state.holdCoordinate) { _, _ in
             syncHoldFromModel()
@@ -402,7 +405,7 @@ struct SetupView: View {
         let base: CGFloat = PlaybackPanel.shouldDisplay(for: model.state) ? 260 : 380
         switch model.state.mode {
         case .hold: return base
-        case .drive: return min(base + 50, 430)
+        case .drive: return min(base + 110, 500)
         case .gpx: return min(base + 60, 440)
         }
     }
@@ -498,6 +501,23 @@ struct SetupView: View {
             )
         case .gpx:
             break
+        }
+    }
+
+    private func syncDriveFromModel() {
+        if let coordinate = model.state.originCoordinate {
+            let current = try? CoordinateTextParser.parse(latitudeText: originLatitudeText, longitudeText: originLongitudeText)
+            if current != coordinate {
+                originLatitudeText = String(format: "%.6f", coordinate.latitude)
+                originLongitudeText = String(format: "%.6f", coordinate.longitude)
+            }
+        }
+        if let coordinate = model.state.destinationCoordinate {
+            let current = try? CoordinateTextParser.parse(latitudeText: destinationLatitudeText, longitudeText: destinationLongitudeText)
+            if current != coordinate {
+                destinationLatitudeText = String(format: "%.6f", coordinate.latitude)
+                destinationLongitudeText = String(format: "%.6f", coordinate.longitude)
+            }
         }
     }
 

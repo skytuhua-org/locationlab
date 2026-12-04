@@ -15,11 +15,6 @@ final class LocationLabUITests: XCTestCase {
         field.typeText(text)
     }
 
-    private func enterHoldCoordinate(_ app: XCUIApplication, latitude: String = "37", longitude: String = "-122") {
-        typeText(latitude, into: app.textFields["latitude-input"], in: app)
-        typeText(longitude, into: app.textFields["longitude-input"], in: app)
-    }
-
     func testInitialInactiveNoPermission() {
         let app = launchApp()
 
@@ -31,11 +26,13 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists)
     }
 
-    func testHoldInvalidInputsDisabled() {
+    func testHoldRequiresMapOrSearchSelection() {
         let app = launchApp()
-        enterHoldCoordinate(app, latitude: "999", longitude: "0")
 
+        XCTAssertTrue(app.buttons["start-hold"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["start-hold"].isEnabled)
+        XCTAssertFalse(app.textFields["latitude-input"].exists)
+        XCTAssertFalse(app.textFields["longitude-input"].exists)
     }
 
     func testExplicitHoldStartPreview() {
@@ -102,8 +99,7 @@ final class LocationLabUITests: XCTestCase {
     }
 
     func testStopUnknownFailureFakeScenario() {
-        let app = launchApp(extraArguments: ["-uitest-unknown-stop"])
-        enterHoldCoordinate(app)
+        let app = launchApp(extraArguments: ["-uitest-unknown-stop", "-uitest-prefill-hold"])
         app.buttons["start-hold"].tap()
         XCTAssertTrue(app.staticTexts["Holding"].waitForExistence(timeout: 5))
 
@@ -115,12 +111,8 @@ final class LocationLabUITests: XCTestCase {
     }
 
     func testRoutePreviewRequiresConfirm() {
-        let app = launchApp()
+        let app = launchApp(extraArguments: ["-uitest-prefill-route"])
         app.buttons["mode-drive"].tap()
-        typeText("37", into: app.textFields["origin-latitude-input"], in: app)
-        typeText("-122", into: app.textFields["origin-longitude-input"], in: app)
-        typeText("37.001", into: app.textFields["destination-latitude-input"], in: app)
-        typeText("-122", into: app.textFields["destination-longitude-input"], in: app)
 
         app.buttons["calculate-route"].tap()
         XCTAssertTrue(app.staticTexts["Synthetic route preview"].waitForExistence(timeout: 5))
@@ -139,11 +131,10 @@ final class LocationLabUITests: XCTestCase {
     }
 
     func testDeniedUnavailableRealMode() {
-        let app = launchApp(extraArguments: ["-uitest-device-unavailable"])
+        let app = launchApp(extraArguments: ["-uitest-device-unavailable", "-uitest-prefill-hold"])
 
         XCTAssertTrue(app.staticTexts["Device simulation unavailable"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["device-unavailable-label"].exists)
-        enterHoldCoordinate(app)
         XCTAssertFalse(app.buttons["start-hold"].isEnabled)
     }
 
@@ -206,8 +197,10 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertTrue(app.buttons["mode-hold"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["mode-drive"].exists)
         XCTAssertTrue(app.buttons["mode-gpx"].exists)
-        XCTAssertTrue(app.textFields["latitude-input"].exists)
-        XCTAssertTrue(app.textFields["longitude-input"].exists)
+        XCTAssertTrue(app.textFields["place-search-input"].exists)
+        XCTAssertTrue(app.buttons["use-current-hold-location"].exists)
+        XCTAssertFalse(app.textFields["latitude-input"].exists)
+        XCTAssertFalse(app.textFields["longitude-input"].exists)
         XCTAssertTrue(app.buttons["start-hold"].exists)
         XCTAssertTrue(app.staticTexts["preview-label"].exists)
     }

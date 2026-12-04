@@ -138,22 +138,24 @@ enum PreviewComposition {
     @MainActor private static func makeComposedModel(
         backend: any LocationBackend,
         executionMode: ExecutionMode,
-        initialTrafficPresentation: TrafficPresentation
+        initialTrafficPresentation: TrafficPresentation,
+        useSyntheticRouting: Bool
     ) -> LocationLabModel {
         let clock = ContinuousMonotonicClock()
         let markerStore = recoveryMarkerStore
+        let routing: any RoutingProvider = useSyntheticRouting ? PreviewRoutingProvider() : AppleMapKitRoutingProvider()
         let dependencies = AppDependencies(
             importer: GPXImporter(),
             replay: RecordedTrackCompiler(),
             driving: DrivingCompiler(),
-            routing: PreviewRoutingProvider(),
+            routing: routing,
             session: makeSessionController(backend: backend, clock: clock, executionMode: executionMode, markerStore: markerStore)
         )
         return LocationLabModel(
             dependencies: dependencies,
             executionMode: executionMode,
             routingEnabled: true,
-            routingIsSynthetic: true,
+            routingIsSynthetic: useSyntheticRouting,
             initialTrafficPresentation: initialTrafficPresentation,
             refreshClock: clock,
             recoveryStore: markerStore
@@ -162,7 +164,7 @@ enum PreviewComposition {
 
     @MainActor static func makeModel(arguments: [String] = ProcessInfo.processInfo.arguments) -> LocationLabModel {
         #if DEBUG
-        let testArguments = arguments.contains("-uitest-preview") ? arguments : []
+        let testArguments = arguments.filter { $0.hasPrefix("-uitest-") }
         let backend: any LocationBackend = testArguments.contains("-uitest-unknown-stop") ? UnknownStopPreviewBackend() : PreviewBackend()
         let executionMode: ExecutionMode = testArguments.contains("-uitest-device-unavailable")
             ? .deviceUnavailable(reason: "Device simulation is not verified on this build")
@@ -170,17 +172,27 @@ enum PreviewComposition {
         let model = makeComposedModel(
             backend: backend,
             executionMode: executionMode,
-            initialTrafficPresentation: testArguments.contains("-uitest-traffic-stale") ? .stale : .unavailable
+            initialTrafficPresentation: testArguments.contains("-uitest-traffic-stale") ? .stale : .unavailable,
+            useSyntheticRouting: testArguments.contains("-uitest-preview")
         )
         if testArguments.contains("-uitest-prefill-hold") {
             try? model.setHoldCoordinate(latitudeText: "37", longitudeText: "-122")
+        }
+        if testArguments.contains("-uitest-prefill-route") {
+            try? model.setRouteEndpoints(
+                originLatitudeText: "36.97410",
+                originLongitudeText: "-122.03080",
+                destinationLatitudeText: "36.96380",
+                destinationLongitudeText: "-122.02100"
+            )
         }
         return model
         #else
         return makeComposedModel(
             backend: PreviewBackend(),
             executionMode: .preview,
-            initialTrafficPresentation: .unavailable
+            initialTrafficPresentation: .unavailable,
+            useSyntheticRouting: false
         )
         #endif
     }

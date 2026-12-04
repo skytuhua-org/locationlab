@@ -26,6 +26,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.skytuhua.locationlab
         INFOPLIST_KEY_CFBundleDisplayName: LocationLab
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: Use your current location only when you explicitly choose it as a route origin or hold pin.
     dependencies:
       - package: LocationLabPackages
         product: LocationContracts

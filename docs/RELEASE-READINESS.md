@@ -7,7 +7,7 @@ Status updated December 3, 2026. This document is the source of truth for the ne
 - Repository: skytuhua-org/locationlab; protected main; four implementation PRs merged.
 - Integrated commit: [74f6faf0b75e915f1677446e55aa57e34b0ee833](https://github.com/skytuhua-org/locationlab/commit/74f6faf0b75e915f1677446e55aa57e34b0ee833).
 - Verified main CI: [47276972374](https://github.com/skytuhua-org/locationlab/actions/runs/47276972374), package-tests 259/259 XCTest cases, ios-build successful, both app and observer unsigned simulator targets.
-- Product state: native SwiftUI offline preview, actual Swift core modules, synthetic routing, preview backend. The observer can independently receive Core Location samples on an authorized device but no physical observation has been validated.
+- Product state: native SwiftUI preview, actual Swift core modules, Apple MapKit street-following drive geometry where available, deterministic synthetic routing in automated UI tests, preview backend. The observer can independently receive Core Location samples on an authorized device but no physical observation has been validated.
 
 ## Release scope and gates
 
@@ -25,7 +25,7 @@ Use PASS only for the stated scope and exact tested revision. PARTIAL means some
 | G7 live traffic | BLOCKED | provider permission, approved restricted credentials/budget, authorized regional test and refresh validation | B/C |
 | G8 public release | BLOCKED | approved distribution channel, exact release artifact, all claims scoped to tested gates, license/privacy/security/review sign-off | D/owner |
 
-For the first personal-development milestone, an owner may explicitly accept a limited scope (e.g. hold and local GPX on one validated hardware/OS combination, with live routing disabled). Record excluded modes in UI and release notes. This does not satisfy G7 or certify broader release. Unsupported modes fail closed rather than silently reverting to a misleading live simulation.
+For the first personal-development milestone, an owner may explicitly accept a limited scope (e.g. hold and local GPX on one validated hardware/OS combination, without live traffic estimation). Record excluded modes in UI and release notes. This does not satisfy G7 or certify broader release. Unsupported modes fail closed rather than silently reverting to a misleading live simulation.
 
 ## Distribution decision
 

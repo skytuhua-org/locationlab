@@ -11,15 +11,26 @@ struct DrivingView: View {
     @Binding var destinationLongitude: String
     @Binding var activeTarget: DrivePinTarget
 
+    @State private var currentLocationService = CurrentLocationService()
+    @State private var isResolvingCurrentLocation = false
+    @State private var currentLocationMessage: String?
+
     private var endpointsAreValid: Bool {
-        (try? CoordinateTextParser.parse(latitudeText: originLatitude, longitudeText: originLongitude)) != nil &&
-        (try? CoordinateTextParser.parse(latitudeText: destinationLatitude, longitudeText: destinationLongitude)) != nil
+        originCoordinate != nil && destinationCoordinate != nil
+    }
+
+    private var originCoordinate: Coordinate? {
+        try? CoordinateTextParser.parse(latitudeText: originLatitude, longitudeText: originLongitude)
+    }
+
+    private var destinationCoordinate: Coordinate? {
+        try? CoordinateTextParser.parse(latitudeText: destinationLatitude, longitudeText: destinationLongitude)
     }
 
     private var reviewedEndpointsMatch: Bool {
         endpointsAreValid &&
-        (try? CoordinateTextParser.parse(latitudeText: originLatitude, longitudeText: originLongitude)) == model.state.routeRequest?.origin &&
-        (try? CoordinateTextParser.parse(latitudeText: destinationLatitude, longitudeText: destinationLongitude)) == model.state.routeRequest?.destination
+        originCoordinate == model.state.routeRequest?.origin &&
+        destinationCoordinate == model.state.routeRequest?.destination
     }
 
     var body: some View {
@@ -28,9 +39,7 @@ struct DrivingView: View {
                 Label("Drive Route", systemImage: "car.fill")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                Button {
-                    swapEndpoints()
-                } label: {
+                Button { swapEndpoints() } label: {
                     Label("Swap", systemImage: "arrow.up.arrow.down")
                         .font(.caption.weight(.medium))
                 }
@@ -39,27 +48,29 @@ struct DrivingView: View {
                 .disabled(originLatitude.isEmpty && destinationLatitude.isEmpty)
             }
 
-            endpointSection(
-                badge: "A",
-                title: "Origin",
-                color: .green,
-                target: .origin,
-                latitude: $originLatitude,
-                longitude: $originLongitude,
-                latitudeID: "origin-latitude-input",
-                longitudeID: "origin-longitude-input"
-            )
+            PlaceSearchField(inputIdentifier: "drive-place-search-input", submitIdentifier: "drive-place-search-submit") { coordinate in
+                setEndpoint(coordinate, target: activeTarget)
+            }
 
-            endpointSection(
-                badge: "B",
-                title: "Destination",
-                color: .red,
-                target: .destination,
-                latitude: $destinationLatitude,
-                longitude: $destinationLongitude,
-                latitudeID: "destination-latitude-input",
-                longitudeID: "destination-longitude-input"
-            )
+            Button { useCurrentLocationAsOrigin() } label: {
+                Label(isResolvingCurrentLocation ? "Finding current location…" : "Start from Current Location", systemImage: "location.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.roundedRectangle(radius: 12))
+            .disabled(isResolvingCurrentLocation)
+            .accessibilityIdentifier("use-current-origin")
+
+            if let currentLocationMessage {
+                Text(currentLocationMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            endpointSection(badge: "A", title: "Origin", color: .green, target: .origin, coordinate: originCoordinate)
+            endpointSection(badge: "B", title: "Destination", color: .red, target: .destination, coordinate: destinationCoordinate)
 
             LabPrimaryActionButton(
                 title: "Calculate Route",
@@ -81,7 +92,7 @@ struct DrivingView: View {
             if let plan = model.state.routePlan, let result = model.state.drivingResult {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Label("Synthetic route preview", systemImage: "checkmark.shield.fill")
+                        Label(model.state.routeDataIsSynthetic ? "Synthetic route preview" : "Apple Maps route", systemImage: "checkmark.shield.fill")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.blue)
                         Spacer()
@@ -108,16 +119,8 @@ struct DrivingView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    if !model.state.routeDataIsSynthetic {
-                        Text("Provider route display is disabled until display permission is reviewed.")
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
-                    }
-
                     if !model.state.routeStartConfirmed {
-                        Button {
-                            model.confirmDrivingStartAtOrigin()
-                        } label: {
+                        Button { model.confirmDrivingStartAtOrigin() } label: {
                             Label("Confirm Start at Origin A", systemImage: "checkmark.circle")
                                 .font(.subheadline.weight(.semibold))
                                 .frame(maxWidth: .infinity)
@@ -146,18 +149,9 @@ struct DrivingView: View {
         }
     }
 
-    private func endpointSection(
-        badge: String,
-        title: String,
-        color: Color,
-        target: DrivePinTarget,
-        latitude: Binding<String>,
-        longitude: Binding<String>,
-        latitudeID: String,
-        longitudeID: String
-    ) -> some View {
+    private func endpointSection(badge: String, title: String, color: Color, target: DrivePinTarget, coordinate: Coordinate?) -> some View {
         let isTargeted = activeTarget == target
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Text(badge)
                     .font(.caption2.weight(.bold))
@@ -167,21 +161,54 @@ struct DrivingView: View {
                 Text(title)
                     .font(.caption.weight(.semibold))
                 Spacer()
-                Button {
-                    activeTarget = target
-                } label: {
+                Button { activeTarget = target } label: {
                     Text(isTargeted ? "Tap map to set" : "Pick on map")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(isTargeted ? color : .secondary)
                 }
                 .buttonStyle(.plain)
             }
-            LabCoordinateInputRow(
-                latitude: latitude,
-                longitude: longitude,
-                latitudeID: latitudeID,
-                longitudeID: longitudeID
-            )
+            if let coordinate {
+                Text(String(format: "%.5f, %.5f", coordinate.latitude, coordinate.longitude))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("No \(title.lowercased()) selected")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func setEndpoint(_ coordinate: Coordinate, target: DrivePinTarget) {
+        let lat = String(format: "%.6f", coordinate.latitude)
+        let lon = String(format: "%.6f", coordinate.longitude)
+        if target == .origin {
+            originLatitude = lat
+            originLongitude = lon
+            activeTarget = .destination
+        } else {
+            destinationLatitude = lat
+            destinationLongitude = lon
+        }
+        commitEndpoints()
+    }
+
+    private func useCurrentLocationAsOrigin() {
+        isResolvingCurrentLocation = true
+        currentLocationMessage = nil
+        Task {
+            defer { isResolvingCurrentLocation = false }
+            do {
+                let coordinate = try await currentLocationService.coordinate()
+                setEndpoint(coordinate, target: .origin)
+                currentLocationMessage = "Using your current location as the route origin."
+            } catch {
+                currentLocationMessage = "Current location is unavailable. You can tap the map or search instead."
+            }
         }
     }
 
@@ -192,6 +219,10 @@ struct DrivingView: View {
         originLongitude = destinationLongitude
         destinationLatitude = oldOriginLat
         destinationLongitude = oldOriginLon
+        commitEndpoints()
+    }
+
+    private func commitEndpoints() {
         try? model.setRouteEndpoints(
             originLatitudeText: originLatitude,
             originLongitudeText: originLongitude,
@@ -208,10 +239,7 @@ struct DrivingView: View {
             total += prior.distance(to: coordinate)
             prior = coordinate
         }
-        if total >= 1000 {
-            return String(format: "%.2f km", total / 1000)
-        }
-        return String(format: "%.0f m", total)
+        return total >= 1000 ? String(format: "%.2f km", total / 1000) : String(format: "%.0f m", total)
     }
 
     private func formatDuration(_ seconds: Double) -> String {
