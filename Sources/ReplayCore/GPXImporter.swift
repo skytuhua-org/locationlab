@@ -111,9 +111,3 @@ public struct GPXImporter: GPXImporting {
         return String(lowercased[valueStart..<valueEnd])
     }
 }
-
-public struct RecordedTrackCompiler: RecordedTrackCompiling {
-    public init() {}
-    public func compile(_ track: GPXTrack, gapPolicy: GapPolicy) throws -> Timeline { throw ContractError.notImplemented }
-    public func compileConstantSpeed(_ track: GPXTrack, metersPerSecond: Double, gapPolicy: GapPolicy) throws -> Timeline { throw ContractError.notImplemented }
-}
