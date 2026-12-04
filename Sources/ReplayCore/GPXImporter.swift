@@ -1,21 +1,49 @@
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 import LocationContracts
 
 /// Bounded, offline GPX importer. Parsing never reads disk or network resources.
 public struct GPXImporter: GPXImporting {
     public static let maximumInputBytes = 25 * 1024 * 1024
     public static let maximumPointCount = 250_000
+    public static let maximumXMLDepth = 64
+    public static let maximumCapturedTextBytes = 4_096
+    public static let maximumDiagnosticCount = 10_000
 
-    public init() {}
+    private let limits: GPXParserLimits
+
+    public init() {
+        self.limits = .default
+    }
+
+    init(limits: GPXParserLimits) {
+        self.limits = limits
+    }
 
     public func parse(_ data: Data) throws -> GPXDocument {
         if Task.isCancelled { throw ReplayError.cancelled }
-        let text = try Self.validatedUTF8Text(from: data)
+        _ = try Self.validatedUTF8Text(from: data)
         if Task.isCancelled { throw ReplayError.cancelled }
-        _ = text
         let digest = SHA256.hexDigest(of: data)
-        _ = digest
-        throw ContractError.notImplemented
+
+        let parser = XMLParser(data: data)
+        parser.shouldProcessNamespaces = true
+        parser.shouldResolveExternalEntities = false
+        parser.externalEntityResolvingPolicy = .never
+        let delegate = GPXParserDelegate(limits: limits)
+        parser.delegate = delegate
+
+        let completed = parser.parse()
+        if let fatalError = delegate.fatalReplayError {
+            throw fatalError
+        }
+        guard completed, !delegate.xmlParserFailed else {
+            throw ReplayError.malformedXML
+        }
+        if Task.isCancelled { throw ReplayError.cancelled }
+        return try delegate.makeDocument(originalSHA256: digest)
     }
 
     static func validatedUTF8Text(from data: Data) throws -> String {
