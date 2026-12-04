@@ -18,7 +18,7 @@ let package = Package(
         .target(name: "DrivingCore", dependencies: ["LocationContracts"]),
         .target(name: "DeviceRuntime", dependencies: ["LocationContracts"]),
         .target(name: "AppModel", dependencies: ["LocationContracts"]),
-        .executableTarget(name: "HostValidation", dependencies: ["LocationContracts", "ReplayCore", "DeviceRuntime"]),
+        .executableTarget(name: "HostValidation", dependencies: ["LocationContracts", "ReplayCore", "DrivingCore", "DeviceRuntime"]),
         .testTarget(name: "LocationContractsTests", dependencies: ["LocationContracts"]),
         .testTarget(name: "ReplayCoreTests", dependencies: ["ReplayCore", "LocationContracts"]),
         .testTarget(name: "DrivingCoreTests", dependencies: ["DrivingCore", "LocationContracts"]),

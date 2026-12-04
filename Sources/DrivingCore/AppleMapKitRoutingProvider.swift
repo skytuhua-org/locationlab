@@ -1,12 +1,12 @@
 import Foundation
 @preconcurrency import MapKit
 import LocationContracts
-import DrivingCore
 
 /// Explicit user-requested Apple Maps directions. Network route geometry is used only after the owner-approved MapKit scope.
-struct AppleMapKitRoutingProvider: RoutingProvider {
-    func route(_ request: RouteRequest) async throws -> RoutePlan {
-        guard request.origin != request.destination else { throw ContractError.invalidInput }
+public struct AppleMapKitRoutingProvider: RoutingProvider {
+    public init() {}
+    public func route(_ request: RouteRequest) async throws -> RoutePlan {
+        guard request.origin != request.destination, request.waypoints.isEmpty else { throw ContractError.invalidInput }
         let directionsRequest = MKDirections.Request()
         directionsRequest.source = MKMapItem(placemark: MKPlacemark(coordinate: CLLocationCoordinate2D(
             latitude: request.origin.latitude,

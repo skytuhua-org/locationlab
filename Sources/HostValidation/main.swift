@@ -1,6 +1,7 @@
 import Foundation
 import LocationContracts
 import ReplayCore
+import DrivingCore
 import DeviceRuntime
 
 private enum HostValidationError: Error, CustomStringConvertible {
@@ -17,6 +18,8 @@ private enum HostValidationError: Error, CustomStringConvertible {
               locationlab-host hold rp <helper> <device-ip> <pairing-file> <latitude> <longitude> <seconds>
               locationlab-host gpx usb <helper> <gpx-file> <maximum-mps> <playback-rate>
               locationlab-host gpx rp <helper> <device-ip> <pairing-file> <gpx-file> <maximum-mps> <playback-rate>
+              locationlab-host drive usb <helper> <origin-latitude> <origin-longitude> <destination-latitude> <destination-longitude>
+              locationlab-host drive rp <helper> <device-ip> <pairing-file> <origin-latitude> <origin-longitude> <destination-latitude> <destination-longitude>
             """
         case .invalidInput(let detail), .validationFailed(let detail):
             return detail
@@ -61,6 +64,8 @@ private struct LocationLabHostValidation {
             try await runHold(arguments)
         case "gpx":
             try await runGPX(arguments)
+        case "drive":
+            try await runDrive(arguments)
         default:
             throw HostValidationError.usage
         }
@@ -148,6 +153,7 @@ private struct LocationLabHostValidation {
             + UInt64(min(playbackSeconds + 10, 7_200) * 1_000_000_000)
 
         var sawAcknowledgedWrite = false
+        var completedMovement = false
         while await harness.clock.nowNanoseconds() < deadlineNanoseconds {
             let snapshot = await session.snapshot()
             sawAcknowledgedWrite = sawAcknowledgedWrite || snapshot.lastAcknowledgedSequence != nil
@@ -157,6 +163,7 @@ private struct LocationLabHostValidation {
             if snapshot.phase == .stopped { break }
             if snapshot.phase == .unknown { throw HostValidationError.validationFailed("session entered unknown state") }
             if snapshot.phase == .holding, snapshot.legIndex == timeline.legs.count - 1 {
+                completedMovement = true
                 break
             }
             try? await Task.sleep(nanoseconds: 100_000_000)
@@ -166,8 +173,71 @@ private struct LocationLabHostValidation {
         await harness.backend.disconnect()
         let final = await session.snapshot()
         print("gpx-validation outcome=\(outcome.rawValue) phase=\(final.phase.rawValue) acknowledged=\(sawAcknowledgedWrite)")
-        guard sawAcknowledgedWrite, outcome == .serviceAcknowledged else {
-            throw HostValidationError.validationFailed("GPX validation did not complete with acknowledged set and clear")
+        guard sawAcknowledgedWrite, completedMovement, outcome == .serviceAcknowledged else {
+            throw HostValidationError.validationFailed("GPX validation did not complete movement with acknowledged set and clear")
+        }
+    }
+
+
+    private static func runDrive(_ arguments: [String]) async throws {
+        let spec: ConnectionSpec
+        let coordinateText: [String]
+        if arguments.count == 7, arguments[1] == "usb" {
+            spec = .usb(helper: arguments[2])
+            coordinateText = Array(arguments[3...6])
+        } else if arguments.count == 9, arguments[1] == "rp" {
+            spec = .remotePairing(helper: arguments[2], deviceIP: arguments[3], pairingFile: arguments[4])
+            coordinateText = Array(arguments[5...8])
+        } else {
+            throw HostValidationError.usage
+        }
+        guard coordinateText.count == 4,
+              let originLatitude = Double(coordinateText[0]), originLatitude.isFinite, (-90...90).contains(originLatitude),
+              let originLongitude = Double(coordinateText[1]), originLongitude.isFinite, (-180...180).contains(originLongitude),
+              let destinationLatitude = Double(coordinateText[2]), destinationLatitude.isFinite, (-90...90).contains(destinationLatitude),
+              let destinationLongitude = Double(coordinateText[3]), destinationLongitude.isFinite, (-180...180).contains(destinationLongitude) else {
+            throw HostValidationError.invalidInput("invalid drive endpoint coordinate")
+        }
+
+        let origin = try Coordinate(latitude: originLatitude, longitude: originLongitude)
+        let destination = try Coordinate(latitude: destinationLatitude, longitude: destinationLongitude)
+        let request = RouteRequest(origin: origin, destination: destination)
+        let plan = try await AppleMapKitRoutingProvider().route(request)
+        guard plan.policy.simulationAuthorized else { throw HostValidationError.validationFailed("route is not authorized for simulation") }
+        let result = try DrivingCompiler().compile(route: plan, profile: VehicleProfile())
+        guard result.timeline.source == .generatedDriving else { throw HostValidationError.validationFailed("route did not compile as driving") }
+        guard result.timeline.durationSeconds <= 7_200 else {
+            throw HostValidationError.invalidInput("drive validation is limited to routes of at most two hours")
+        }
+
+        let harness = try makeHarness(spec)
+        let session = harness.session
+        try await session.start(result.timeline, playbackRate: 1)
+        let routeDistance = zip(plan.vertices, plan.vertices.dropFirst()).map { $0.0.distance(to: $0.1) }.reduce(0, +)
+        print("drive-validation route-distance-m=\(routeDistance) modeled-duration-s=\(result.timeline.durationSeconds)")
+
+        let startNanoseconds = await harness.clock.nowNanoseconds()
+        let timeoutNanoseconds = UInt64((result.timeline.durationSeconds + 120) * 1_000_000_000)
+        var sawAcknowledgedWrite = false
+        var completedMovement = false
+        while await harness.clock.nowNanoseconds() < startNanoseconds + timeoutNanoseconds {
+            let snapshot = await session.snapshot()
+            sawAcknowledgedWrite = sawAcknowledgedWrite || snapshot.lastAcknowledgedSequence != nil
+            if snapshot.phase == .unknown { throw HostValidationError.validationFailed("session entered unknown state") }
+            if snapshot.phase == .stopped { break }
+            if snapshot.phase == .holding {
+                completedMovement = true
+                break
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+
+        let outcome = await session.stopAndClear()
+        await harness.backend.disconnect()
+        let final = await session.snapshot()
+        print("drive-validation outcome=\(outcome.rawValue) phase=\(final.phase.rawValue) acknowledged=\(sawAcknowledgedWrite)")
+        guard sawAcknowledgedWrite, completedMovement, outcome == .serviceAcknowledged else {
+            throw HostValidationError.validationFailed("drive validation did not complete movement with acknowledged set and clear")
         }
     }
 
