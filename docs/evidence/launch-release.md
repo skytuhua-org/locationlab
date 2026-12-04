@@ -45,6 +45,7 @@ Validated implementation/integration commit: `c1b28e3e21446a587bfe01e25edeb923c3
 | Maintainer deterministic splice-test repair/full package suite | PASS | `Scripts/test.sh` passed 265/265 XCTest after replacing scheduler-count polling with time advancement while clock reads are paused |
 | Maintainer post-#19 Debug/Release unsigned builds | PASS | both targets built in both configurations; four artifact inspections ended `ARTIFACT_INSPECT_OK` |
 | Maintainer strict iPhone-only artifact inspection after #19 | PASS | Release `UIDeviceFamily` is `[1]` for LocationLab and LocationObserver |
+| Startup/recovery/unknown-state regression coverage in merged package suite | PASS | included in the same 265/265 XCTest run: initial/idle no-start behavior, unavailable-device rejection, persistent unknown stop state, startup recovery not setting a coordinate, failed startup recovery remaining unknown and RecoveryMarker clearing behavior |
 | Release artifact strict distribution-signing inspection | EXPECTED REJECTION | unsigned/adhoc simulator app has no distribution team; not a signed candidate |
 
 No test was removed, skipped, quarantined or converted to a tautology. The `swift test` output also contains a Swift Testing line reporting zero tests because the package currently uses XCTest; the release helper validates the nonzero XCTest aggregate rather than treating that zero-count line as failure or success evidence.
@@ -63,6 +64,15 @@ The bundle identifiers are unique. Version/build match `project.yml`. These are 
 Generated app `UIDeviceFamily` is now `[1]` for both app targets after maintainer PR #19 added explicit target-level iPhone-only metadata. Strict unsigned-artifact inspection passes for Debug and Release simulator bundles. This is metadata validation only, not distribution evidence.
 
 Static release-scope review: no `.entitlements` or `PrivacyInfo.xcprivacy` files are present; `project.yml`, `App`, `Observer` and `Sources` contain no `UIBackgroundModes` or `com.apple.developer` entries. The only location usage string is the observer's when-in-use explanation. UI-test-only arguments and the unknown-clear fake are inside `#if DEBUG` in `App/PreviewComposition.swift`; Release artifact inspection reported zero entitlements XML bytes. This is a preliminary unsigned-bundle review, not a signed-archive or Xcode privacy-report certification.
+
+## Redacted validation support matrix for this revision
+
+| Environment | Result for this revision | Not established |
+|---|---|---|
+| Local macOS 26.6.2, Xcode 26.6, Swift 6.3.3, iPhoneSimulator SDK 26.5 | package XCTest and unsigned Debug/Release simulator builds passed on validated pre-repair merged content; local UI passed 10/10 on temporary iPhone 18 Pro/iOS 27.0 | not a signed-device or distribution result |
+| GitHub macOS 15.8.2, Xcode 16.4, Swift 6.1.2, XcodeGen 2.49.0 | validated implementation commit `c1b28e3e21446a587bfe01e25edeb923c3695ffa` passed 265/265 package XCTest, unsigned Debug/Release builds and 10/10 UI XCTest on temporary iPhone 17/iOS 26.2 | not a signed-device or distribution result |
+| Physical iPhone | NOT RUN/BLOCKED: no authorized device, signing identity, team or provisioning input | no hardware/OS compatibility, background behavior or native-transport claim |
+| Live network/provider routing | NOT RUN/BLOCKED: no owner-approved provider terms, credential or regional validation | no live-traffic or provider compatibility claim |
 
 ## Apple/platform policy review
 
