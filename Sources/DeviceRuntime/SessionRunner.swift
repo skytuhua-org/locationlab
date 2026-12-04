@@ -253,7 +253,7 @@ public actor SessionRunner: SessionControlling {
         }
 
         beginStop()
-        let task = Task { await self.finishStop() }
+        let task = Task { [weak self] in await self?.finishStop() ?? .unknown }
         activeStopTask = task
         return await task.value
     }
@@ -450,8 +450,8 @@ public actor SessionRunner: SessionControlling {
     private func startProducer(generation producerGeneration: UInt64, origin: UInt64) {
         producerTask?.cancel()
         producerActive = true
-        producerTask = Task {
-            await self.producerLoop(generation: producerGeneration, origin: origin)
+        producerTask = Task { [weak self] in
+            await self?.producerLoop(generation: producerGeneration, origin: origin)
         }
     }
 
@@ -517,8 +517,8 @@ public actor SessionRunner: SessionControlling {
         writerRunning = true
         writerEpoch &+= 1
         let epoch = writerEpoch
-        writerTask = Task {
-            await self.writerLoop(generation: writerGeneration, epoch: epoch)
+        writerTask = Task { [weak self] in
+            await self?.writerLoop(generation: writerGeneration, epoch: epoch)
         }
     }
 
@@ -766,9 +766,9 @@ public actor SessionRunner: SessionControlling {
         guard let reporting = backend as? any BackendHealthReporting else { return }
         let stream = await reporting.healthEvents()
         guard generation == sessionGeneration else { return }
-        healthTask = Task {
+        healthTask = Task { [weak self] in
             for await event in stream {
-                self.handleHealthEvent(event, generation: sessionGeneration)
+                await self?.handleHealthEvent(event, generation: sessionGeneration)
                 return
             }
         }
