@@ -1,16 +1,14 @@
 import SwiftUI
-import LocationContracts
 import AppModel
 
 @main
-struct LocationLabApp: App {
+@MainActor struct LocationLabApp: App {
+    @State private var model = PreviewComposition.makeModel()
+
     var body: some Scene {
         WindowGroup {
             NavigationStack {
-                ContentUnavailableView("Implementation scaffold", systemImage: "location.slash",
-                    description: Text("No location simulation is active. Device and traffic backends are not implemented."))
-                    .navigationTitle("LocationLab")
-                    .accessibilityIdentifier("starter-status")
+                SetupView(model: model)
             }
         }
     }

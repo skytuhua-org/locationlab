@@ -283,3 +283,47 @@ actor FakeRoutingProvider: RoutingProvider {
         return try responses.removeFirst().get()
     }
 }
+
+actor ManualMonotonicClock: MonotonicClock {
+    private struct Waiter {
+        let id: UInt64
+        let deadline: UInt64
+        let continuation: CheckedContinuation<Void, Error>
+    }
+
+    private var now: UInt64 = 0
+    private var nextID: UInt64 = 0
+    private var waiters: [Waiter] = []
+
+    func nowNanoseconds() async -> UInt64 { now }
+
+    func sleep(untilNanoseconds deadline: UInt64) async throws {
+        if now >= deadline { return }
+        let id = nextID
+        nextID &+= 1
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                if now >= deadline {
+                    continuation.resume()
+                } else {
+                    waiters.append(Waiter(id: id, deadline: deadline, continuation: continuation))
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id: id) }
+        }
+    }
+
+    private func cancelWaiter(id: UInt64) {
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        let waiter = waiters.remove(at: index)
+        waiter.continuation.resume(throwing: CancellationError())
+    }
+
+    func advance(by seconds: Double) {
+        now &+= UInt64(seconds * 1_000_000_000)
+        let ready = waiters.filter { $0.deadline <= now }
+        waiters.removeAll { $0.deadline <= now }
+        ready.forEach { $0.continuation.resume() }
+    }
+}

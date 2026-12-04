@@ -21,18 +21,27 @@ public final class LocationLabModel {
     @ObservationIgnored private var activeRouteOperationID: UInt64?
     @ObservationIgnored private var routeProviderWorker: Task<RoutePlan, Error>?
     @ObservationIgnored private var routeCompileWorker: Task<DrivingResult, Error>?
+    @ObservationIgnored public let refreshCoordinator: RouteRefreshCoordinator?
 
     public init(
         dependencies: AppDependencies,
         executionMode: ExecutionMode = .preview,
         mode: AppMode = .hold,
         routingEnabled: Bool = true,
-        routingIsSynthetic: Bool = true
+        routingIsSynthetic: Bool = true,
+        initialTrafficPresentation: TrafficPresentation = .unavailable,
+        refreshClock: (any MonotonicClock)? = nil
     ) {
         self.dependencies = dependencies
+        if let refreshClock {
+            self.refreshCoordinator = RouteRefreshCoordinator(routing: dependencies.routing, driving: dependencies.driving, session: dependencies.session, clock: refreshClock)
+        } else {
+            self.refreshCoordinator = nil
+        }
         self.state = AppState(
             mode: mode,
             executionMode: executionMode,
+            trafficPresentation: initialTrafficPresentation,
             routingEnabled: routingEnabled,
             routeDataIsSynthetic: routingIsSynthetic
         )
@@ -397,6 +406,7 @@ public final class LocationLabModel {
             if !isInactive(snapshot.phase) {
                 state.activeRouteRequest = request
                 state.activeRoutePlan = plan
+                refreshCoordinator?.start(route: plan, request: request, sessionGeneration: snapshot.generation)
             }
         } catch {
             guard epoch == sessionEpoch, activeRouteOperationID == operationID else { return }
@@ -409,6 +419,7 @@ public final class LocationLabModel {
     }
 
     public func pause() async {
+        refreshCoordinator?.pause()
         await dependencies.session.pause()
         await refreshSnapshot()
     }
@@ -416,6 +427,7 @@ public final class LocationLabModel {
     public func resume() async {
         do {
             try await dependencies.session.resume()
+            refreshCoordinator?.resume()
             await refreshSnapshot()
         } catch {
             state.errorMessage = AppErrorPresentation.message(for: error)
@@ -448,6 +460,7 @@ public final class LocationLabModel {
         let snapshot = await dependencies.session.snapshot()
         state.session = snapshot
         state.activeSessionKind = .none
+        refreshCoordinator?.stop()
         state.activeRouteRequest = nil
         state.activeRoutePlan = nil
         state.clearOutcomeMessage = AppErrorPresentation.stopOutcomeMessage(outcome)
@@ -457,6 +470,19 @@ public final class LocationLabModel {
     public func refreshSnapshot() async {
         let snapshot = await dependencies.session.snapshot()
         state.session = snapshot
+        if let refreshCoordinator {
+            if let updatedRoute = refreshCoordinator.updatedRoutePlan, state.activeSessionKind == .driving {
+                state.activeRoutePlan = updatedRoute
+            }
+            switch refreshCoordinator.status {
+            case .inactive, .scheduled:
+                break
+            case .refreshed(let retrievedAt):
+                if !state.routeDataIsSynthetic { state.trafficPresentation = .estimated(retrievedAt: retrievedAt) }
+            case .stale, .routeChanged:
+                state.trafficPresentation = .stale
+            }
+        }
         if snapshot.phase == .idle || snapshot.phase == .stopped || snapshot.phase == .unknown {
             state.activeSessionKind = .none
         }
@@ -532,8 +558,8 @@ public final class LocationLabModel {
     }
 }
 
-enum CoordinateTextParser {
-    static func parse(latitudeText: String, longitudeText: String) throws -> Coordinate {
+public enum CoordinateTextParser {
+    public static func parse(latitudeText: String, longitudeText: String) throws -> Coordinate {
         let latitudeToken = latitudeText.trimmingCharacters(in: .whitespacesAndNewlines)
         let longitudeToken = longitudeText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !latitudeToken.isEmpty, !longitudeToken.isEmpty else { throw CoordinateInputError.incomplete }

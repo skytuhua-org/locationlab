@@ -1,0 +1,143 @@
+import XCTest
+
+@MainActor
+final class LocationLabUITests: XCTestCase {
+    private func launchApp(extraArguments: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-preview"] + extraArguments
+        app.launch()
+        return app
+    }
+
+    private func typeText(_ text: String, into field: XCUIElement) {
+        field.tap()
+        field.typeText(text)
+    }
+
+    private func enterHoldCoordinate(_ app: XCUIApplication, latitude: String = "37", longitude: String = "-122") {
+        typeText(latitude, into: app.textFields["latitude-input"])
+        typeText(longitude, into: app.textFields["longitude-input"])
+    }
+
+    func testInitialInactiveNoPermission() {
+        let app = launchApp()
+
+        XCTAssertTrue(app.staticTexts["Preview only"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["mode-hold"].exists)
+        XCTAssertTrue(app.buttons["mode-drive"].exists)
+        XCTAssertTrue(app.buttons["mode-gpx"].exists)
+        XCTAssertFalse(app.buttons["stop-session"].exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
+    func testHoldInvalidInputsDisabled() {
+        let app = launchApp()
+        enterHoldCoordinate(app, latitude: "999", longitude: "0")
+
+        XCTAssertFalse(app.buttons["start-hold"].isEnabled)
+    }
+
+    func testExplicitHoldStartPreview() {
+        let app = launchApp()
+        enterHoldCoordinate(app)
+
+        let start = app.buttons["start-hold"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        XCTAssertTrue(start.isEnabled)
+        start.tap()
+
+        XCTAssertTrue(app.staticTexts["Holding"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["stop-session"].exists)
+        XCTAssertTrue(app.staticTexts["Last service acknowledgement: none"].exists)
+    }
+
+    func testPauseResumeGPXSyntheticTrack() {
+        let app = launchApp()
+        startSyntheticReplay(app)
+
+        XCTAssertTrue(app.staticTexts["Running"].waitForExistence(timeout: 5))
+        app.buttons["pause-session"].tap()
+        XCTAssertTrue(app.staticTexts["Paused"].waitForExistence(timeout: 5))
+        app.buttons["resume-session"].tap()
+        XCTAssertTrue(app.staticTexts["Running"].waitForExistence(timeout: 5))
+    }
+
+    func testBoundaryConfirmation() {
+        let app = launchApp(extraArguments: ["-uitest-fast-gpx"])
+        startSyntheticReplay(app)
+
+        XCTAssertTrue(app.staticTexts["Segment boundary"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["confirm-boundary"].isEnabled)
+        app.buttons["confirm-boundary"].tap()
+        XCTAssertTrue(app.staticTexts["Running"].waitForExistence(timeout: 5))
+    }
+
+    private func startSyntheticReplay(_ app: XCUIApplication) {
+        app.buttons["mode-gpx"].tap()
+        XCTAssertTrue(app.buttons["load-synthetic-gpx"].waitForExistence(timeout: 5))
+        app.buttons["load-synthetic-gpx"].tap()
+        let compile = app.buttons["compile-recorded-gpx"]
+        XCTAssertTrue(compile.waitForExistence(timeout: 5))
+        compile.tap()
+        let start = app.buttons["start-replay"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        start.tap()
+    }
+
+    func testStopUnknownFailureFakeScenario() {
+        let app = launchApp(extraArguments: ["-uitest-unknown-stop"])
+        enterHoldCoordinate(app)
+        app.buttons["start-hold"].tap()
+        XCTAssertTrue(app.staticTexts["Holding"].waitForExistence(timeout: 5))
+
+        app.buttons["stop-session"].tap()
+
+        XCTAssertTrue(app.staticTexts["State unknown"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["clear-outcome"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["start-hold"].isEnabled)
+    }
+
+    func testRoutePreviewRequiresConfirm() {
+        let app = launchApp()
+        app.buttons["mode-drive"].tap()
+        typeText("37", into: app.textFields["origin-latitude-input"])
+        typeText("-122", into: app.textFields["origin-longitude-input"])
+        typeText("37.001", into: app.textFields["destination-latitude-input"])
+        typeText("-122", into: app.textFields["destination-longitude-input"])
+
+        app.buttons["calculate-route"].tap()
+        XCTAssertTrue(app.staticTexts["Synthetic route preview"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["start-driving"].isEnabled)
+        app.buttons["confirm-route-origin"].tap()
+        XCTAssertTrue(app.buttons["start-driving"].isEnabled)
+        app.buttons["start-driving"].tap()
+        XCTAssertTrue(app.staticTexts["Running"].waitForExistence(timeout: 5))
+    }
+
+    func testTrafficStaleLabel() {
+        let app = launchApp(extraArguments: ["-uitest-traffic-stale"])
+
+        XCTAssertTrue(app.staticTexts["traffic-status"].waitForExistence(timeout: 5))
+    }
+
+    func testDeniedUnavailableRealMode() {
+        let app = launchApp(extraArguments: ["-uitest-device-unavailable"])
+
+        XCTAssertTrue(app.staticTexts["Device simulation unavailable"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["device-unavailable-label"].exists)
+        enterHoldCoordinate(app)
+        XCTAssertFalse(app.buttons["start-hold"].isEnabled)
+    }
+
+    func testAccessibilityIdentifiers() {
+        let app = launchApp()
+
+        XCTAssertTrue(app.buttons["mode-hold"].exists)
+        XCTAssertTrue(app.buttons["mode-drive"].exists)
+        XCTAssertTrue(app.buttons["mode-gpx"].exists)
+        XCTAssertTrue(app.textFields["latitude-input"].exists)
+        XCTAssertTrue(app.textFields["longitude-input"].exists)
+        XCTAssertTrue(app.buttons["start-hold"].exists)
+        XCTAssertTrue(app.staticTexts["preview-label"].exists)
+    }
+}

@@ -151,4 +151,13 @@ public struct AppState: Equatable, Sendable {
     public var hasUnresolvedUnknownStop: Bool {
         session.phase == .unknown || session.stopOutcome == .unknown
     }
+
+    public var deviceIsUnavailable: Bool {
+        if case .deviceUnavailable = executionMode { return true }
+        return false
+    }
+
+    public var canRequestNewSession: Bool {
+        activeSessionKind == .none && !hasUnresolvedUnknownStop && !deviceIsUnavailable
+    }
 }
