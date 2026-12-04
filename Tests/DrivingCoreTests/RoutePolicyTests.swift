@@ -115,6 +115,16 @@ final class RoutePolicyTests: XCTestCase, @unchecked Sendable {
         }
     }
 
+    func testHTTPClientRejectsNonHTTPSBeforeNetwork() async throws {
+        let client = URLSessionHTTPClient()
+        let url = try XCTUnwrap(URL(string: "http://example.invalid/route"))
+        await assertAsyncThrows({
+            _ = try await client.get(URLRequest(url: url))
+        }) {
+            XCTAssertEqual($0 as? DrivingError, .invalidRequest)
+        }
+    }
+
     func testRejectsTooManyWaypointsBeforeRequest() async throws {
         let origin = try testCoordinate(0, 0)
         let destination = try testCoordinate(0, 0.1)

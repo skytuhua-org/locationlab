@@ -197,6 +197,55 @@ final class DrivingCompilerTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(first, second)
     }
 
+    func testLinearTimeInterpolationErrorIsBounded() throws {
+        let result = try DrivingCompiler().compile(route: timedRoute(edgeCount: 1, durations: [90], speedLimit: nil, estimatedDuration: 90), profile: VehicleProfile())
+        let knots = result.timeline.legs[0].knots
+        for (a, b) in zip(knots, knots.dropFirst()) {
+            let dt = b.elapsedSeconds - a.elapsedSeconds
+            let ds = b.distanceMeters - a.distanceMeters
+            guard dt > 0, ds > 0, let v0 = a.modeledSpeedMPS, let v1 = b.modeledSpeedMPS else { continue }
+            let half = dt / 2
+            let acceleration = (v1 - v0) / dt
+            let exactDistance = v0 * half + 0.5 * acceleration * half * half
+            let linearDistance = ds / 2
+            XCTAssertLessThan(abs(exactDistance - linearDistance), 0.1)
+        }
+    }
+
+    func testPartialGridRoundaboutAndParallelSegments() throws {
+        let vertices = [
+            try testCoordinate(0, 0),
+            try testCoordinate(0, 0.0001),
+            try testCoordinate(0.0001, 0.0001),
+            try testCoordinate(0.0001, 0),
+            try testCoordinate(0, 0)
+        ]
+        let geometry = try PathGeometry(vertices: vertices)
+        let route = testRoute(vertices: vertices, annotations: (0..<4).map {
+            testAnnotation(edgeIndex: $0, providerDistance: geometry.cumulativeMeters[$0 + 1] - geometry.cumulativeMeters[$0], duration: 10, speedLimit: 30)
+        })
+        let result = try DrivingCompiler().compile(route: route, profile: VehicleProfile())
+        XCTAssertGreaterThan(result.timeline.durationSeconds, 0)
+        for vertex in vertices {
+            XCTAssertTrue(result.timeline.legs[0].knots.contains { $0.coordinate == vertex })
+        }
+    }
+
+    func testAntimeridianTurnUsesShortLongitudeDelta() throws {
+        let vertices = [
+            try testCoordinate(0, 179.99995),
+            try testCoordinate(0, -179.99995),
+            try testCoordinate(0.0001, -179.99995)
+        ]
+        let geometry = try PathGeometry(vertices: vertices)
+        let route = testRoute(vertices: vertices, annotations: (0..<2).map {
+            testAnnotation(edgeIndex: $0, providerDistance: geometry.cumulativeMeters[$0 + 1] - geometry.cumulativeMeters[$0], duration: 10, speedLimit: 30)
+        })
+        let result = try DrivingCompiler().compile(route: route, profile: VehicleProfile())
+        XCTAssertGreaterThan(result.timeline.durationSeconds, 0)
+        XCTAssertEqual(result.timeline.legs[0].knots.last?.coordinate, vertices.last)
+    }
+
     func testLongSyntheticStressRouteBelowCaps() throws {
         let route = try timedRoute(edgeCount: 40, durations: Array(repeating: 20, count: 40), speedLimit: 30)
         let result = try DrivingCompiler().compile(route: route, profile: VehicleProfile())

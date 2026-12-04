@@ -137,7 +137,14 @@ actor FakeHTTPClient: HTTPClient {
     var requestCount: Int { requests.count }
 
     func get(_ request: URLRequest) async throws -> HTTPResponse {
-        requests.append(request.url?.absoluteString ?? "<missing>")
+        var sanitized = "<missing>"
+        if let url = request.url, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            components.queryItems = components.queryItems?.map { item in
+                item.name == "access_token" ? URLQueryItem(name: item.name, value: "<redacted>") : item
+            }
+            sanitized = components.url?.absoluteString ?? "<missing>"
+        }
+        requests.append(sanitized)
         switch behavior {
         case .response(let response): return response
         case .failure(let error): throw error

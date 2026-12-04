@@ -348,7 +348,8 @@ enum SpeedPlanner {
 
     private static func planar(_ coordinate: Coordinate, origin: Coordinate) -> (x: Double, y: Double) {
         let meanLatitude = (coordinate.latitude + origin.latitude) * 0.5 * .pi / 180
-        let x = (coordinate.longitude - origin.longitude) * .pi / 180 * Coordinate.earthRadiusMeters * cos(meanLatitude)
+        let longitudeDelta = (coordinate.longitude - origin.longitude + 540).truncatingRemainder(dividingBy: 360) - 180
+        let x = longitudeDelta * .pi / 180 * Coordinate.earthRadiusMeters * cos(meanLatitude)
         let y = (coordinate.latitude - origin.latitude) * .pi / 180 * Coordinate.earthRadiusMeters
         return (x, y)
     }

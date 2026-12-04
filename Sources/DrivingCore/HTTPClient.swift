@@ -36,6 +36,7 @@ public struct URLSessionHTTPClient: HTTPClient {
 
     public func get(_ request: URLRequest) async throws -> HTTPResponse {
         do {
+            guard request.url?.scheme == "https" else { throw DrivingError.invalidRequest }
             try Task.checkCancellation()
             let (bytes, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse else { throw DrivingError.transportFailure }
