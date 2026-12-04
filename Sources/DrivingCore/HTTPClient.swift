@@ -1,0 +1,73 @@
+import Foundation
+import LocationContracts
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+public struct HTTPResponse: Equatable, Sendable {
+    public let statusCode: Int
+    public let data: Data
+
+    public init(statusCode: Int, data: Data) {
+        self.statusCode = statusCode
+        self.data = data
+    }
+}
+
+public protocol HTTPClient: Sendable {
+    func get(_ request: URLRequest) async throws -> HTTPResponse
+}
+
+/// Bounded HTTPS transport adapter. It uses an ephemeral session, does not retry,
+/// rejects redirects, and maps cancellation without exposing transport internals.
+public struct URLSessionHTTPClient: HTTPClient {
+    public let maximumResponseBytes: Int
+    private let session: URLSession
+
+    public init(timeoutSeconds: TimeInterval = 15, maximumResponseBytes: Int = RouteNormalizer.maximumResponseBytes) {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = timeoutSeconds
+        configuration.timeoutIntervalForResource = timeoutSeconds
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.urlCache = nil
+        self.session = URLSession(configuration: configuration, delegate: NoRedirectDelegate(), delegateQueue: nil)
+        self.maximumResponseBytes = maximumResponseBytes
+    }
+
+    public func get(_ request: URLRequest) async throws -> HTTPResponse {
+        do {
+            try Task.checkCancellation()
+            let (bytes, response) = try await session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse else { throw DrivingError.transportFailure }
+            var data = Data()
+            data.reserveCapacity(min(maximumResponseBytes, 1024 * 1024))
+            for try await byte in bytes {
+                if data.count >= maximumResponseBytes { throw DrivingError.responseLimitExceeded }
+                data.append(byte)
+                try Task.checkCancellation()
+            }
+            return HTTPResponse(statusCode: http.statusCode, data: data)
+        } catch let error as DrivingError {
+            throw error
+        } catch is CancellationError {
+            throw ContractError.cancelled
+        } catch {
+            if Task.isCancelled { throw ContractError.cancelled }
+            throw DrivingError.transportFailure
+        }
+    }
+}
+
+/// Immutable delegate; unchecked Sendable is scoped to Foundation's delegate callback
+/// requirements and no mutable state exists.
+private final class NoRedirectDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
