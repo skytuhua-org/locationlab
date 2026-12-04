@@ -5,6 +5,7 @@ import LocationContracts
 @MainActor
 final class ObserverModel: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published private(set) var permissionText = "Location permission has not been requested."
+    @Published private(set) var updateStatusText: String?
     @Published private(set) var sampleCount = 0
     @Published private(set) var latestSourceText = "No receiver samples."
     @Published private(set) var recording = false
@@ -23,6 +24,7 @@ final class ObserverModel: NSObject, ObservableObject, CLLocationManagerDelegate
 
     func startRecording() {
         startRequested = true
+        updateStatusText = nil
         switch manager.authorizationStatus {
         case .notDetermined:
             permissionText = "Requesting when-in-use location permission."
@@ -47,6 +49,7 @@ final class ObserverModel: NSObject, ObservableObject, CLLocationManagerDelegate
     func stopRecording() {
         startRequested = false
         recording = false
+        updateStatusText = nil
         manager.stopUpdatingLocation()
         Task { await recorder.stop() }
     }
@@ -85,6 +88,7 @@ final class ObserverModel: NSObject, ObservableObject, CLLocationManagerDelegate
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         let arrival = DispatchTime.now().uptimeNanoseconds
         Task { @MainActor in
+            if !locations.isEmpty { self.updateStatusText = nil }
             for location in locations {
                 guard let coordinate = try? Coordinate(
                     latitude: location.coordinate.latitude,
@@ -115,7 +119,7 @@ final class ObserverModel: NSObject, ObservableObject, CLLocationManagerDelegate
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         Task { @MainActor in
-            self.permissionText = "Location updates failed. Recording state is unchanged."
+            self.updateStatusText = "Location updates failed. Recording state is unchanged."
         }
     }
 
@@ -137,7 +141,7 @@ struct ObserverView: View {
         VStack(spacing: 16) {
             Text("Independent Location Observer")
                 .font(.title2)
-            Text(model.permissionText)
+            Text(model.updateStatusText ?? model.permissionText)
                 .multilineTextAlignment(.center)
             Text("Samples: \(model.sampleCount)")
                 .accessibilityIdentifier("observer.sampleCount")
