@@ -9,6 +9,7 @@ private actor FakeDeveloperTransport: DeveloperTransport {
     var setError: Error?
     var acknowledgement = true
     var delayNanoseconds: UInt64 = 0
+    var prepareDelayNanoseconds: UInt64 = 0
     let clock: ManualClock?
     private(set) var calls: [Call] = []
     private(set) var inFlight = 0
@@ -17,6 +18,7 @@ private actor FakeDeveloperTransport: DeveloperTransport {
     init(clock: ManualClock? = nil) { self.clock = clock }
     func prepare() async throws -> DeviceTransportPreparation {
         calls.append(.prepare)
+        if prepareDelayNanoseconds > 0, let clock { try await clock.sleep(untilNanoseconds: prepareDelayNanoseconds) }
         if let prepareError { throw prepareError }
         return preparation
     }
@@ -134,6 +136,39 @@ final class DeviceServiceBackendTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(calls.filter { $0 == .close }.count, 1)
     }
 
+    func testCloseDuringPrepareQuarantinesChannel() async throws {
+        let clock = ManualClock()
+        let transport = FakeDeveloperTransport(clock: clock)
+        await transport.setPrepareDelayNanoseconds(4_000_000_000)
+        let backend = DeviceServiceBackend(transport: transport, clock: clock)
+        let prepare = Task { try await backend.prepare() }
+        let registered = await pumpUntil { await clock.waiterCount() >= 2 }
+        XCTAssertTrue(registered)
+        await backend.disconnect()
+        try await clock.advance(by: 4_000_000_000)
+        await expectAsyncThrows { try await prepare.value }
+        await expectAsyncThrows { try await backend.prepare() } verify: { error in
+            XCTAssertEqual(error as? RuntimeError, .backendUnavailable)
+        }
+    }
+
+    func testCloseDuringWriteQuarantinesChannel() async throws {
+        let clock = ManualClock()
+        let transport = FakeDeveloperTransport(clock: clock)
+        await transport.setDelayNanoseconds(1_000_000_000)
+        let backend = DeviceServiceBackend(transport: transport, clock: clock)
+        _ = try await backend.prepare()
+        let write = Task { try await backend.setCoordinate(try runtimeCoordinate(), sequence: 0) }
+        let registered = await pumpUntil { await clock.waiterCount() >= 2 }
+        XCTAssertTrue(registered)
+        await backend.disconnect()
+        try await clock.advance(by: 1_000_000_000)
+        await expectAsyncThrows { try await write.value }
+        await expectAsyncThrows { try await backend.prepare() } verify: { error in
+            XCTAssertEqual(error as? RuntimeError, .backendUnavailable)
+        }
+    }
+
     func testErrorRedaction() async {
         let transport = FakeDeveloperTransport()
         await transport.setSetError(NSError(domain: "private-token-secret-udid", code: 1))
@@ -180,4 +215,5 @@ private extension FakeDeveloperTransport {
     func setPreparation(_ value: DeviceTransportPreparation) { preparation = value }
     func setSetError(_ value: Error?) { setError = value }
     func setDelayNanoseconds(_ value: UInt64) { delayNanoseconds = value }
+    func setPrepareDelayNanoseconds(_ value: UInt64) { prepareDelayNanoseconds = value }
 }

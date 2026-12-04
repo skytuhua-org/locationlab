@@ -32,7 +32,40 @@ Decision: **A2 implementation remains blocked for release activation.** The foll
 
 Until those prerequisites exist, no native transport may be enabled in ordinary Release, and no compatibility matrix row may be marked supported. Compilation alone is not activation evidence.
 
+## Compile and ABI validation actually performed
+
+In a disposable upstream checkout at the reviewed revision, using macOS 26.6 arm64, Xcode 26.6 (17F113), and rustc 1.99.0, the following feature set was checked and built without modifying upstream source:
+
+```sh
+cargo check -p idevice-ffi --target aarch64-apple-ios \
+  --no-default-features --features 'dvt,location_simulation,rsd,remote_pairing,tunnel_tcp_stack,rustcrypto'
+cargo check -p idevice-ffi --target aarch64-apple-ios-sim \
+  --no-default-features --features 'dvt,location_simulation,rsd,remote_pairing,tunnel_tcp_stack,rustcrypto'
+cargo build -p idevice-ffi --release --target aarch64-apple-ios \
+  --no-default-features --features 'dvt,location_simulation,rsd,remote_pairing,tunnel_tcp_stack,rustcrypto'
+cargo build -p idevice-ffi --release --target aarch64-apple-ios-sim \
+  --no-default-features --features 'dvt,location_simulation,rsd,remote_pairing,tunnel_tcp_stack,rustcrypto'
+```
+
+Results: both `cargo check` commands passed. Both release builds passed and produced arm64 `libidevice_ffi.a` artifacts of approximately 81 MB before linker dead-stripping. Both release builds also emitted a local rustup warning that `rust-objcopy` could not load `libLLVM.dylib` while still exiting zero; a reproducible integration build must eliminate or explicitly account for that toolchain warning. No XCFramework, linked app, signed binary, device connection, pairing, service acknowledgement or physical observation was produced.
+
+Cargo metadata for the reviewed feature set reported 227 reachable normal dependency packages including the root crate. Most licenses are MIT/Apache-2.0-compatible or otherwise permissive. Notable review items are the root `idevice-ffi` crate's missing license metadata despite the repository-level MIT license, one MPL-2.0 build-time-only `cbindgen` package in the full metadata graph, and `r-efi` license expressions that include an LGPL alternative alongside MIT/Apache options. This is a mechanical metadata review, not legal approval.
+
+Additional source inspection after the first evidence commit found that the DVT location client reads one reply for set/clear but discards its contents. An integration must therefore validate reply semantics before reporting `serviceAcknowledged`; transport completion alone is not a genuine acknowledgement. The public FFI also blocks calling threads through `run_sync`/`run_sync_local` and has no per-operation cancellation or location-write deadline, so it cannot satisfy the LocationLab bounded-operation contract without a reviewed shim or upstream change.
+
+## Offline adapter hardening in this continuation
+
+No native dependency was integrated. The existing `DeviceServiceBackend` adapter was hardened so that closing the transport while prepare or a coordinate write is in flight quarantines that backend; the service-side effect of the interrupted operation is unknown, so reuse could otherwise hide a stale write. New synthetic tests cover close-during-prepare and close-during-write behavior. These tests validate adapter failure semantics only and are not native transport evidence.
+
 ## Validation performed for this record
 
-- Public source inspection only; no package test was required because no LocationLab code changed in this evidence commit.
+- Baseline `Scripts/test.sh` on accepted main `c58dae77e0aa08d87335b71542c982c43d4ba50b`: PASS, 301 tests, 0 failures.
+- Red check before hardening: `swift test --filter DeviceServiceBackendTests` executed 13 tests with the two intended failures in `testCloseDuringPrepareQuarantinesChannel` and `testCloseDuringWriteQuarantinesChannel`.
+- Green targeted check after hardening: `swift test --filter DeviceServiceBackendTests` PASS, 13 tests, 0 failures.
+- Post-change `swift test --filter DeviceRuntimeTests`: PASS, 72 tests, 0 failures.
+- Post-change `Scripts/test.sh`: PASS, 303 tests, 0 failures.
+- Ten consecutive `swift test --filter DeviceServiceBackendTests` runs: PASS, 10/10 runs, 0 failures.
+- Unsigned Debug simulator build: PASS, `BUILD SUCCEEDED`, unsigned/adhoc artifact inspection passed. Unsigned Release simulator build: PASS, `BUILD SUCCEEDED`, unsigned/adhoc artifact inspection passed. Integrated simulator UI/hosted tests: PASS, 26 tests, 0 failures.
 - Physical/device/provider validation: NOT RUN — no authorized physical device, pairing credential, signing identity or approved native build exists in this environment.
+
+The exact final commit SHA and CI links belong in the pull request because a commit cannot portably contain its own hash.
