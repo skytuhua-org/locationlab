@@ -28,7 +28,7 @@ python3 Scripts/inspect_ios_artifact.py \
   --project-file project.yml --target LocationObserver
 ```
 
-For an approved signed archive or exported app, add `--require-distribution-signature`. For the iPhone-only release scope, add `--require-iphone-only` after the shared device-family correction lands. The unsigned simulator inspection is metadata/build evidence only, not signing or distribution evidence.
+For an approved signed archive or exported app, add `--require-distribution-signature`. For the iPhone-only release scope, add `--require-iphone-only`; maintainer PR #19 landed the required target-level device-family metadata. The unsigned simulator inspection is metadata/build evidence only, not signing or distribution evidence.
 
 ## 2. Automated validation gates
 
@@ -49,7 +49,7 @@ Required properties:
 - Both app targets build unsigned for Debug and Release. The generated app bundles are inspected for bundle identifier uniqueness, version/build metadata, deployment target, supported platform, device family, architectures, signing state, entitlements output and privacy-manifest count.
 - CI must use synthetic data only. It has no signing secret, Apple account, provider credential, physical device, pairing record, live traffic token or upload permission.
 
-Hosted platform tests are a Launch C deliverable. When C lands the hosted target/scheme, D must run it on the simulator on the same candidate and record nonzero test counts. D must not silently disable or quarantine failures to obtain a green run.
+Hosted platform tests are a Launch C deliverable and are now wired into the generated test scheme. D must run them with the UI tests on the simulator on the same candidate and record nonzero separate/aggregate test counts. D must not silently disable or quarantine failures to obtain a green run.
 
 ## 3. Development signing and authorized installation
 
@@ -112,26 +112,8 @@ Rollback procedure:
 3. Communicate the failure and validated user recovery/clear steps.
 4. Revert or fix through a reviewed PR, rerun all candidate gates, use a new immutable commit and a new unique build number, then obtain fresh owner approval.
 
-## 8. Shared-file coordination currently required
+## 8. Shared-file coordination resolution
 
-Unsigned simulator inspection shows generated app `UIDeviceFamily` values `[1, 2]` even though the project base setting is iPhone-only (`TARGETED_DEVICE_FAMILY: '1'`). This appears to be XcodeGen target-default overriding the project base value. `project.yml` is shared and was not edited by Launch D. Exact proposed maintainer diff:
+Initial unsigned simulator inspection showed generated app `UIDeviceFamily` values `[1, 2]` even though the project base setting was iPhone-only (`TARGETED_DEVICE_FAMILY: '1'`). Launch D did not edit shared `project.yml`; it proposed exact target-level additions for maintainer review. Maintainer PR [#19](https://github.com/skytuhua-org/locationlab/pull/19) landed the correction, and regenerated app bundles now report `UIDeviceFamily` `[1]` for both app targets.
 
-```diff
-diff --git a/project.yml b/project.yml
---- a/project.yml
-+++ b/project.yml
-@@
-   LocationLab:
-     settings:
-       base:
-+        TARGETED_DEVICE_FAMILY: '1'
-         PRODUCT_BUNDLE_IDENTIFIER: org.skytuhua.locationlab
-@@
-   LocationObserver:
-     settings:
-       base:
-+        TARGETED_DEVICE_FAMILY: '1'
-         PRODUCT_BUNDLE_IDENTIFIER: org.skytuhua.locationlab.observer
-```
-
-Required validation after maintainer lands the diff: regenerate the project, inspect both targets, confirm generated `UIDeviceFamily` is `[1]` unless the maintainer intentionally approves iPad support, then rerun Debug/Release builds and UI tests. Until resolved or explicitly accepted, public iPhone-only release metadata remains a shared-config blocker.
+Any future shared manifest, signing, entitlement, dependency or device-family change still requires the same maintainer-review process: exact proposed diff, reason, affected consumers/tests, maintainer landing and validation on the immutable candidate. Do not broaden the iPhone-only release scope to iPad unless the owner and maintainer explicitly approve that product change and its required validation.
