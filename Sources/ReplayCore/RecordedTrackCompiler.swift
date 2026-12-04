@@ -194,6 +194,29 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
             )
             var edgeSpeeds: [Double] = []
             edgeSpeeds.reserveCapacity(max(0, vertices.count - 1))
+            if vertices.count > 1 {
+                for index in 0..<(vertices.count - 1) {
+                    if cancellationProbe() { throw ReplayError.cancelled }
+                    let edgeDistance = geometry.cumulativeMeters[index + 1] - geometry.cumulativeMeters[index]
+                    let edgeSpeed = speedForEdge(index, vertices, geometry)
+                    let edgeElapsed = edgeDistance / edgeSpeed
+                    guard edgeDistance.isFinite, edgeDistance > 0,
+                          edgeSpeed.isFinite, edgeSpeed > 0, edgeSpeed <= 100,
+                          edgeElapsed.isFinite, edgeElapsed > 0 else {
+                        throw ReplayError.invalidTrack
+                    }
+                    edgeSpeeds.append(edgeSpeed)
+                }
+            }
+
+            var dwellByVertex = [Double](repeating: 0, count: vertices.count)
+            for vertexIndex in vertices.indices {
+                if cancellationProbe() { throw ReplayError.cancelled }
+                let dwell = dwellSecondsAtVertex(vertexIndex, vertices, geometry)
+                guard dwell.isFinite, dwell >= 0, dwell <= 120 else { throw ReplayError.invalidTrack }
+                dwellByVertex[vertexIndex] = dwell
+            }
+
             var knots: [PlaybackFrame] = []
             knots.reserveCapacity(vertices.count * 2)
             var elapsed = 0.0
@@ -213,7 +236,7 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
             appendKnot(
                 vertexIndex: 0,
                 elapsedSeconds: 0,
-                speed: vertices.count == 1 ? 0 : nil,
+                speed: vertices.count == 1 ? 0 : edgeSpeeds.first,
                 course: vertices.count > 1 ? vertices[0].coordinate.bearing(to: vertices[1].coordinate) : nil
             )
 
@@ -221,15 +244,8 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
                 for index in 0..<(vertices.count - 1) {
                     if cancellationProbe() { throw ReplayError.cancelled }
                     let edgeDistance = geometry.cumulativeMeters[index + 1] - geometry.cumulativeMeters[index]
-                    let edgeSpeed = speedForEdge(index, vertices, geometry)
-                    let edgeElapsed = edgeDistance / edgeSpeed
-                    guard edgeDistance.isFinite, edgeDistance > 0,
-                          edgeSpeed.isFinite, edgeSpeed > 0, edgeSpeed <= 100,
-                          edgeElapsed.isFinite, edgeElapsed > 0 else {
-                        throw ReplayError.invalidTrack
-                    }
-                    edgeSpeeds.append(edgeSpeed)
-                    elapsed += edgeElapsed
+                    let edgeSpeed = edgeSpeeds[index]
+                    elapsed += edgeDistance / edgeSpeed
                     guard elapsed.isFinite, elapsed > 0 else { throw ReplayError.invalidTrack }
 
                     let vertexIndex = index + 1
@@ -237,8 +253,7 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
                     let outgoingCourse = vertexIndex + 1 < vertices.count
                         ? vertices[vertexIndex].coordinate.bearing(to: vertices[vertexIndex + 1].coordinate)
                         : nil
-                    let dwell = dwellSecondsAtVertex(vertexIndex, vertices, geometry)
-                    guard dwell.isFinite, dwell >= 0, dwell <= 120 else { throw ReplayError.invalidTrack }
+                    let dwell = dwellByVertex[vertexIndex]
 
                     if dwell > 0 {
                         appendKnot(vertexIndex: vertexIndex, elapsedSeconds: elapsed, speed: 0, course: incomingCourse)
@@ -246,19 +261,9 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
                         guard elapsed.isFinite else { throw ReplayError.invalidTrack }
                         appendKnot(vertexIndex: vertexIndex, elapsedSeconds: elapsed, speed: 0, course: outgoingCourse ?? incomingCourse)
                     } else {
-                        let speed = vertexIndex + 1 < vertices.count ? speedForEdge(vertexIndex, vertices, geometry) : edgeSpeed
+                        let speed = vertexIndex + 1 < vertices.count ? edgeSpeeds[vertexIndex] : edgeSpeed
                         appendKnot(vertexIndex: vertexIndex, elapsedSeconds: elapsed, speed: speed, course: outgoingCourse ?? incomingCourse)
                     }
-                }
-                if !edgeSpeeds.isEmpty, knots.count >= 2, vertices.count > 1 {
-                    let firstOutgoing = edgeSpeeds[0]
-                    knots[0] = PlaybackFrame(
-                        elapsedSeconds: 0,
-                        coordinate: vertices[0].coordinate,
-                        distanceMeters: absoluteDistanceAtLegStart,
-                        modeledSpeedMPS: firstOutgoing,
-                        modeledCourseDegrees: vertices[0].coordinate.bearing(to: vertices[1].coordinate)
-                    )
                 }
             }
 
