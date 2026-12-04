@@ -110,23 +110,43 @@ public struct IdevicePersistentTransport: DeveloperTransport {
 
 #if os(macOS)
 public struct ProcessPersistentCommandRunner: PersistentCommandRunning {
+    private enum Connection: Sendable {
+        case usb
+        case tcp(deviceIP: String, pairingFilePath: String)
+    }
+
     private let executablePath: String
-    private let deviceIP: String
-    private let pairingFilePath: String
+    private let connection: Connection
 
     public init(executablePath: String, deviceIP: String, pairingFilePath: String) {
         self.executablePath = executablePath
-        self.deviceIP = deviceIP
-        self.pairingFilePath = pairingFilePath
+        self.connection = .tcp(deviceIP: deviceIP, pairingFilePath: pairingFilePath)
+    }
+
+    private init(executablePath: String, connection: Connection) {
+        self.executablePath = executablePath
+        self.connection = connection
+    }
+
+    public static func usb(executablePath: String) -> ProcessPersistentCommandRunner {
+        ProcessPersistentCommandRunner(executablePath: executablePath, connection: .usb)
     }
 
     public func start() async throws -> any PersistentCommandSession {
-        guard validDeviceIP(deviceIP), validPath(executablePath), validPath(pairingFilePath) else {
-            throw RuntimeError.backendUnavailable
+        guard validPath(executablePath) else { throw RuntimeError.backendUnavailable }
+        let arguments: [String]
+        switch connection {
+        case .usb:
+            arguments = ["serve", "usb"]
+        case let .tcp(deviceIP, pairingFilePath):
+            guard validDeviceIP(deviceIP), validPath(pairingFilePath) else {
+                throw RuntimeError.backendUnavailable
+            }
+            arguments = ["serve", "tcp", deviceIP, pairingFilePath]
         }
         return try await ProcessPersistentCommandSession.start(
             executablePath: executablePath,
-            arguments: ["serve", deviceIP, pairingFilePath]
+            arguments: arguments
         )
     }
 

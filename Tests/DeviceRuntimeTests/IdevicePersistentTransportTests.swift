@@ -111,6 +111,33 @@ final class IdevicePersistentTransportTests: XCTestCase {
 
 #if os(macOS)
 final class ProcessPersistentCommandSessionTests: XCTestCase {
+
+    func testUSBRunnerUsesUSBHelperMode() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let helper = directory.appendingPathComponent("fake-usb-helper.py")
+        let script = """
+        #!/usr/bin/env python3
+        import sys
+        if sys.argv[1:] != ['serve', 'usb']:
+            sys.exit(2)
+        print('ready', flush=True)
+        for raw in sys.stdin:
+            if raw.strip() == 'close':
+                print('closed', flush=True)
+                break
+        """
+        try script.write(to: helper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+
+        let transport = IdevicePersistentTransport(runner: ProcessPersistentCommandRunner.usb(executablePath: helper.path))
+        let preparation = try await transport.prepare()
+        XCTAssertTrue(preparation.authorizedDevice)
+        XCTAssertTrue(preparation.locationServiceAvailable)
+        await transport.close()
+    }
+
     func testProcessBackedPersistentSessionKeepsOneProcessAcrossOperations() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
