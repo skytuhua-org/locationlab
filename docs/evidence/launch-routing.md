@@ -15,6 +15,7 @@ Validated implementation commit: `6a459100c9a45edc1dab78e9ff14eb59c45081d8` (`Qu
 | `git diff --check` | PASS | no whitespace errors |
 | `Scripts/build-ios.sh` (Debug) | PASS | both LocationLab and LocationObserver built unsigned for iphonesimulator26.5 |
 | `BUILD_CONFIGURATION=Release Scripts/build-ios.sh` | PASS | both LocationLab and LocationObserver built unsigned for iphonesimulator26.5 |
+| Integrated main merge validation | PASS | after merging release-engineering main `a440f585e843cfaa369a9f68c84fdeb37e1e4644`, `RELEASE_SCRIPT_VALIDATION_OK` and `XCTEST_COUNT_OK label=Swift package XCTest executed=294 failures=0` |
 | Live provider request | NOT RUN / BLOCKED | no owner-approved provider use, account, credential, budget, billing approval or regional validation |
 
 ## Required oracle coverage added or confirmed
