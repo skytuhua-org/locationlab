@@ -1,14 +1,28 @@
 import Foundation
 import LocationContracts
 
-struct RecoveryMarkerFileOperations: Sendable {
-    var fileExists: @Sendable (URL) -> Bool
-    var createDirectory: @Sendable (URL) throws -> Void
-    var writeMarker: @Sendable (URL) throws -> Void
-    var removeItem: @Sendable (URL) throws -> Void
-    var excludeFromBackup: @Sendable (URL) throws -> Void
+public struct RecoveryMarkerFileOperations: Sendable {
+    public let fileExists: @Sendable (URL) -> Bool
+    public let createDirectory: @Sendable (URL) throws -> Void
+    public let writeMarker: @Sendable (URL) throws -> Void
+    public let removeItem: @Sendable (URL) throws -> Void
+    public let excludeFromBackup: @Sendable (URL) throws -> Void
 
-    static let system = RecoveryMarkerFileOperations(
+    public init(
+        fileExists: @escaping @Sendable (URL) -> Bool,
+        createDirectory: @escaping @Sendable (URL) throws -> Void,
+        writeMarker: @escaping @Sendable (URL) throws -> Void,
+        removeItem: @escaping @Sendable (URL) throws -> Void,
+        excludeFromBackup: @escaping @Sendable (URL) throws -> Void
+    ) {
+        self.fileExists = fileExists
+        self.createDirectory = createDirectory
+        self.writeMarker = writeMarker
+        self.removeItem = removeItem
+        self.excludeFromBackup = excludeFromBackup
+    }
+
+    public static let system = RecoveryMarkerFileOperations(
         fileExists: { FileManager.default.fileExists(atPath: $0.path) },
         createDirectory: { try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true) },
         writeMarker: { try Data([1]).write(to: $0, options: .atomic) },
@@ -29,11 +43,7 @@ public struct RecoveryMarkerStore: Sendable {
     public let fileURL: URL
     private let operations: RecoveryMarkerFileOperations
 
-    public init(fileURL: URL) {
-        self.init(fileURL: fileURL, operations: .system)
-    }
-
-    init(fileURL: URL, operations: RecoveryMarkerFileOperations) {
+    public init(fileURL: URL, operations: RecoveryMarkerFileOperations = .system) {
         self.fileURL = fileURL
         self.operations = operations
     }

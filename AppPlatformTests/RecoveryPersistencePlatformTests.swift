@@ -5,6 +5,8 @@ import DeviceRuntime
 import LocationContracts
 @testable import LocationLab
 
+private struct ExpectedMarkerWriteFailure: Error {}
+
 final class RecoveryPersistencePlatformTests: XCTestCase {
     private var temporaryDirectory: URL!
 
@@ -47,6 +49,27 @@ final class RecoveryPersistencePlatformTests: XCTestCase {
         do {
             _ = try await backend.setCoordinate(try Coordinate(latitude: 37, longitude: -122), sequence: 0)
             XCTFail("Expected marker write failure")
+        } catch {}
+    }
+
+    func testAtomicWriteFailureThroughFakeFileBoundaryFailsClosed() async throws {
+        let system = RecoveryMarkerFileOperations.system
+        let operations = RecoveryMarkerFileOperations(
+            fileExists: system.fileExists,
+            createDirectory: system.createDirectory,
+            writeMarker: { _ in throw ExpectedMarkerWriteFailure() },
+            removeItem: system.removeItem,
+            excludeFromBackup: system.excludeFromBackup
+        )
+        let store = RecoveryMarkerStore(
+            fileURL: temporaryDirectory.appendingPathComponent("device-recovery.marker"),
+            operations: operations
+        )
+        let backend = RecoveryMarkingBackend(backend: PreviewBackend(), markerStore: store)
+
+        do {
+            _ = try await backend.setCoordinate(try Coordinate(latitude: 37, longitude: -122), sequence: 0)
+            XCTFail("Expected fake atomic-write failure")
         } catch {}
     }
 
