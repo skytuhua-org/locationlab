@@ -675,6 +675,7 @@ public actor SessionRunner: SessionControlling {
         producerTask = nil
         producerActive = false
         pendingWrite = nil
+        writerTask?.cancel()
         healthTask?.cancel()
         healthTask = nil
     }

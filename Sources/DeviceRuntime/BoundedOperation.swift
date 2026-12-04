@@ -1,13 +1,24 @@
 import Foundation
 import LocationContracts
 
-private actor RaceFinish {
-    private var claimed = false
+private actor RaceOutcome<Success: Sendable> {
+    private var continuation: CheckedContinuation<Success, Error>?
+    private var result: Result<Success, Error>?
 
-    func claim() -> Bool {
-        guard !claimed else { return false }
-        claimed = true
-        return true
+    func register(_ continuation: CheckedContinuation<Success, Error>) {
+        if let result {
+            continuation.resume(with: result)
+        } else {
+            self.continuation = continuation
+        }
+    }
+
+    func finish(with result: Result<Success, Error>) {
+        guard self.result == nil else { return }
+        self.result = result
+        guard let continuation else { return }
+        self.continuation = nil
+        continuation.resume(with: result)
     }
 }
 
@@ -52,32 +63,27 @@ func boundedOperation<Success: Sendable>(
 ) async throws -> Success {
     let start = await clock.nowNanoseconds()
     let deadline = SessionTiming.clampedAdd(start, timeoutNanoseconds)
-    let finish = RaceFinish()
+    let outcome = RaceOutcome<Success>()
     let tasks = RaceTasks()
 
     return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Success, Error>) in
+            Task { await outcome.register(continuation) }
             let operationTask = Task {
                 do {
                     let value = try await operation()
-                    if await finish.claim() {
-                        await tasks.cancelTimer()
-                        continuation.resume(returning: value)
-                    }
+                    await outcome.finish(with: .success(value))
+                    await tasks.cancelTimer()
                 } catch {
-                    if await finish.claim() {
-                        await tasks.cancelTimer()
-                        continuation.resume(throwing: error)
-                    }
+                    await outcome.finish(with: .failure(error))
+                    await tasks.cancelTimer()
                 }
             }
             let timerTask = Task {
                 do {
                     try await clock.sleep(untilNanoseconds: deadline)
-                    if await finish.claim() {
-                        await tasks.cancelOperation()
-                        continuation.resume(throwing: ContractError.timedOut)
-                    }
+                    await outcome.finish(with: .failure(ContractError.timedOut))
+                    await tasks.cancelOperation()
                 } catch {
                     // Cancellation after a winner is normal and has no result.
                 }
@@ -86,6 +92,9 @@ func boundedOperation<Success: Sendable>(
             Task { await tasks.setTimer(timerTask) }
         }
     } onCancel: {
-        Task { await tasks.cancelAll() }
+        // Cancellation requests operation cancellation, but the original monotonic deadline
+        // remains authoritative. The caller is entitled to learn whether the operation
+        // acknowledged cancellation, succeeded, failed, or timed out.
+        Task { await tasks.cancelOperation() }
     }
 }
