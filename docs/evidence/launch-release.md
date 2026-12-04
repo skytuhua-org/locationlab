@@ -4,7 +4,7 @@ Evidence date: December 4, 2026 UTC. Issue: [#13](https://github.com/skytuhua-or
 
 Accepted launch base: [`273c46358533a364baca0d38655042531c063a04`](https://github.com/skytuhua-org/locationlab/commit/273c46358533a364baca0d38655042531c063a04), created by merged PR [#14](https://github.com/skytuhua-org/locationlab/pull/14). The isolated worktree was created from that exact `origin/main` revision; `git status --short` was clean before changes and `git merge-base --is-ancestor 273c46358533a364baca0d38655042531c063a04 HEAD` passed. While this branch was in review, maintainer-merged main advanced through [#15](https://github.com/skytuhua-org/locationlab/pull/15) and [#16](https://github.com/skytuhua-org/locationlab/pull/16) to `52736852bcc2168347988c1f17a63d9921c53826`; Launch D incorporated that accepted main revision by normal merge, with no reset or rewrite.
 
-Validated implementation/integration commit: `4eccd7d66059d79e30432577378922bb99d7241a` (`Merge remote-tracking branch 'origin/main' into launch/04-release-engineering`). It contains Launch D implementation commit `a170a42b47dd3f15b83c742eb9de2216c799df0c` plus the current accepted main revisions. This evidence file is updated in a following documentation-only commit, so the final PR head SHA is newer; no source, script, workflow or project behavior changes after `4eccd7d66059d79e30432577378922bb99d7241a` are required for the local merged-revision results below. Final PR-head CI is reported in the PR because a commit cannot contain its own future check-run result.
+Validated implementation/integration commit: `c1b28e3e21446a587bfe01e25edeb923c3695ffa` (`Harden release validation helpers`). It contains Launch D implementation commit `a170a42b47dd3f15b83c742eb9de2216c799df0c`, accepted main revisions, maintainer-approved iPhone-only metadata from #19, the maintainer's deterministic splice-test repair and the artifact-helper error-path repair. This evidence file is updated in a following documentation-only commit, so the final PR head SHA is newer; no source, script, workflow or project behavior changes after `c1b28e3e21446a587bfe01e25edeb923c3695ffa` are required for the validation results below.
 
 ## Toolchain actually used locally
 
@@ -101,16 +101,18 @@ Conclusion: distribution eligibility is **not established**. No channel has been
 
 ## CI evidence
 
-Initial PR #17 CI evidence, before the evidence-only final-head update:
+Validated implementation commit CI evidence:
 
 | Check/workflow evidence | Result | Exact facts |
 |---|---|---|
-| Pull-request workflow run | SUCCESS | [run 47288064746](https://github.com/skytuhua-org/locationlab/actions/runs/47288064746), head `3e3925bbdeba0ee208163a45a3b5bcd879ef4a89`; because this was a pull-request run, the checkout included then-current main through `52736852bcc2168347988c1f17a63d9921c53826` |
-| Required `package-tests` job | SUCCESS | [job 144889478254](https://github.com/skytuhua-org/locationlab/actions/runs/47288064746/job/144889478254); `RELEASE_SCRIPT_VALIDATION_OK`; `XCTEST_COUNT_OK label=Swift package XCTest executed=265 failures=0` |
-| Required `ios-build` job | SUCCESS | [job 144889478553](https://github.com/skytuhua-org/locationlab/actions/runs/47288064746/job/144889478553); `RELEASE_SCRIPT_VALIDATION_OK`; unsigned Debug and Release builds succeeded; four artifact inspections ended `ARTIFACT_INSPECT_OK`; UI tests `XCTEST_COUNT_OK label=integrated simulator UI XCTest executed=10 failures=0` |
+| Pull-request workflow run | SUCCESS | [run 47292655534](https://github.com/skytuhua-org/locationlab/actions/runs/47292655534), validated implementation commit `c1b28e3e21446a587bfe01e25edeb923c3695ffa` |
+| Required `package-tests` job | SUCCESS | [job 144905430758](https://github.com/skytuhua-org/locationlab/actions/runs/47292655534/job/144905430758); `RELEASE_SCRIPT_VALIDATION_OK`; `XCTEST_COUNT_OK label=Swift package XCTest executed=265 failures=0` |
+| Required `ios-build` job | SUCCESS | [job 144905431341](https://github.com/skytuhua-org/locationlab/actions/runs/47292655534/job/144905431341); `RELEASE_SCRIPT_VALIDATION_OK`; unsigned Debug and Release builds succeeded; four artifact inspections ended `ARTIFACT_INSPECT_OK` with `device_family=1`; UI tests `XCTEST_COUNT_OK label=integrated simulator UI XCTest executed=10 failures=0` |
 | CI toolchain recorded by job | RECORDED | macOS 15.8.2 build 24H232; Xcode 16.4 build 16F6; Swift 6.1.2; XcodeGen 2.49.0; dedicated CI simulator iPhone 17/iOS 26.2 |
+| Earlier pre-repair pull-request run | SUCCESS but superseded | [run 47288064746](https://github.com/skytuhua-org/locationlab/actions/runs/47288064746), head `3e3925bbdeba0ee208163a45a3b5bcd879ef4a89`; it validated pre-repair content merged with then-current main and was superseded by maintainer fixes plus the `c1b28e3e21446a587bfe01e25edeb923c3695ffa` run above |
+| Intermediate evidence-only head runs | CANCELLED by branch concurrency | heads `d88610981082756241b9dcfb59e73ae03afea696` runs [47291638702](https://github.com/skytuhua-org/locationlab/actions/runs/47291638702) and [47291633457](https://github.com/skytuhua-org/locationlab/actions/runs/47291633457) were cancelled when the maintainer pushed newer head `c1b28e3e21446a587bfe01e25edeb923c3695ffa`; no failure was observed |
 
-The final merged/evidence PR head will receive a new required-check run after push. Because a commit cannot contain the result of a future check run on itself, the exact final head SHA and final run URLs/counts are recorded in the PR body/handoff rather than recursively rewritten into this file. Required check names `package-tests` and `ios-build` are preserved. CI still uses no secrets, signing materials, hardware, provider credentials or upload permission.
+This evidence-file update is documentation-only and therefore creates a newer PR head than the validated implementation commit. Required check names `package-tests` and `ios-build` are preserved. CI still uses no secrets, signing materials, hardware, provider credentials or upload permission.
 
 ## Release decision
 
