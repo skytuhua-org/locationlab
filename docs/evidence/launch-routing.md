@@ -13,6 +13,8 @@ Validated implementation commit: `6a459100c9a45edc1dab78e9ff14eb59c45081d8` (`Qu
 | `swift test --filter DrivingCoreTests` after repair | PASS | 74/74 tests, 0 failures |
 | `Scripts/test.sh` after repair | PASS | 294/294 package XCTest cases, 0 failures |
 | `git diff --check` | PASS | no whitespace errors |
+| `Scripts/build-ios.sh` (Debug) | PASS | both LocationLab and LocationObserver built unsigned for iphonesimulator26.5 |
+| `BUILD_CONFIGURATION=Release Scripts/build-ios.sh` | PASS | both LocationLab and LocationObserver built unsigned for iphonesimulator26.5 |
 | Live provider request | NOT RUN / BLOCKED | no owner-approved provider use, account, credential, budget, billing approval or regional validation |
 
 ## Required oracle coverage added or confirmed
