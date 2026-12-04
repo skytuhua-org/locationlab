@@ -117,7 +117,7 @@ Conclusion: distribution eligibility is **not established**. No channel has been
 
 ## Continuation validation on audited main plus the Launch D diff
 
-The continuation worktree integrated current main by ordinary merge at local merge commit `fc0d1cfbc45d53ba5c1d1761875700d904836e8e`; its pre-change tree matches audited main `c58dae77e0aa08d87335b71542c982c43d4ba50b`. The validation below ran on that tree plus only the Launch D-owned script/CI/documentation diff in the continuation PR. The exact final continuation commit SHA and its post-push check-run URLs are recorded in the PR body because a commit cannot contain its own future check-run result.
+The continuation branch is based directly on audited main `c58dae77e0aa08d87335b71542c982c43d4ba50b`. The validation below ran on that exact main tree plus only the Launch D-owned script/CI/documentation diff in the continuation PR. The exact final continuation commit SHA and its post-push check-run URLs are recorded in the PR body because a commit cannot contain its own future check-run result.
 
 | Command/check | Result | Evidence |
 |---|---|---|
