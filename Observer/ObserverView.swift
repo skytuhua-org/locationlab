@@ -12,6 +12,7 @@ final class ObserverModel: NSObject, ObservableObject, CLLocationManagerDelegate
     private let manager = CLLocationManager()
     private let recorder = ObservationRecorder()
     private let clockOrigin = ContinuousClock.now
+    private var startRequested = false
 
     override init() {
         super.init()
@@ -21,6 +22,7 @@ final class ObserverModel: NSObject, ObservableObject, CLLocationManagerDelegate
     }
 
     func startRecording() {
+        startRequested = true
         switch manager.authorizationStatus {
         case .notDetermined:
             permissionText = "Requesting when-in-use location permission."
@@ -32,14 +34,18 @@ final class ObserverModel: NSObject, ObservableObject, CLLocationManagerDelegate
             beginUpdates()
         case .denied:
             permissionText = "Location permission was denied. Recording is stopped."
+            startRequested = false
         case .restricted:
             permissionText = "Location permission is restricted. Recording is stopped."
+            startRequested = false
         @unknown default:
             permissionText = "Location permission is unavailable. Recording is stopped."
+            startRequested = false
         }
     }
 
     func stopRecording() {
+        startRequested = false
         recording = false
         manager.stopUpdatingLocation()
         Task { await recorder.stop() }
@@ -58,14 +64,16 @@ final class ObserverModel: NSObject, ObservableObject, CLLocationManagerDelegate
             switch manager.authorizationStatus {
             case .authorizedWhenInUse:
                 self.permissionText = "When-in-use permission granted."
-                self.beginUpdates()
+                if self.startRequested || self.recording { self.beginUpdates() }
             case .authorizedAlways:
                 self.permissionText = "Always permission is present; observer uses foreground updates only."
-                self.beginUpdates()
+                if self.startRequested || self.recording { self.beginUpdates() }
             case .denied:
                 self.permissionText = "Location permission was denied."
+                self.stopRecording()
             case .restricted:
                 self.permissionText = "Location permission is restricted."
+                self.stopRecording()
             case .notDetermined:
                 self.permissionText = "Location permission has not been requested."
             @unknown default:
