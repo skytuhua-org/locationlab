@@ -2,7 +2,7 @@ import Foundation
 import LocationContracts
 
 /// Stores only the presence of an unreconciled real-device session. It stores no coordinates.
-public struct RecoveryMarkerFileStore: Sendable {
+public struct RecoveryMarkerStore: Sendable {
     public let fileURL: URL
 
     public init(fileURL: URL) {
@@ -16,7 +16,7 @@ public struct RecoveryMarkerFileStore: Sendable {
     public func mark() throws {
         let directory = fileURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try Data("true".utf8).write(to: fileURL, options: .atomic)
+        try Data([1]).write(to: fileURL, options: .atomic)
     }
 
     public func clear() throws {
@@ -27,12 +27,12 @@ public struct RecoveryMarkerFileStore: Sendable {
 }
 
 /// Conservative real-device wrapper: persist recovery state before the first possible write.
-/// RecoveryClearingSession clears it only after a non-unknown final stop outcome. Never wrap a preview backend.
+/// RecoveryClearingSession clears it only after a service-acknowledged final stop outcome. Never wrap a preview backend.
 public actor RecoveryMarkingBackend: LocationBackend {
     private let backend: any LocationBackend
-    private let markerStore: RecoveryMarkerFileStore
+    private let markerStore: RecoveryMarkerStore
 
-    public init(backend: any LocationBackend, markerStore: RecoveryMarkerFileStore) {
+    public init(backend: any LocationBackend, markerStore: RecoveryMarkerStore) {
         self.backend = backend
         self.markerStore = markerStore
     }
@@ -58,13 +58,13 @@ public actor RecoveryMarkingBackend: LocationBackend {
 }
 
 /// Clears the persistent recovery marker only when the runtime's complete stop-and-clear
-/// operation reaches a non-unknown final outcome. A failed marker deletion is conservative:
+/// operation reaches service acknowledgement. A failed marker deletion is conservative:
 /// the next launch simply requires recovery again.
 public actor RecoveryClearingSession: SessionControlling {
     private let session: any SessionControlling
-    private let markerStore: RecoveryMarkerFileStore
+    private let markerStore: RecoveryMarkerStore
 
-    public init(session: any SessionControlling, markerStore: RecoveryMarkerFileStore) {
+    public init(session: any SessionControlling, markerStore: RecoveryMarkerStore) {
         self.session = session
         self.markerStore = markerStore
     }

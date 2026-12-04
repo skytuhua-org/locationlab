@@ -3,7 +3,7 @@ import XCTest
 import LocationContracts
 @testable import AppModel
 
-private final class FakeRecoveryMarkerStore: RecoveryMarkerPersisting {
+private final class FakeRecoveryMarkerPersisting: RecoveryMarkerPersisting {
     private(set) var value: Bool
     private(set) var writes: [Bool] = []
     var readError: Error?
@@ -63,7 +63,7 @@ private actor OrderedSession: SessionControlling {
 
 @MainActor
 final class RecoveryModelTests: XCTestCase {
-    private func makeModel(session: any SessionControlling, store: FakeRecoveryMarkerStore, mode: ExecutionMode) -> LocationLabModel {
+    private func makeModel(session: any SessionControlling, store: FakeRecoveryMarkerPersisting, mode: ExecutionMode) -> LocationLabModel {
         LocationLabModel(
             dependencies: AppDependencies(
                 importer: FakeImporter(), replay: FakeReplayCompiler(), driving: FakeDrivingCompiler(),
@@ -82,7 +82,7 @@ final class RecoveryModelTests: XCTestCase {
         let events = LockedBox<[String]>([])
         let inner = FakeSession()
         let session = OrderedSession(inner: inner, events: events)
-        let store = FakeRecoveryMarkerStore(eventLog: events)
+        let store = FakeRecoveryMarkerPersisting(eventLog: events)
         let model = makeModel(session: session, store: store, mode: .deviceEnabled)
         enterCoordinate(model)
 
@@ -100,7 +100,7 @@ final class RecoveryModelTests: XCTestCase {
         let events = LockedBox<[String]>([])
         let inner = FakeSession()
         let session = OrderedSession(inner: inner, events: events)
-        let store = FakeRecoveryMarkerStore(eventLog: events)
+        let store = FakeRecoveryMarkerPersisting(eventLog: events)
         store.writeError = TestFixtureError.providerFailed
         let model = makeModel(session: session, store: store, mode: .deviceEnabled)
         enterCoordinate(model)
@@ -118,7 +118,7 @@ final class RecoveryModelTests: XCTestCase {
 
     func testPreviewStartDoesNotWriteRecoveryMarker() async {
         let inner = FakeSession()
-        let store = FakeRecoveryMarkerStore()
+        let store = FakeRecoveryMarkerPersisting()
         let model = makeModel(session: inner, store: store, mode: .preview)
         enterCoordinate(model)
 
@@ -133,7 +133,7 @@ final class RecoveryModelTests: XCTestCase {
     func testPreviewCannotClearUnresolvedDeviceMarker() async {
         let inner = FakeSession()
         await inner.setStopOutcome(.previewStopped)
-        let store = FakeRecoveryMarkerStore(initialValue: true)
+        let store = FakeRecoveryMarkerPersisting(initialValue: true)
         let model = makeModel(session: inner, store: store, mode: .preview)
         enterCoordinate(model)
 
@@ -149,7 +149,7 @@ final class RecoveryModelTests: XCTestCase {
     func testRelaunchUnknownRequiresExplicitRestoreThenSuccessfulClear() async {
         let inner = FakeSession()
         await inner.setStopOutcome(.serviceAcknowledged)
-        let store = FakeRecoveryMarkerStore(initialValue: true)
+        let store = FakeRecoveryMarkerPersisting(initialValue: true)
         let model = makeModel(session: inner, store: store, mode: .deviceEnabled)
         enterCoordinate(model)
 
@@ -171,7 +171,7 @@ final class RecoveryModelTests: XCTestCase {
     func testNotActiveDoesNotResolvePreviousProcessMarker() async {
         let inner = FakeSession()
         await inner.setStopOutcome(.notActive)
-        let store = FakeRecoveryMarkerStore(initialValue: true)
+        let store = FakeRecoveryMarkerPersisting(initialValue: true)
         let model = makeModel(session: inner, store: store, mode: .deviceEnabled)
 
         await model.stop()
@@ -185,7 +185,7 @@ final class RecoveryModelTests: XCTestCase {
     func testDuplicateStopAfterSuccessfulClearDoesNotRepeatBackendClear() async {
         let inner = FakeSession()
         await inner.setStopOutcome(.serviceAcknowledged)
-        let store = FakeRecoveryMarkerStore(initialValue: true)
+        let store = FakeRecoveryMarkerPersisting(initialValue: true)
         let model = makeModel(session: inner, store: store, mode: .deviceEnabled)
 
         await model.stop()
@@ -199,7 +199,7 @@ final class RecoveryModelTests: XCTestCase {
     func testClearFailureKeepsMarkerUnresolved() async {
         let inner = FakeSession()
         await inner.setStopOutcome(.unknown)
-        let store = FakeRecoveryMarkerStore(initialValue: true)
+        let store = FakeRecoveryMarkerPersisting(initialValue: true)
         let model = makeModel(session: inner, store: store, mode: .deviceEnabled)
 
         await model.stop()
@@ -212,7 +212,7 @@ final class RecoveryModelTests: XCTestCase {
 
     func testUnreadableMarkerFailsClosedForRealDevice() async {
         let inner = FakeSession()
-        let store = FakeRecoveryMarkerStore()
+        let store = FakeRecoveryMarkerPersisting()
         store.readError = TestFixtureError.providerFailed
         let model = makeModel(session: inner, store: store, mode: .deviceEnabled)
         enterCoordinate(model)
@@ -227,7 +227,7 @@ final class RecoveryModelTests: XCTestCase {
 
     func testInactiveAndForegroundTransitionsDoNotRecoverOrRevive() async {
         let inner = FakeSession()
-        let store = FakeRecoveryMarkerStore(initialValue: true)
+        let store = FakeRecoveryMarkerPersisting(initialValue: true)
         let model = makeModel(session: inner, store: store, mode: .deviceEnabled)
 
         model.sceneDidBecomeInactive()

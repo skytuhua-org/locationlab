@@ -67,10 +67,10 @@ private actor HealthForwardingBackend: LocationBackend, BackendHealthReporting {
 }
 
 enum PreviewComposition {
-    static var recoveryMarkerStore: RecoveryMarkerFileStore {
+    static var recoveryMarkerStore: RecoveryMarkerStore {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        return RecoveryMarkerFileStore(fileURL: base
+        return RecoveryMarkerStore(fileURL: base
             .appendingPathComponent("LocationLab", isDirectory: true)
             .appendingPathComponent("device-recovery.marker"))
     }
@@ -78,19 +78,22 @@ enum PreviewComposition {
     static func makeSessionController(
         backend: any LocationBackend,
         clock: any MonotonicClock,
-        executionMode: ExecutionMode
+        executionMode: ExecutionMode,
+        markerStore: RecoveryMarkerStore? = nil
     ) -> any SessionControlling {
-        let usesDeviceExecution: Bool
+        let usesRecovery: Bool
         switch executionMode {
-        case .deviceEnabled, .deviceValidation:
-            usesDeviceExecution = true
+        case .deviceEnabled:
+            usesRecovery = true
+        case .deviceValidation(let consented):
+            usesRecovery = consented
         case .preview, .deviceUnavailable:
-            usesDeviceExecution = false
+            usesRecovery = false
         }
-        guard usesDeviceExecution else {
+        guard usesRecovery else {
             return SessionRunner(clock: clock, backend: backend)
         }
-        let store = recoveryMarkerStore
+        let store = markerStore ?? recoveryMarkerStore
         let markingBackend = RecoveryMarkingBackend(backend: backend, markerStore: store)
         let sessionBackend = HealthForwardingBackend(
             backend: markingBackend,
@@ -146,14 +149,14 @@ enum PreviewComposition {
         let executionMode: ExecutionMode = testArguments.contains("-uitest-device-unavailable")
             ? .deviceUnavailable(reason: "Device simulation is not verified on this build")
             : .preview
+        let markerStore = recoveryMarkerStore
         let dependencies = AppDependencies(
             importer: GPXImporter(),
             replay: RecordedTrackCompiler(),
             driving: DrivingCompiler(),
             routing: PreviewRoutingProvider(),
-            session: makeSessionController(backend: backend, clock: clock, executionMode: executionMode)
+            session: makeSessionController(backend: backend, clock: clock, executionMode: executionMode, markerStore: markerStore)
         )
-        let recoveryStore = try? FileRecoveryMarkerStore.applicationSupportStore()
         let model = LocationLabModel(
             dependencies: dependencies,
             executionMode: executionMode,
@@ -161,7 +164,7 @@ enum PreviewComposition {
             routingIsSynthetic: true,
             initialTrafficPresentation: testArguments.contains("-uitest-traffic-stale") ? .stale : .unavailable,
             refreshClock: clock,
-            recoveryStore: recoveryStore
+            recoveryStore: markerStore
         )
         if testArguments.contains("-uitest-prefill-hold") {
             try? model.setHoldCoordinate(latitudeText: "37", longitudeText: "-122")
