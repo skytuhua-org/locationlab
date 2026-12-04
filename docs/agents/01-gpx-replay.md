@@ -1,5 +1,7 @@
 # Agent 01: GPX import and timeline compilation
 
+> **Phase 1 archived.** Historical initial-phase instructions, retained for provenance and applicable technical requirements. The four original implementation PRs have merged. Do not dispatch or republish from this archived plan; follow the current [release readiness](../RELEASE-READINESS.md) and launch workstreams instead.
+
 **Branch:** `agent/01-gpx-replay`
 **Goal:** Produce a complete, offline GPX parser and deterministic recorded/generated replay compiler.
 **Status:** All implementation tasks are open. The starter is intentionally nonfunctional.

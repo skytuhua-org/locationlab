@@ -1,6 +1,8 @@
 # Parallel implementation control plan
 
-Status: implementation not started. Four workstreams, one maintainer. The previous sequential plan is preserved only for research provenance. Current source paths, contracts and ownership are here. Read [PLAN-REVIEW.md](PLAN-REVIEW.md) before dispatch: every agent receives its original task sequence plus its mandatory execution specification. The review lists explicit corrections and authorized additions; other original requirements remain.
+> **Phase 1 archived.** Historical initial-phase instructions, retained for provenance and applicable technical requirements. The four original implementation PRs have merged. Do not dispatch or republish from this archived plan; follow the current [release readiness](RELEASE-READINESS.md) and launch workstreams instead.
+
+Historical status at plan creation: implementation not started. Four workstreams, one maintainer. The previous sequential plan is preserved only for research provenance. Current source paths, contracts and ownership are here. Read [PLAN-REVIEW.md](PLAN-REVIEW.md) before dispatch: every agent receives its original task sequence plus its mandatory execution specification. The review lists explicit corrections and authorized additions; other original requirements remain.
 
 ## Workstream ownership (exclusive)
 

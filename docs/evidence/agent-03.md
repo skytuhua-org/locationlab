@@ -1,5 +1,7 @@
 # Agent 03 evidence: monotonic runtime and device feasibility
 
+> **Phase 1 archived.** Historical agent report for the initial implementation. Subsequent maintainer corrections and integrated CI are recorded in [integrated-preview.md](integrated-preview.md). This report does not establish current release readiness.
+
 Branch: `agent/03-device-runtime`  
 Required base: `eae97635ec80dadc64f5fc47480c6f1907b8df7a`  
 Validation machine: macOS, Apple Swift 6.3.3, `arm64-apple-macosx26.0`

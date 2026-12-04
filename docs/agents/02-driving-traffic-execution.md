@@ -1,5 +1,7 @@
 # Agent 02 execution specification: routing and driving
 
+> **Phase 1 archived.** Historical initial-phase instructions, retained for provenance and applicable technical requirements. The four original implementation PRs have merged. Do not dispatch or republish from this archived plan; follow the current [release readiness](../RELEASE-READINESS.md) and launch workstreams instead.
+
 **Applies to:** [02-driving-traffic.md](02-driving-traffic.md), tasks B01-B07.
 **Goal:** Make route normalization, motion limits, traffic refresh and failure behavior implementable without inventing algorithms or provider permissions.
 **Spec:** [plan review](../PLAN-REVIEW.md), [shared contracts](../CONTRACTS.md), and the original Agent 02 plan.

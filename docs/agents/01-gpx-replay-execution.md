@@ -1,5 +1,7 @@
 # Agent 01 execution specification: GPX and replay
 
+> **Phase 1 archived.** Historical initial-phase instructions, retained for provenance and applicable technical requirements. The four original implementation PRs have merged. Do not dispatch or republish from this archived plan; follow the current [release readiness](../RELEASE-READINESS.md) and launch workstreams instead.
+
 **Applies to:** [01-gpx-replay.md](01-gpx-replay.md), tasks A01-A06.
 **Goal:** Remove remaining implementation choices that affect interoperability or correctness.
 **Spec:** [plan review and precedence](../PLAN-REVIEW.md), [shared contracts](../CONTRACTS.md), and the original Agent 01 plan.

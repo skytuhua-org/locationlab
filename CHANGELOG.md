@@ -1,0 +1,20 @@
+# Changelog
+
+## Unreleased: integrated preview (proposed version 0.1.0)
+
+Baseline: [74f6faf](https://github.com/skytuhua-org/locationlab/commit/74f6faf0b75e915f1677446e55aa57e34b0ee833).
+
+### Added
+
+- Bounded local GPX parsing and deterministic recorded/generated replay compilation.
+- Route normalization, speed/acceleration constraints, traffic estimate interfaces and future suffix compilation.
+- Monotonic session control, ordered backend writes, timeout/quarantine handling and explicit clear/recovery outcomes.
+- SwiftUI hold, GPX and synthetic drive workflows, observer target, and concrete core/runtime integration.
+- Launch gate matrix, installation/signing runbook, four follow-up workstreams and release validation procedures.
+
+### Validation
+
+- Integrated main CI: 259 XCTest cases passed, zero failures; unsigned simulator builds succeeded for LocationLab and LocationObserver ([run 47276972374](https://github.com/skytuhua-org/locationlab/actions/runs/47276972374)).
+- Native iPhone transport, signed-device installation, integrated simulator UI suite, physical movement/background support, approved live provider activation and public distribution require separate evidence.
+
+No release tag or distributable IPA has been produced. The version number is a development baseline, not a public release announcement.

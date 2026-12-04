@@ -1,5 +1,7 @@
 # Publish the initial repository and launch the four workstreams
 
+> **Phase 1 archived.** Historical initial-phase instructions, retained for provenance and applicable technical requirements. The four original implementation PRs have merged. Do not dispatch or republish from this archived plan; follow the current [release readiness](RELEASE-READINESS.md) and launch workstreams instead.
+
 Intended repository: `skytuhua-org/locationlab`, public. This is a proposed name chosen for the project, not a claim that the remote already exists. The connected GitHub account exposed the organization but the available integration could not create a repository, and the alternate authenticated terminal was unavailable. Therefore the starter is delivered as a local committed Git repository bundle and source ZIP. Nothing has been published to GitHub yet.
 
 ## 1. Inspect and initialize

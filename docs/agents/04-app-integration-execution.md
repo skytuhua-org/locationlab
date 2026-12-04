@@ -1,5 +1,7 @@
 # Agent 04 execution specification: application and integration
 
+> **Phase 1 archived.** Historical initial-phase instructions, retained for provenance and applicable technical requirements. The four original implementation PRs have merged. Do not dispatch or republish from this archived plan; follow the current [release readiness](../RELEASE-READINESS.md) and launch workstreams instead.
+
 **Applies to:** [04-app-integration.md](04-app-integration.md), tasks D01-D07.
 **Goal:** Eliminate remaining orchestration choices, especially recovery after restart and presentation after traffic replacement.
 **Spec:** [plan review](../PLAN-REVIEW.md), [shared contracts](../CONTRACTS.md), and the original Agent 04 plan. Also read the cross-agent handoff sections in Agents 01-03 execution specifications, not their worktrees.

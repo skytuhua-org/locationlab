@@ -1,0 +1,66 @@
+# Build, install and distribute on iOS
+
+## 1. Build the current preview
+
+Use a Mac with Swift 6, Xcode compatible with your installed iOS SDK, Xcode command-line tools and XcodeGen 2.42 or newer. On first use open Xcode and finish its installation prompts; choose the correct toolchain with Xcode settings or the normal macOS developer-tool selector. Install XcodeGen via Homebrew if needed.
+
+```sh
+git clone https://github.com/skytuhua-org/locationlab.git
+cd locationlab
+git switch main
+git pull --ff-only
+git rev-parse HEAD
+xcodebuild -version
+xcodebuild -showsdks
+swift --version
+xcodegen version
+Scripts/test.sh
+Scripts/generate-xcode.sh
+open LocationLab.xcodeproj
+```
+
+Choose LocationLab and an installed iPhone simulator, then Run in Xcode. Repeat using the LocationObserver scheme if testing observer UI. Use only synthetic fixtures. In preview, selecting Hold, GPX or Drive changes the planned preview state, not iOS location.
+
+Command-line checks:
+
+```sh
+Scripts/build-ios.sh
+BUILD_CONFIGURATION=Release Scripts/build-ios.sh
+# Automatically select an available iPhone simulator on a dedicated test Mac:
+Scripts/test-ios-ci.sh
+# Or explicitly choose the simulator:
+xcrun simctl list devices available
+SIMULATOR_ID=<simulator-UUID> Scripts/test-ios.sh
+```
+
+All automated builds are unsigned simulator builds; they are not an IPA or an App Store archive. The generated project and local signing changes are ignored by Git. Do not run the old publish script on this repository.
+
+## 2. Install a development-signed preview
+
+This validates ordinary installation, not real simulation.
+
+1. Open Xcode > Settings > Accounts and sign in with your own Apple account/team. Confirm the team can provision the intended physical device and bundle identifiers.
+2. Connect an authorized iPhone to the Mac using Xcode's normal device-management workflow. Accept trust/pairing prompts only on that device.
+3. In the generated project, inspect Signing & Capabilities for LocationLab and LocationObserver. Choose your development team and automatic signing as appropriate. Default bundle identifiers are `org.skytuhua.locationlab` and `org.skytuhua.locationlab.observer`. If not available to your team, use a locally assigned identifier in the untracked project; do not change the shared IDs or commit account-specific signing settings without maintainer approval.
+4. Enable Developer Mode using the official [Apple procedure](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) when requested; the device owner must approve the security change and restart. Do not bypass prompts or use another person's credentials.
+5. Select the physical iPhone as the run destination and run each target. The observer requests location permission only when needed by its documented workflow.
+6. Record exact app commit, device model, OS version/build and Xcode version; keep serial numbers, UDID and signing artifacts private. Confirm that preview labels are accurate, the app is usable and no real-device write is attempted.
+
+The current release composition uses PreviewBackend. Successful installation does not establish system-wide location control. A real device validation build requires the approved transport in [Launch A](launch/01-device-validation.md) and the gated app composition in [Launch C](launch/03-app-integration.md).
+
+## 3. Validate on a physical iPhone
+
+Follow [device matrix](device-matrix.md) and [physical test report](evidence/device-report-template.md). Record independently observed coordinates, timestamps, accuracy and source information locally; only publish redacted statistics. Begin with hold/clear and known synthetic locations. Do not run movement or leave a session active until clear/recovery is established. A service receipt alone is not proof of observed location. Stop on uncertainty, explain state accurately and follow a validated recovery procedure.
+
+## 4. Signed candidate and distribution
+
+Choose the distribution channel first. A development-signed test installation is not a public release. The first release candidate must have an explicitly approved feature scope and all matching readiness gates passed.
+
+For an eligible distribution build:
+- Confirm the Apple team, registered identifiers, supported entitlements and distribution profile in Xcode. Do not put certificates, private keys, profiles, team credentials or App Store Connect keys into Git.
+- Confirm the current required Xcode/SDK and deployment-target rules on [Apple's requirements page](https://developer.apple.com/support/upcoming-requirements/). The checked minimum on December 3, 2026 is Xcode 26/iOS 26 SDK for App Store Connect submissions. The project deployment target is iOS 17.0 as a compilation floor.
+- Build from an exact approved clean commit; generate the project, check the intended Release configuration, marketing version and unique build number, and use Xcode's Product > Archive for the intended app target and distribution destination. Review the Organizer validation results, signing identity, entitlements and archived bundle. Export only for the approved method. The independent observer is a development validation tool, not automatically a second public app.
+- For TestFlight/App Store only if eligible: create the app record in App Store Connect, prepare app icon/screenshots, accurate metadata, support and privacy URLs, data disclosures, review notes, and applicable privacy manifests. Validate the archive and install the exact candidate. TestFlight is not a way around review or platform rules.
+- Do not upload, distribute, tag or publish an IPA until owner approval and [G8 sign-off](RELEASE-READINESS.md).
+
+No signed archive, provisioning setup or upload has been completed by the integrated preview milestone. Automated CI has no signing secrets and never submits apps.

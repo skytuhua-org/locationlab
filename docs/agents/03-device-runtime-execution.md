@@ -1,5 +1,7 @@
 # Agent 03 execution specification: runtime and device boundary
 
+> **Phase 1 archived.** Historical initial-phase instructions, retained for provenance and applicable technical requirements. The four original implementation PRs have merged. Do not dispatch or republish from this archived plan; follow the current [release readiness](../RELEASE-READINESS.md) and launch workstreams instead.
+
 **Applies to:** [03-device-runtime.md](03-device-runtime.md), tasks C01-C08.
 **Goal:** Specify clock, cancellation, recovery and device-validation behavior sufficiently precisely for independent implementation.
 **Spec:** [plan review](../PLAN-REVIEW.md), [shared contracts](../CONTRACTS.md), and the original Agent 03 plan.

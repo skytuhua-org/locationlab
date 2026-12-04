@@ -1,5 +1,7 @@
 # Agent 04 evidence: native app, refresh and integration
 
+> **Phase 1 archived.** Historical agent report for the initial implementation. Subsequent maintainer corrections and integrated CI are recorded in [integrated-preview.md](integrated-preview.md). This report does not establish current release readiness.
+
 Prepared December 3, 2026 (America/Los_Angeles) on branch `agent/04-app-integration`.
 
 Base commit verified before work: `eae97635ec80dadc64f5fc47480c6f1907b8df7a`.
