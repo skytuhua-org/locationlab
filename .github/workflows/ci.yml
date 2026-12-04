@@ -31,8 +31,8 @@ jobs:
           persist-credentials: false
       - name: Validate release scripts
         run: Scripts/validate-release-scripts.sh
-      - name: Install generator
-        run: brew install xcodegen
+      - name: Install pinned generator
+        run: Scripts/install-xcodegen.sh
       - name: Record toolchain
         run: Scripts/toolchain-report.sh
       - name: Build simulator targets (unsigned Debug)

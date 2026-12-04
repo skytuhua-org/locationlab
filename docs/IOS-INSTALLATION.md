@@ -2,7 +2,7 @@
 
 ## 1. Build the current preview
 
-Use a Mac with Swift 6, Xcode compatible with your installed iOS SDK, Xcode command-line tools and XcodeGen 2.42 or newer. On first use open Xcode and finish its installation prompts; choose the correct toolchain with Xcode settings or the normal macOS developer-tool selector. Install XcodeGen via Homebrew if needed.
+Use a Mac with Swift 6, Xcode compatible with your installed iOS SDK and Xcode command-line tools. On first use open Xcode and finish its installation prompts; choose the correct toolchain with Xcode settings or the normal macOS developer-tool selector. Install the pinned project generator with `Scripts/install-xcodegen.sh`; a system XcodeGen is accepted only when `XCODEGEN_ALLOW_SYSTEM=1` is set for non-release local experimentation.
 
 ```sh
 git clone https://github.com/skytuhua-org/locationlab.git
@@ -38,6 +38,7 @@ All automated builds are unsigned simulator builds; they are not an IPA or an Ap
 For release evidence, first record the exact toolchain and validate the release helpers:
 
 ```sh
+Scripts/install-xcodegen.sh
 Scripts/validate-release-scripts.sh
 Scripts/toolchain-report.sh
 ```
@@ -47,13 +48,13 @@ Scripts/toolchain-report.sh
 ```sh
 python3 Scripts/inspect_ios_artifact.py \
   .build/xcode/Build/Products/Release-iphonesimulator/LocationLab.app \
-  --project-file project.yml --target LocationLab
+  --project-file project.yml --target LocationLab --forbid-debug-hooks
 python3 Scripts/inspect_ios_artifact.py \
   .build/xcode/Build/Products/Release-iphonesimulator/LocationObserver.app \
-  --project-file project.yml --target LocationObserver
+  --project-file project.yml --target LocationObserver --forbid-debug-hooks
 ```
 
-The inspection reports bundle identifiers, version/build, deployment target, platforms, device family, architectures, signing state, entitlement output and privacy manifests. It does not certify signing, physical-device behavior or distribution eligibility. See [release engineering](RELEASE-ENGINEERING.md) before any signed archive or distribution decision.
+The inspection reports bundle identifiers, version/build, deployment target, platforms, device family, architectures, signing state, entitlement output, privacy manifests and, when requested for Release, UI-test/debug activation markers. It does not certify signing, physical-device behavior or distribution eligibility. See [release engineering](RELEASE-ENGINEERING.md) before any signed archive or distribution decision.
 
 ## 2. Install a development-signed preview
 
