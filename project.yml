@@ -22,6 +22,7 @@ targets:
     sources: [App]
     settings:
       base:
+        TARGETED_DEVICE_FAMILY: '1'
         PRODUCT_BUNDLE_IDENTIFIER: org.skytuhua.locationlab
         INFOPLIST_KEY_CFBundleDisplayName: LocationLab
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -42,6 +43,7 @@ targets:
     sources: [Observer]
     settings:
       base:
+        TARGETED_DEVICE_FAMILY: '1'
         PRODUCT_BUNDLE_IDENTIFIER: org.skytuhua.locationlab.observer
         INFOPLIST_KEY_CFBundleDisplayName: Location Observer
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
