@@ -72,6 +72,27 @@ struct GPXImportView: View {
                         .accessibilityIdentifier(index == 0 ? "track-picker" : "track-picker-\(index)")
                     }
 
+                    if let selectedIndex = model.state.selectedGPXTrackIndex,
+                       document.tracks.indices.contains(selectedIndex) {
+                        let segments = document.tracks[selectedIndex].segments.map { segment in
+                            segment.points.map(\.coordinate)
+                        }
+                        MapScreen(
+                            selectedCoordinate: nil,
+                            secondaryCoordinate: nil,
+                            routeCoordinates: [],
+                            gpxSegments: segments,
+                            allowsSelection: false,
+                            accessibilityID: "gpx-review-map"
+                        ) { _ in }
+                        if segments.count > MapDisplayLimits.maximumRenderedGPXSegments ||
+                            segments.reduce(0) { $0 + $1.count } > MapDisplayLimits.maximumRenderedGPXPoints {
+                            Text("Large track map preview is simplified; replay compilation still uses the complete local data.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
                     if !document.waypoints.isEmpty {
                         Text("Waypoints are hold locations only.")
                             .font(.footnote)

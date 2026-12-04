@@ -31,7 +31,7 @@ struct DrivingView: View {
                 selectedCoordinate: try? CoordinateTextParser.parse(latitudeText: originLatitude, longitudeText: originLongitude),
                 secondaryCoordinate: try? CoordinateTextParser.parse(latitudeText: destinationLatitude, longitudeText: destinationLongitude),
                 routeCoordinates: model.state.routeDataIsSynthetic ? (model.state.routePlan?.vertices ?? []) : [],
-                gpxCoordinates: []
+                gpxSegments: []
             ) { coordinate in
                 if (try? CoordinateTextParser.parse(latitudeText: originLatitude, longitudeText: originLongitude)) == nil {
                     originLatitude = String(format: "%.7f", coordinate.latitude)

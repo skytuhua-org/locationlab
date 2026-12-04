@@ -82,6 +82,7 @@ final class LocationLabUITests: XCTestCase {
         app.buttons["mode-gpx"].tap()
         XCTAssertTrue(app.buttons["load-synthetic-gpx"].waitForExistence(timeout: 5))
         app.buttons["load-synthetic-gpx"].tap()
+        XCTAssertTrue(app.otherElements["gpx-review-map"].waitForExistence(timeout: 5))
         let compile = app.buttons["compile-recorded-gpx"]
         XCTAssertTrue(compile.waitForExistence(timeout: 5))
         compile.tap()

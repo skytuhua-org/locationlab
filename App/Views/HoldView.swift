@@ -28,7 +28,7 @@ struct HoldView: View {
                     selectedCoordinate: model.state.holdCoordinate,
                     secondaryCoordinate: nil,
                     routeCoordinates: [],
-                    gpxCoordinates: []
+                    gpxSegments: []
                 ) { coordinate in
                     latitudeText = String(format: "%.7f", coordinate.latitude)
                     longitudeText = String(format: "%.7f", coordinate.longitude)
