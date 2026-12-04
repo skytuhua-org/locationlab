@@ -98,7 +98,7 @@ struct PlaybackPanel: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint((model.state.session.isPreviewOnly || model.state.executionMode == .preview) ? .blue : .red)
-                .disabled(model.state.isStopping)
+                .disabled(model.state.isStopping || !model.state.canStopOrRecoverSession)
                 .accessibilityIdentifier("stop-session")
             }
             .padding()
