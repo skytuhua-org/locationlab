@@ -64,7 +64,7 @@ Static release-scope review: no `.entitlements` or `PrivacyInfo.xcprivacy` files
 | Environment | Result for this revision | Not established |
 |---|---|---|
 | Local macOS 26.6.2, Xcode 26.6, Swift 6.3.3, iPhoneSimulator SDK 26.5 | integrated revision passed 286/286 package XCTest and unsigned Debug/Release simulator builds; integrated UI plus hosted platform validation passed 22/22 on temporary iPhone 18 Pro/iOS 27.0 | not a signed-device or distribution result |
-| GitHub macOS 15.8.2, Xcode 16.4, Swift 6.1.2, XcodeGen 2.49.0 | final PR #17 head passed 286/286 package XCTest plus 22/22 integrated simulator XCTest; current audited main `d29ac10ff6c147abcbbd4e4f3895dae21a890331` passed 304/304 package XCTest plus 26/26 integrated simulator XCTest; exact run/job links are in the CI evidence below | not a signed-device or distribution result |
+| GitHub macOS 15.8.2, Xcode 16.4, Swift 6.1.2, XcodeGen 2.49.0 | final PR #17 head passed 286/286 package XCTest plus 22/22 integrated simulator XCTest; pre-PR40 audited main `d29ac10ff6c147abcbbd4e4f3895dae21a890331` passed 304/304 package XCTest plus 26/26 integrated simulator XCTest; exact run/job links are in the CI evidence below | not a signed-device or distribution result |
 | Physical iPhone | NOT RUN/BLOCKED: no authorized device, signing identity, team or provisioning input | no hardware/OS compatibility, background behavior or native-transport claim |
 | Live network/provider routing | NOT RUN/BLOCKED: no owner-approved provider terms, credential or regional validation | no live-traffic or provider compatibility claim |
 
@@ -95,10 +95,10 @@ Conclusion: distribution eligibility is **not established**. No channel has been
 
 | Gate | Status for this revision | Evidence/gap |
 |---|---|---|
-| G0 baseline | PASS offline regression only | 304/304 XCTest passed on current audited main plus the Launch D diff; branch protection requires `package-tests` and `ios-build` with strict linear history |
-| G1 GPX core | PASS offline regression only | Included in the 304/304 merged package XCTest run; no private GPX used |
-| G2 drive core | PASS offline regression only | Included in the 304/304 merged package XCTest run; synthetic fixture only |
-| G3 runtime core | PASS offline regression only | Included in the 304/304 merged package XCTest run; fake/preview transport only |
+| G0 baseline | PASS offline regression only | 307/307 XCTest passed on current audited main plus the Launch D diff; branch protection requires `package-tests` and `ios-build` with strict linear history |
+| G1 GPX core | PASS offline regression only | Included in the 307/307 merged package XCTest run; no private GPX used |
+| G2 drive core | PASS offline regression only | Included in the 307/307 merged package XCTest run; synthetic fixture only |
+| G3 runtime core | PASS offline regression only | Included in the 307/307 merged package XCTest run; fake/preview transport only |
 | G4 integrated preview | PASS offline/simulator only | unsigned Debug/Release simulator builds pass; integrated simulator validation passes 16/16 UI plus 10/10 hosted platform tests; no physical claim |
 | G5 real set/hold/clear | BLOCKED | no approved native transport, no physical iPhone, no Apple team/provisioning/signing evidence |
 | G6 physical movement/background | BLOCKED | depends on G5 plus authorized physical scenarios |
@@ -117,7 +117,7 @@ Conclusion: distribution eligibility is **not established**. No channel has been
 
 ## Continuation validation on audited main plus the Launch D diff
 
-The continuation initially audited main `c58dae77e0aa08d87335b71542c982c43d4ba50b`. During the continuation, main advanced first to `7ea4b4cb69a7e97f32f25eff6a3ead6cae2dc1b1` through maintainer PR [#33](https://github.com/skytuhua-org/locationlab/pull/33), then to `d29ac10ff6c147abcbbd4e4f3895dae21a890331` through maintainer PR [#36](https://github.com/skytuhua-org/locationlab/pull/36); the branch incorporated both revisions by normal merge/fast-forward without resetting or rewriting work. The validation below ran on that current main tree plus only the Launch D-owned script/CI/documentation diff in the continuation PR. The exact final continuation commit SHA and its post-push check-run URLs are recorded in the PR body because a commit cannot contain its own future check-run result.
+The continuation initially audited main `c58dae77e0aa08d87335b71542c982c43d4ba50b`. During the continuation, main advanced first to `7ea4b4cb69a7e97f32f25eff6a3ead6cae2dc1b1` through maintainer PR [#33](https://github.com/skytuhua-org/locationlab/pull/33), then to `d29ac10ff6c147abcbbd4e4f3895dae21a890331` through maintainer PR [#36](https://github.com/skytuhua-org/locationlab/pull/36), and finally to `ad16d4ce76c0fe8983313aed808798303b4e5943` through maintainer PR [#40](https://github.com/skytuhua-org/locationlab/pull/40); the branch incorporated those revisions by normal merge/fast-forward without resetting or rewriting work. The validation below ran on that current main tree plus only the Launch D-owned script/CI/documentation diff in the continuation PR. After the final PR #40 integration, `Scripts/test.sh` was rerun locally and passed 307/307; full simulator build/UI validation of the exact integrated head is supplied by the final PR checks rather than falsely backdated to the earlier local run. The exact final continuation commit SHA and its post-push check-run URLs are recorded in the PR body because a commit cannot contain its own future check-run result.
 
 | Command/check | Result | Evidence |
 |---|---|---|
@@ -125,11 +125,11 @@ The continuation initially audited main `c58dae77e0aa08d87335b71542c982c43d4ba50
 | `Scripts/generate-xcode.sh` | PASS | generated project using pinned XcodeGen 2.49.0 rather than an unpinned Homebrew installation |
 | `Scripts/toolchain-report.sh` | PASS | reported `xcodegen=Version: 2.49.0 pinned=2.49.0`; local toolchain remained macOS 26.6.2, Xcode 26.6 build 17F113, Swift 6.3.3, iPhoneSimulator SDK 26.5 |
 | `Scripts/validate-release-scripts.sh` | PASS | shell/Python syntax, helper self-tests, project metadata validation and secret-like filename scan passed |
-| `Scripts/test.sh` | PASS | `XCTEST_COUNT_OK label=Swift package XCTest executed=304 failures=0` |
+| `Scripts/test.sh` | PASS | `XCTEST_COUNT_OK label=Swift package XCTest executed=307 failures=0` |
 | `Scripts/build-ios.sh` (Debug) | PASS | both app targets built unsigned; artifact inspection passed; debug-hook scanning is explicitly reported as not scanned unless requested |
 | `BUILD_CONFIGURATION=Release Scripts/build-ios.sh` | PASS | both app targets built unsigned; artifact inspection passed and Release executables reported `debug_hook_marker_count=0` |
 | `Scripts/test-ios-ci.sh` | PASS | temporary dedicated iPhone 18 Pro/iOS 27.0 simulator; `XCTEST_COUNT_OK label=integrated simulator UI XCTest executed=26 failures=0`, composed of 16 UI tests plus 10 hosted platform tests; result bundle `.build/test-results/locationlab-ui.Ei6QXy/LocationLabUI.xcresult`; temporary simulator deletion verified afterward |
-| Startup/recovery/unknown-state coverage | PASS | included in the same local 301/301 package and 26/26 simulator runs, including startup recovery/interrupted transport behavior and the UI unknown-stop/fake-clear scenario |
+| Startup/recovery/unknown-state coverage | PASS | included in the same local 307/307 package and 26/26 simulator runs, including startup recovery/interrupted transport behavior and the UI unknown-stop/fake-clear scenario |
 | Pinned-installer negative control | EXPECTED REJECTION | a deliberately corrupted copy of `Scripts/xcodegen-pin.env` caused `Scripts/install-xcodegen.sh` to exit nonzero on SHA-256 mismatch before installation |
 | Unpinned-generator negative control | EXPECTED REJECTION | without the pinned installation or explicit `XCODEGEN_ALLOW_SYSTEM=1`, `Scripts/generate-xcode.sh` exited nonzero instead of silently using an unpinned system generator |
 | Strict distribution-signing inspection | EXPECTED REJECTION | the unsigned/adhoc Release simulator app exits nonzero with `--require-distribution-signature`; it is not misreported as a signed candidate |
@@ -178,13 +178,13 @@ Main advanced after PR #17 through other launch workers and maintainer repairs. 
 | Check/workflow evidence | Result | Exact facts |
 |---|---|---|
 | PR #33 main workflow run | SUCCESS | [run 47350988384](https://github.com/skytuhua-org/locationlab/actions/runs/47350988384), head `7ea4b4cb69a7e97f32f25eff6a3ead6cae2dc1b1`; package job passed 303/303 and integrated simulator job passed 26/26 |
-| Current main workflow run | SUCCESS | [run 47356337674](https://github.com/skytuhua-org/locationlab/actions/runs/47356337674), head `d29ac10ff6c147abcbbd4e4f3895dae21a890331` |
-| Required `package-tests` job on current main | SUCCESS | [job 145121762812](https://github.com/skytuhua-org/locationlab/actions/runs/47356337674/job/145121762812); `XCTEST_COUNT_OK label=Swift package XCTest executed=304 failures=0` |
-| Required `ios-build` job on current main | SUCCESS | [job 145121762166](https://github.com/skytuhua-org/locationlab/actions/runs/47356337674/job/145121762166); unsigned Debug/Release builds passed; artifact inspections ended `ARTIFACT_INSPECT_OK`; Release scans reported `debug_hook_marker_count=0`; dedicated simulator; `XCTEST_COUNT_OK label=integrated simulator UI XCTest executed=26 failures=0` |
-| CI toolchain recorded by current main job | RECORDED | macOS 15.8.2 build 24H232; Xcode 16.4 build 16F6; Swift 6.1.2; XcodeGen 2.49.0; this main run predates the pinned-installer continuation, while PR #37 CI separately validated the pinned installer |
+| PR #36/pre-PR40 main workflow run | SUCCESS | [run 47356337674](https://github.com/skytuhua-org/locationlab/actions/runs/47356337674), head `d29ac10ff6c147abcbbd4e4f3895dae21a890331` |
+| Required `package-tests` job on pre-PR40 main | SUCCESS | [job 145121762812](https://github.com/skytuhua-org/locationlab/actions/runs/47356337674/job/145121762812); `XCTEST_COUNT_OK label=Swift package XCTest executed=304 failures=0` |
+| Required `ios-build` job on pre-PR40 main | SUCCESS | [job 145121762166](https://github.com/skytuhua-org/locationlab/actions/runs/47356337674/job/145121762166); unsigned Debug/Release builds passed; artifact inspections ended `ARTIFACT_INSPECT_OK`; Release scans reported `debug_hook_marker_count=0`; dedicated simulator; `XCTEST_COUNT_OK label=integrated simulator UI XCTest executed=26 failures=0` |
+| CI toolchain recorded by pre-PR40 main job | RECORDED | macOS 15.8.2 build 24H232; Xcode 16.4 build 16F6; Swift 6.1.2; XcodeGen 2.49.0; this main run predates the pinned-installer continuation, while PR #37 CI separately validated the pinned installer |
 | Local signing/device prerequisites rechecked | STILL BLOCKED | On December 4, 2026 the release machine still exposes only simulated devices, zero valid codesigning identities and zero provisioning profiles. Exact simulator identifiers are not published. |
 
-The count changed from 286/286 package plus 22/22 simulator tests at PR #17 to 304/304 plus 26/26 because Launch A/B/C maintainer PRs added routing execution, UI cancellation/replay, interrupted-transport recovery and recovery-marker regression coverage. Release artifact inspection now also rejects UI-test/debug hook activation markers in Release executables. The continuation repaired the inspector so an unscanned Debug artifact reports `not_scanned` rather than a misleading zero count.
+The count changed from 286/286 package plus 22/22 simulator tests at PR #17 to 307/307 plus 26/26 because Launch A/B/C maintainer PRs added routing execution, UI cancellation/replay, interrupted-transport recovery and recovery-marker regression coverage. Release artifact inspection now also rejects UI-test/debug hook activation markers in Release executables. The continuation repaired the inspector so an unscanned Debug artifact reports `not_scanned` rather than a misleading zero count.
 
 ## Release decision
 
