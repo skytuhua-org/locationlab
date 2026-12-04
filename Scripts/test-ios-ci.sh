@@ -25,4 +25,4 @@ trap cleanup EXIT
 
 echo "Using dedicated iPhone simulator $SIMULATOR_ID runtime='$runtime_name' device_type='$device_type_name'"
 xcrun simctl bootstatus "$SIMULATOR_ID" -b
-Scripts/test-ios.sh
+Scripts/test-ios.sh "$@"
