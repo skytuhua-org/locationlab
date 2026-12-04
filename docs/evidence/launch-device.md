@@ -55,13 +55,13 @@ Additional source inspection after the first evidence commit found that the DVT 
 
 ## Offline adapter hardening in this continuation
 
-No physical-device native dependency was integrated. The existing `DeviceServiceBackend` adapter was hardened so that closing the transport while prepare or a coordinate write is in flight quarantines that backend; the service-side effect of the interrupted operation is unknown, so reuse could otherwise hide a stale write. New synthetic tests cover close-during-prepare and close-during-write behavior. These tests validate adapter failure semantics only and are not native transport evidence.
+No physical-device native dependency was integrated. The existing `DeviceServiceBackend` adapter was hardened so that closing the transport while prepare or a coordinate write is in flight quarantines that backend; the service-side effect of the interrupted operation is unknown, so reuse could otherwise hide a stale write. Synthetic tests cover close-during-prepare and close-during-write behavior. These tests validate adapter failure semantics only and are not native transport evidence.
 
 ## Simulator development transport added in this continuation
 
 `SimctlDeveloperTransport` is a host-side development transport for Apple simulators only. It uses `/usr/bin/xcrun simctl` to verify a booted simulator, set a fixed latitude/longitude, and clear the simulated location. It does not run inside an iOS app process and cannot prove physical hardware behavior. It exists to exercise the real backend contracts and recovery semantics against Apple tooling while the physical iPhone transport remains blocked.
 
-The process-backed runner applies a 2.5 second watchdog and terminates the child process when the calling task is cancelled. Synthetic tests cover booted/shutdown preparation, exact set/clear arguments, nonzero command failure, invalid coordinate rejection, and a live booted-simulator integration path. The live path is opt-in through `LIVE_SIMCTL_DEVICE_ID` and uses only a synthetic coordinate.
+The process-backed runner applies a 2.5 second watchdog and terminates the child process when the calling task is cancelled. Synthetic tests cover booted/shutdown preparation, exact set/clear arguments, nonzero command failure, invalid device identifier rejection, and a live booted-simulator integration path. The live path is opt-in through `LIVE_SIMCTL_DEVICE_ID` and uses only a synthetic coordinate.
 
 ## Validation performed for this record
 
@@ -72,7 +72,7 @@ The process-backed runner applies a 2.5 second watchdog and terminates the child
 - Post-change `Scripts/test.sh`: PASS, 303 tests, 0 failures.
 - Ten consecutive `swift test --filter DeviceServiceBackendTests` runs: PASS, 10/10 runs, 0 failures.
 - Pre-simulator-transport unsigned Debug/Release simulator builds and 26 integrated simulator UI/hosted tests: PASS. Post-simulator-transport unsigned Debug/Release simulator builds: PASS, `BUILD SUCCEEDED`, artifact inspection passed.
-- Simulator transport validation: PASS. `swift test` executed 309 tests with 1 intentionally skipped opt-in live test and 0 failures; with `LIVE_SIMCTL_DEVICE_ID=E0224A22-F874-4B8C-83FB-EB084492C493`, `testLiveBootedSimulatorWhenRequested` passed in 0.710 s through `DeviceServiceBackend` set/clear/disconnect. Post-integration Debug/Release unsigned simulator builds passed artifact inspection.
-- Physical/device/provider validation: NOT RUN — this Mac currently has only simulated iPhone devices visible (`devicectl` reports Reality `simulated`) and `security find-identity -v -p codesigning` reports zero valid signing identities. No physical device, pairing credential, signing identity or approved physical native build exists in this environment.
+- Simulator transport validation claimed by the worker: `swift test` executed 309 tests with 1 intentionally skipped opt-in live test and 0 failures; with `LIVE_SIMCTL_DEVICE_ID` set to a booted local simulator identifier, `testLiveBootedSimulatorWhenRequested` passed through `DeviceServiceBackend` set/clear/disconnect. The concrete simulator identifier is intentionally redacted from public evidence.
+- Physical/device/provider validation: NOT RUN — this Mac currently has only simulated iPhone devices visible and zero valid signing identities. No physical device, pairing credential, signing identity or approved physical native build exists in this environment.
 
 The exact final commit SHA and CI links belong in the pull request because a commit cannot portably contain its own hash.
