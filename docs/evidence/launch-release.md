@@ -2,9 +2,9 @@
 
 Evidence date: December 4, 2026 UTC. Issue: [#13](https://github.com/skytuhua-org/locationlab/issues/13). Branch: `launch/04-release-engineering`.
 
-Accepted launch base: [`273c46358533a364baca0d38655042531c063a04`](https://github.com/skytuhua-org/locationlab/commit/273c46358533a364baca0d38655042531c063a04), created by merged PR [#14](https://github.com/skytuhua-org/locationlab/pull/14). The isolated worktree was created from that exact `origin/main` revision; `git status --short` was clean before changes and `git merge-base --is-ancestor 273c46358533a364baca0d38655042531c063a04 HEAD` passed.
+Accepted launch base: [`273c46358533a364baca0d38655042531c063a04`](https://github.com/skytuhua-org/locationlab/commit/273c46358533a364baca0d38655042531c063a04), created by merged PR [#14](https://github.com/skytuhua-org/locationlab/pull/14). The isolated worktree was created from that exact `origin/main` revision; `git status --short` was clean before changes and `git merge-base --is-ancestor 273c46358533a364baca0d38655042531c063a04 HEAD` passed. While this branch was in review, maintainer-merged main advanced through [#15](https://github.com/skytuhua-org/locationlab/pull/15) and [#16](https://github.com/skytuhua-org/locationlab/pull/16) to `52736852bcc2168347988c1f17a63d9921c53826`; Launch D incorporated that accepted main revision by normal merge, with no reset or rewrite.
 
-Code-under-test implementation commit: `a170a42b47dd3f15b83c742eb9de2216c799df0c` (`Harden release validation and documentation`). This evidence file is added in a following documentation-only commit, so the final PR head SHA is newer; no source, script, workflow or project behavior changes after `a170a42b47dd3f15b83c742eb9de2216c799df0c` are required for the local results below. Final PR-head CI is reported in the PR because a commit cannot contain its own future check-run result.
+Validated implementation/integration commit: `4eccd7d66059d79e30432577378922bb99d7241a` (`Merge remote-tracking branch 'origin/main' into launch/04-release-engineering`). It contains Launch D implementation commit `a170a42b47dd3f15b83c742eb9de2216c799df0c` plus the current accepted main revisions. This evidence file is updated in a following documentation-only commit, so the final PR head SHA is newer; no source, script, workflow or project behavior changes after `4eccd7d66059d79e30432577378922bb99d7241a` are required for the local merged-revision results below. Final PR-head CI is reported in the PR because a commit cannot contain its own future check-run result.
 
 ## Toolchain actually used locally
 
@@ -30,12 +30,17 @@ Code-under-test implementation commit: `a170a42b47dd3f15b83c742eb9de2216c799df0c
 | `Scripts/validate-release-scripts.sh` | PASS | shell syntax, Python syntax, parser/selector/artifact self-tests, project metadata uniqueness and secret-like filename scan passed |
 | Negative parser fixture with `Executed 0 tests` | EXPECTED REJECTION | helper exited nonzero: below required minimum 1 |
 | Negative parser fixture with no XCTest execution line | EXPECTED REJECTION | helper exited nonzero rather than accepting a green no-op |
-| Post-change `Scripts/test.sh` | PASS | `XCTEST_COUNT_OK label=Swift package XCTest executed=259 failures=0` |
+| Post-change `Scripts/test.sh` before merging newer main | PASS | `XCTEST_COUNT_OK label=Swift package XCTest executed=259 failures=0` |
 | First post-evidence full `Scripts/test.sh` on `6f25a476906767a07604a1469e9e85f8a82c024a` | FAIL once | `DeviceRuntimeTests.DrivingSpliceTests.testExpiredDuringSpliceConstructionRejected` failed its `XCTAssertTrue(gated)` wait fixture after 0.137 s; no source/test change was made |
-| Targeted flaky-test investigation | PASS 3/3 targeted, then PASS 6/6 full-suite reruns | targeted `swift test --filter DrivingSpliceTests.testExpiredDuringSpliceConstructionRejected` passed three times; one full rerun plus five stress runs each passed 259/259 XCTest |
-| `Scripts/build-ios.sh` (Debug) | PASS | both LocationLab and LocationObserver built unsigned for iphonesimulator26.5; artifact inspection passed for both |
-| `BUILD_CONFIGURATION=Release Scripts/build-ios.sh` | PASS | both LocationLab and LocationObserver built unsigned for iphonesimulator26.5; artifact inspection passed for both |
-| `Scripts/test-ios-ci.sh` | PASS | temporary dedicated simulator created, serialized UI tests executed, `XCTEST_COUNT_OK label=integrated simulator UI XCTest executed=10 failures=0`; temporary simulator was absent from `simctl` afterward |
+| Targeted flaky-test investigation | PASS 3/3 targeted, then PASS 6/6 full-suite reruns before merging newer main | targeted `swift test --filter DrivingSpliceTests.testExpiredDuringSpliceConstructionRejected` passed three times; one full rerun plus five stress runs each passed 259/259 XCTest |
+| Merged-revision `Scripts/validate-release-scripts.sh` on `4eccd7d66059d79e30432577378922bb99d7241a` | PASS | shell syntax, Python syntax, parser/selector/artifact self-tests, project metadata uniqueness and secret-like filename scan passed after merging `52736852bcc2168347988c1f17a63d9921c53826` |
+| Merged-revision `Scripts/test.sh` on `4eccd7d66059d79e30432577378922bb99d7241a` | PASS | `XCTEST_COUNT_OK label=Swift package XCTest executed=265 failures=0`; the count increased because merged main includes six additional RecoveryMarker XCTest cases |
+| Pre-merge `Scripts/build-ios.sh` (Debug) | PASS | both LocationLab and LocationObserver built unsigned for iphonesimulator26.5; artifact inspection passed for both |
+| Pre-merge `BUILD_CONFIGURATION=Release Scripts/build-ios.sh` | PASS | both LocationLab and LocationObserver built unsigned for iphonesimulator26.5; artifact inspection passed for both |
+| Merged-revision `Scripts/build-ios.sh` (Debug) on `4eccd7d66059d79e30432577378922bb99d7241a` | PASS | both targets built unsigned; both artifact inspections ended `ARTIFACT_INSPECT_OK` with the known device-family warning |
+| Merged-revision `BUILD_CONFIGURATION=Release Scripts/build-ios.sh` on `4eccd7d66059d79e30432577378922bb99d7241a` | PASS | both targets built unsigned; both artifact inspections ended `ARTIFACT_INSPECT_OK` with the known device-family warning |
+| Pre-merge `Scripts/test-ios-ci.sh` | PASS | temporary dedicated simulator created, serialized UI tests executed, `XCTEST_COUNT_OK label=integrated simulator UI XCTest executed=10 failures=0`; temporary simulator was absent from `simctl` afterward |
+| Merged-revision `Scripts/test-ios-ci.sh` on `4eccd7d66059d79e30432577378922bb99d7241a` | PASS | temporary dedicated iPhone 18 Pro/iOS 27.0 simulator; serialized UI tests `XCTEST_COUNT_OK label=integrated simulator UI XCTest executed=10 failures=0`; result bundle `.build/test-results/locationlab-ui.PiCQgB/LocationLabUI.xcresult` |
 | Release artifact strict distribution-signing inspection | EXPECTED REJECTION | unsigned/adhoc simulator app has no distribution team; not a signed candidate |
 | Release artifact strict iPhone-only inspection | EXPECTED REJECTION | generated `UIDeviceFamily` is `[1, 2]`; shared `project.yml` coordination documented in `docs/RELEASE-ENGINEERING.md` |
 
@@ -70,10 +75,10 @@ Conclusion: distribution eligibility is **not established**. No channel has been
 
 | Gate | Status for this revision | Evidence/gap |
 |---|---|---|
-| G0 baseline | PARTIAL | 259/259 XCTest passed in repeated local runs, but one intermittent existing `DrivingSpliceTests` wait-fixture failure was observed on the exact evidence commit; A/maintainer must make the test deterministic before candidate certification. CI must pass on final PR head; branch protection observed as protected, exact rules unreadable with available permission |
-| G1 GPX core | PASS offline regression only | Included in 259/259 package XCTest run; no private GPX used |
-| G2 drive core | PASS offline regression only | Included in 259/259 package XCTest run; synthetic fixture only |
-| G3 runtime core | PASS offline regression only | Included in 259/259 package XCTest run; fake/preview transport only |
+| G0 baseline | PARTIAL | 265/265 XCTest passed on merged local revision and first PR CI passed, but one intermittent existing `DrivingSpliceTests` wait-fixture failure was observed on the pre-merge evidence commit; A/maintainer must make the test deterministic before candidate certification. Branch protection observed as protected, exact rules unreadable with available permission |
+| G1 GPX core | PASS offline regression only | Included in 265/265 merged package XCTest run; no private GPX used |
+| G2 drive core | PASS offline regression only | Included in 265/265 merged package XCTest run; synthetic fixture only |
+| G3 runtime core | PASS offline regression only | Included in 265/265 merged package XCTest run; fake/preview transport only |
 | G4 integrated preview | PARTIAL | Unsigned Debug/Release builds pass; integrated UI suite passes 10/10 on a temporary simulator; hosted platform target is not present yet and remains C coordination |
 | G5 real set/hold/clear | BLOCKED | no approved native transport, no physical iPhone, no Apple team/provisioning/signing evidence |
 | G6 physical movement/background | BLOCKED | depends on G5 plus authorized physical scenarios |
@@ -95,7 +100,16 @@ Conclusion: distribution eligibility is **not established**. No channel has been
 
 ## CI evidence
 
-Pending at initial PR creation. The PR must record the final head SHA, workflow run URLs, package XCTest count, UI XCTest count, unsigned Debug/Release build result and any failure. Required check names `package-tests` and `ios-build` are preserved. CI still uses no secrets, signing materials, hardware, provider credentials or upload permission.
+Initial PR #17 CI evidence, before the evidence-only final-head update:
+
+| Check/workflow evidence | Result | Exact facts |
+|---|---|---|
+| Pull-request workflow run | SUCCESS | [run 47288064746](https://github.com/skytuhua-org/locationlab/actions/runs/47288064746), head `3e3925bbdeba0ee208163a45a3b5bcd879ef4a89`; because this was a pull-request run, the checkout included then-current main through `52736852bcc2168347988c1f17a63d9921c53826` |
+| Required `package-tests` job | SUCCESS | [job 144889478254](https://github.com/skytuhua-org/locationlab/actions/runs/47288064746/job/144889478254); `RELEASE_SCRIPT_VALIDATION_OK`; `XCTEST_COUNT_OK label=Swift package XCTest executed=265 failures=0` |
+| Required `ios-build` job | SUCCESS | [job 144889478553](https://github.com/skytuhua-org/locationlab/actions/runs/47288064746/job/144889478553); `RELEASE_SCRIPT_VALIDATION_OK`; unsigned Debug and Release builds succeeded; four artifact inspections ended `ARTIFACT_INSPECT_OK`; UI tests `XCTEST_COUNT_OK label=integrated simulator UI XCTest executed=10 failures=0` |
+| CI toolchain recorded by job | RECORDED | macOS 15.8.2 build 24H232; Xcode 16.4 build 16F6; Swift 6.1.2; XcodeGen 2.49.0; dedicated CI simulator iPhone 17/iOS 26.2 |
+
+The final merged/evidence PR head will receive a new required-check run after push. Because a commit cannot contain the result of a future check run on itself, the exact final head SHA and final run URLs/counts are recorded in the PR body/handoff rather than recursively rewritten into this file. Required check names `package-tests` and `ios-build` are preserved. CI still uses no secrets, signing materials, hardware, provider credentials or upload permission.
 
 ## Release decision
 
