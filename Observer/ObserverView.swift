@@ -47,6 +47,7 @@ final class ObserverModel: NSObject, ObservableObject, CLLocationManagerDelegate
     func stopRecording() {
         startRequested = false
         recording = false
+        permissionText = "Recording stopped."
         manager.stopUpdatingLocation()
         Task { await recorder.stop() }
     }
@@ -85,6 +86,9 @@ final class ObserverModel: NSObject, ObservableObject, CLLocationManagerDelegate
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         let arrival = DispatchTime.now().uptimeNanoseconds
         Task { @MainActor in
+            if self.recording, !locations.isEmpty {
+                self.permissionText = "Receiving location updates."
+            }
             for location in locations {
                 guard let coordinate = try? Coordinate(
                     latitude: location.coordinate.latitude,
