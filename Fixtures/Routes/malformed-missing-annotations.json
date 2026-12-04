@@ -1,0 +1,15 @@
+{
+  "fixtureType": "synthetic-not-provider-data",
+  "purpose": "negative fixture: missing mandatory leg annotations",
+  "code": "Ok",
+  "routes": [
+    {
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [[0, 0], [0.01, 0]]
+      },
+      "duration": 10,
+      "legs": [{}]
+    }
+  ]
+}
