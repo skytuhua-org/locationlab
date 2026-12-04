@@ -28,7 +28,7 @@ final class TrafficFreshnessTests: XCTestCase {
         await model.calculateRoute()
     }
 
-    func testTrafficAgesWhileUIInactiveWithoutAutomaticRequestBurst() async {
+    func testTrafficAgesWhileUIInactive() async {
         let clock = ManualMonotonicClock()
         let routing = FakeRoutingProvider()
         let route = fixtureRoutePlan(retrievedAt: Date(timeIntervalSince1970: 100))
@@ -49,7 +49,7 @@ final class TrafficFreshnessTests: XCTestCase {
         XCTAssertEqual(requestCount, 1)
     }
 
-    func testWallClockMetadataDoesNotRenewTrafficFreshness() async {
+    func testWallClockJumpDoesNotRenewTrafficFreshness() async {
         let clock = ManualMonotonicClock()
         let routing = FakeRoutingProvider()
         let futureRoute = fixtureRoutePlan(retrievedAt: Date(timeIntervalSince1970: 4_000_000_000))
