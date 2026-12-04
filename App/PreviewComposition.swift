@@ -78,12 +78,22 @@ enum PreviewComposition {
     static func makeSessionController(
         backend: any LocationBackend,
         clock: any MonotonicClock,
-        executionMode: ExecutionMode
+        executionMode: ExecutionMode,
+        markerStore: RecoveryMarkerStore? = nil
     ) -> any SessionControlling {
-        guard executionMode == .deviceEnabled else {
+        let usesRecovery: Bool
+        switch executionMode {
+        case .deviceEnabled:
+            usesRecovery = true
+        case .deviceValidation(let consented):
+            usesRecovery = consented
+        case .preview, .deviceUnavailable:
+            usesRecovery = false
+        }
+        guard usesRecovery else {
             return SessionRunner(clock: clock, backend: backend)
         }
-        let store = recoveryMarkerStore
+        let store = markerStore ?? recoveryMarkerStore
         let markingBackend = RecoveryMarkingBackend(backend: backend, markerStore: store)
         let sessionBackend = HealthForwardingBackend(
             backend: markingBackend,
@@ -139,19 +149,22 @@ enum PreviewComposition {
         let executionMode: ExecutionMode = testArguments.contains("-uitest-device-unavailable")
             ? .deviceUnavailable(reason: "Device simulation is not verified on this build")
             : .preview
+        let markerStore = recoveryMarkerStore
         let dependencies = AppDependencies(
             importer: GPXImporter(),
             replay: RecordedTrackCompiler(),
             driving: DrivingCompiler(),
             routing: PreviewRoutingProvider(),
-            session: makeSessionController(backend: backend, clock: clock, executionMode: executionMode)
+            session: makeSessionController(backend: backend, clock: clock, executionMode: executionMode, markerStore: markerStore)
         )
         let model = LocationLabModel(
             dependencies: dependencies,
             executionMode: executionMode,
             routingEnabled: true,
             routingIsSynthetic: true,
-            initialTrafficPresentation: testArguments.contains("-uitest-traffic-stale") ? .stale : .unavailable
+            initialTrafficPresentation: testArguments.contains("-uitest-traffic-stale") ? .stale : .unavailable,
+            refreshClock: clock,
+            recoveryStore: markerStore
         )
         if testArguments.contains("-uitest-prefill-hold") {
             try? model.setHoldCoordinate(latitudeText: "37", longitudeText: "-122")
