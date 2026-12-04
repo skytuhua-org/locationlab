@@ -42,6 +42,25 @@ actor AsyncGate {
     func close() { isOpen = false }
 }
 
+
+final class BlockingGate: @unchecked Sendable {
+    private let semaphore = DispatchSemaphore(value: 0)
+    private let enabled = LockedBox(true)
+
+    func wait() {
+        guard enabled.withValue({ $0 }) else { return }
+        semaphore.wait()
+    }
+
+    func open() {
+        let wasEnabled = enabled.withValue { value -> Bool in
+            defer { value = false }
+            return value
+        }
+        if wasEnabled { semaphore.signal() }
+    }
+}
+
 actor FakeSession: SessionControlling {
     private var snapshotValue = SessionSnapshot()
     private var generation: UInt64 = 0
@@ -156,6 +175,7 @@ final class FakeImporter: GPXImporting, @unchecked Sendable {
     private struct State {
         var result: Result<GPXDocument, Error> = .failure(TestFixtureError.noResponse)
         var data: [Data] = []
+        var gate: BlockingGate?
     }
     private let state: LockedBox<State>
 
@@ -167,14 +187,19 @@ final class FakeImporter: GPXImporting, @unchecked Sendable {
         state.withValue { $0.result = result }
     }
 
+    func setGate(_ gate: BlockingGate?) {
+        state.withValue { $0.gate = gate }
+    }
+
     func parseCount() -> Int { state.withValue { $0.data.count } }
     func parsedData() -> [Data] { state.withValue { $0.data } }
 
     func parse(_ data: Data) throws -> GPXDocument {
-        let result = state.withValue { state -> Result<GPXDocument, Error> in
+        let (result, gate) = state.withValue { state -> (Result<GPXDocument, Error>, BlockingGate?) in
             state.data.append(data)
-            return state.result
+            return (state.result, state.gate)
         }
+        gate?.wait()
         return try result.get()
     }
 }

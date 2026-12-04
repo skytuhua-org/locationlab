@@ -47,6 +47,12 @@ public struct AppState: Equatable, Sendable {
     public internal(set) var noticeMessage: String?
     public internal(set) var clearOutcomeMessage: String?
     public internal(set) var trafficPresentation: TrafficPresentation
+    public internal(set) var gpxDocument: GPXDocument?
+    public internal(set) var selectedGPXTrackIndex: Int?
+    public internal(set) var compiledGPXTimeline: Timeline?
+    public internal(set) var isImportingGPX: Bool
+    public internal(set) var isCompilingGPX: Bool
+    public internal(set) var canUseGeneratedTiming: Bool
 
     public init(
         mode: AppMode = .hold,
@@ -61,7 +67,13 @@ public struct AppState: Equatable, Sendable {
         errorMessage: String? = nil,
         noticeMessage: String? = nil,
         clearOutcomeMessage: String? = nil,
-        trafficPresentation: TrafficPresentation = .unavailable
+        trafficPresentation: TrafficPresentation = .unavailable,
+        gpxDocument: GPXDocument? = nil,
+        selectedGPXTrackIndex: Int? = nil,
+        compiledGPXTimeline: Timeline? = nil,
+        isImportingGPX: Bool = false,
+        isCompilingGPX: Bool = false,
+        canUseGeneratedTiming: Bool = false
     ) {
         self.mode = mode
         self.executionMode = executionMode
@@ -76,6 +88,12 @@ public struct AppState: Equatable, Sendable {
         self.noticeMessage = noticeMessage
         self.clearOutcomeMessage = clearOutcomeMessage
         self.trafficPresentation = trafficPresentation
+        self.gpxDocument = gpxDocument
+        self.selectedGPXTrackIndex = selectedGPXTrackIndex
+        self.compiledGPXTimeline = compiledGPXTimeline
+        self.isImportingGPX = isImportingGPX
+        self.isCompilingGPX = isCompilingGPX
+        self.canUseGeneratedTiming = canUseGeneratedTiming
     }
 
     public var claimsRealDevice: Bool {
