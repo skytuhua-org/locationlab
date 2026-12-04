@@ -196,9 +196,10 @@ async fn serve_remote_pairing(
     let stream = TcpStream::connect(pairing_addr).await?;
     let socket = RpPairingSocket::new(stream);
     let mut client = RemotePairingClient::new(socket, "LocationLabValidation");
-    client
-        .connect(&mut pairing_file, async || "000000".to_string())
-        .await?;
+    // This service path is for an already paired host. Never silently fall back to a
+    // fixed-PIN pairing attempt here; initial user-consented pairing is `pair_host`.
+    client.attempt_pair_verify().await?;
+    client.validate_pairing(&mut pairing_file).await?;
     pairing_file.write_to_file(pairing_path).await?;
 
     let tunnel_port = client.create_tcp_listener().await?;
@@ -210,7 +211,11 @@ async fn serve_remote_pairing(
     let mtu = tunnel.info.mtu as usize;
     let raw = tunnel.into_inner();
     let mut adapter = idevice::tcp::adapter::Adapter::new(Box::new(raw), client_ip, server_ip);
-    adapter.set_mss(mtu.min(8192) - 60);
+    let mss = mtu.min(8192).saturating_sub(60);
+    if mss == 0 {
+        return Err("invalid tunnel MTU".into());
+    }
+    adapter.set_mss(mss);
     let handle = adapter.to_async_handle();
     serve_with_tunnel(handle, rsd_port).await
 }
