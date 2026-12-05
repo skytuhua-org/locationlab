@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use std::error::Error;
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::os::unix::fs::PermissionsExt;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{Duration, timeout};
@@ -69,6 +70,14 @@ async fn run() -> HelperResult<()> {
     Err("invalid arguments".into())
 }
 
+async fn write_pairing_file_securely(pairing_file: &RpPairingFile, path: &str) -> HelperResult<()> {
+    pairing_file.write_to_file(path).await?;
+    let mut permissions = tokio::fs::metadata(path).await?.permissions();
+    permissions.set_mode(0o600);
+    tokio::fs::set_permissions(path, permissions).await?;
+    Ok(())
+}
+
 async fn serve_usb() -> HelperResult<()> {
     let mux_address = UsbmuxdAddr::from_env_var()?;
     let mut mux = mux_address.connect(0).await?;
@@ -111,7 +120,7 @@ async fn pair_host(output_path: &str) -> HelperResult<()> {
         RpPairingFile::read_from_file(output_path).await?
     } else {
         let generated = RpPairingFile::generate(host_name);
-        generated.write_to_file(output_path).await?;
+        write_pairing_file_securely(&generated, output_path).await?;
         generated
     };
     let mut host_info = PairableHostInfo::generate(host_name, model);
@@ -150,7 +159,7 @@ async fn pair_host(output_path: &str) -> HelperResult<()> {
             std::io::stdout().flush().ok();
         })
         .await?;
-    pairing_file.write_to_file(output_path).await?;
+    write_pairing_file_securely(&pairing_file, output_path).await?;
     println!("pairing-peer-ip {}", peer_address.ip());
     println!("pairing-complete");
     Ok(())
@@ -200,7 +209,7 @@ async fn serve_remote_pairing(
     // fixed-PIN pairing attempt here; initial user-consented pairing is `pair_host`.
     client.attempt_pair_verify().await?;
     client.validate_pairing(&mut pairing_file).await?;
-    pairing_file.write_to_file(pairing_path).await?;
+    write_pairing_file_securely(&pairing_file, pairing_path).await?;
 
     let tunnel_port = client.create_tcp_listener().await?;
     let tunnel_stream = TcpStream::connect(SocketAddr::new(address, tunnel_port)).await?;
@@ -421,5 +430,29 @@ mod tests {
     fn single_usb_device_rejects_multiple_usb_devices() {
         let devices = vec![device(Connection::Usb, 7), device(Connection::Usb, 8)];
         assert!(single_usb_device(&devices).is_err());
+    }
+
+    #[tokio::test]
+    async fn pairing_file_write_is_owner_only() {
+        let path = std::env::temp_dir().join(format!(
+            "locationlab-test-pairing-{}-{}.pairing",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("time")
+                .as_nanos()
+        ));
+        let path_text = path.to_string_lossy().into_owned();
+        let pairing = RpPairingFile::generate("LocationLabTest");
+        write_pairing_file_securely(&pairing, &path_text)
+            .await
+            .expect("write pairing");
+        let mode = std::fs::metadata(&path)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+        let _ = std::fs::remove_file(path);
     }
 }
