@@ -4,6 +4,7 @@ import ReplayCore
 import DrivingCore
 import DeviceRuntime
 import AppModel
+import HostRelay
 
 /// Deliberately synthetic geometry; never presented as road routing or live traffic.
 struct PreviewRoutingProvider: RoutingProvider {
@@ -144,12 +145,15 @@ enum PreviewComposition {
         let clock = ContinuousMonotonicClock()
         let markerStore = recoveryMarkerStore
         let routing: any RoutingProvider = useSyntheticRouting ? PreviewRoutingProvider() : AppleMapKitRoutingProvider()
+        let previewSession = makeSessionController(backend: backend, clock: clock, executionMode: executionMode, markerStore: markerStore)
+        let relayClient = HostRelayClient(host: "127.0.0.1", port: 1, token: "pending-operator-configuration")
+        let switchableSession = SwitchableSessionController(previewController: previewSession, relayClient: relayClient)
         let dependencies = AppDependencies(
             importer: GPXImporter(),
             replay: RecordedTrackCompiler(),
             driving: DrivingCompiler(),
             routing: routing,
-            session: makeSessionController(backend: backend, clock: clock, executionMode: executionMode, markerStore: markerStore)
+            session: switchableSession
         )
         return LocationLabModel(
             dependencies: dependencies,

@@ -321,7 +321,11 @@ struct SetupView: View {
     private var executionStatusPill: some View {
         switch model.state.executionMode {
         case .preview:
-            LabStatusPill(text: "Preview only", systemImage: "eye.fill", tint: .blue, identifier: "preview-label")
+            if model.state.hostRelayConnected {
+                LabStatusPill(text: "Mac host relay", systemImage: "laptopcomputer.and.iphone", tint: .orange, identifier: "host-relay-label")
+            } else {
+                LabStatusPill(text: "Preview only", systemImage: "eye.fill", tint: .blue, identifier: "preview-label")
+            }
         case .deviceUnavailable:
             LabStatusPill(text: "Device simulation unavailable", systemImage: "exclamationmark.triangle.fill", tint: .orange, identifier: "device-unavailable-label")
         case .deviceEnabled:

@@ -27,6 +27,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: LocationLab
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: Use your current location only when you explicitly choose it as a route origin or hold pin.
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect only to the Mac host relay you explicitly configure for authorized location testing.
     dependencies:
       - package: LocationLabPackages
         product: LocationContracts
@@ -38,6 +39,8 @@ targets:
         product: DeviceRuntime
       - package: LocationLabPackages
         product: AppModel
+      - package: LocationLabPackages
+        product: HostRelay
   LocationObserver:
     type: application
     platform: iOS

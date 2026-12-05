@@ -1,0 +1,158 @@
+import Foundation
+@preconcurrency import Network
+import LocationContracts
+
+/// Authenticated client for the operator-controlled macOS host relay.
+/// The actor serializes protocol operations, preserving the relay's request/response ordering.
+public actor HostRelayClient: SessionControlling {
+    private var host: String
+    private var port: UInt16
+    private var token: String
+    private var connection: NWConnection?
+    private var nextRequestID: UInt64 = 0
+
+    public init(host: String, port: UInt16, token: String) {
+        self.host = host
+        self.port = port
+        self.token = token
+    }
+
+    public func updateConfiguration(host: String, port: UInt16, token: String) {
+        self.host = host
+        self.port = port
+        self.token = token
+        resetConnection()
+    }
+
+    public func disconnect() {
+        resetConnection()
+    }
+
+    /// Throws instead of masking transport failure; used only for explicit operator connection validation.
+    public func validateConnection() async throws -> SessionSnapshot {
+        let response = try await perform(HostRelayRequest(method: .snapshot))
+        guard let snapshot = response.snapshot else { throw ContractError.invalidResponse }
+        return try snapshot.value()
+    }
+
+    public func snapshot() async -> SessionSnapshot {
+        do {
+            let response = try await perform(HostRelayRequest(method: .snapshot))
+            guard let snapshot = response.snapshot else { throw ContractError.invalidResponse }
+            return try snapshot.value()
+        } catch {
+            return SessionSnapshot(phase: .unknown, isPreviewOnly: false, message: "Host relay unavailable")
+        }
+    }
+
+    public func hold(_ coordinate: Coordinate) async throws {
+        var request = HostRelayRequest(method: .hold)
+        request.coordinate = CoordinateDTO(coordinate)
+        _ = try await perform(request)
+    }
+
+    public func start(_ timeline: Timeline, playbackRate: Double) async throws {
+        var request = HostRelayRequest(method: .start)
+        request.timeline = TimelineDTO(timeline)
+        request.playbackRate = playbackRate
+        _ = try await perform(request)
+    }
+
+    public func pause() async {
+        _ = try? await perform(HostRelayRequest(method: .pause))
+    }
+
+    public func resume() async throws {
+        _ = try await perform(HostRelayRequest(method: .resume))
+    }
+
+    public func confirmNextLeg() async throws {
+        _ = try await perform(HostRelayRequest(method: .confirmNextLeg))
+    }
+
+    public func stopAndClear() async -> StopOutcome {
+        do {
+            let response = try await perform(HostRelayRequest(method: .stopAndClear))
+            guard let raw = response.stopOutcome, let outcome = StopOutcome(rawValue: raw) else { return .unknown }
+            return outcome
+        } catch {
+            return .unknown
+        }
+    }
+
+    public func drivingSpliceAnchor(leadSeconds: Double) async throws -> DrivingSpliceAnchor {
+        var request = HostRelayRequest(method: .drivingSpliceAnchor)
+        request.leadSeconds = leadSeconds
+        let response = try await perform(request)
+        guard let anchor = response.anchor else { throw ContractError.invalidResponse }
+        return try anchor.value()
+    }
+
+    public func replaceDrivingRemainder(anchor: DrivingSpliceAnchor, suffix: TimelineLeg) async throws {
+        var request = HostRelayRequest(method: .replaceDrivingRemainder)
+        request.anchor = DrivingSpliceAnchorDTO(anchor)
+        request.suffix = TimelineLegDTO(suffix)
+        _ = try await perform(request)
+    }
+
+    private func perform(_ template: HostRelayRequest) async throws -> HostRelayResponse {
+        guard !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !token.isEmpty,
+              port != 0 else { throw ContractError.unavailable }
+        nextRequestID &+= 1
+        var request = template
+        request.id = nextRequestID
+        request.token = token
+        let connection = try await ensureConnection()
+        let outboundRequest = request
+        let authToken = token
+        do {
+            try await connection.sendData(HostRelayWire.encodeAuthenticated(outboundRequest, token: authToken), timeoutSeconds: 10)
+            let line = try await receiveLine(connection, timeoutSeconds: 15)
+            let response: HostRelayResponse
+            if let authenticated = try? HostRelayWire.decodeAuthenticated(HostRelayResponse.self, line: line, token: token) {
+                response = authenticated
+            } else {
+                // Only unauthenticated plaintext rejection is accepted; it can deny service but cannot issue control.
+                let plaintext = try HostRelayWire.decode(HostRelayResponse.self, line: line)
+                guard !plaintext.ok else { throw ContractError.invalidResponse }
+                response = plaintext
+            }
+            guard response.ok else {
+                throw HostRelayWire.error(for: response.errorKind ?? .operationFailed)
+            }
+            guard response.id == request.id else { throw ContractError.invalidResponse }
+            return response
+        } catch {
+            resetConnection()
+            throw error
+        }
+    }
+
+    private func ensureConnection() async throws -> NWConnection {
+        if let connection { return connection }
+        guard let endpointPort = NWEndpoint.Port(rawValue: port) else { throw ContractError.invalidInput }
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: endpointPort, using: .tcp)
+        try await connection.startAndWait(timeoutSeconds: 3)
+        self.connection = connection
+        return connection
+    }
+
+    private func receiveLine(_ connection: NWConnection, timeoutSeconds: TimeInterval) async throws -> Data {
+        var buffer = Data()
+        while true {
+            if let newline = buffer.firstIndex(of: 0x0a) {
+                let line = Data(buffer[..<newline])
+                guard newline == buffer.index(before: buffer.endIndex) else { throw ContractError.invalidResponse }
+                return line
+            }
+            guard buffer.count < HostRelayWire.maximumMessageBytes else { throw ContractError.invalidResponse }
+            buffer.append(try await connection.receiveChunk(timeoutSeconds: timeoutSeconds))
+        }
+    }
+
+    private func resetConnection() {
+        connection?.cancel()
+        connection = nil
+    }
+}

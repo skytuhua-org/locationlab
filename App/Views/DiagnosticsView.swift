@@ -4,6 +4,9 @@ import AppModel
 
 struct DiagnosticsView: View {
     let model: LocationLabModel
+    @State private var hostRelayHost = ""
+    @State private var hostRelayPort = ""
+    @State private var hostRelayToken = ""
 
     var body: some View {
         NavigationStack {
@@ -14,6 +17,40 @@ struct DiagnosticsView: View {
                     if let message = model.state.session.message {
                         LabeledContent("Runtime", value: message)
                     }
+                }
+
+                Section("Mac Host Relay") {
+                    LabeledContent("Status", value: model.state.hostRelayConnected ? "Connected" : "Off")
+                    TextField("Host address", text: $hostRelayHost)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("Port", text: $hostRelayPort)
+                        .keyboardType(.numberPad)
+                    SecureField("Token", text: $hostRelayToken)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    HStack {
+                        Button(model.state.hostRelayConnected ? "Reconnect" : "Connect") {
+                            let settings = HostRelaySettings(host: hostRelayHost, port: hostRelayPort, token: hostRelayToken)
+                            Task {
+                                if await model.connectHostRelay(host: settings.host, portText: settings.port, token: settings.token) {
+                                    HostRelaySettingsStore.save(settings)
+                                }
+                            }
+                        }
+                        .disabled(model.state.isConfiguringHostRelay)
+                        if model.state.hostRelayConnected {
+                            Button("Disconnect") {
+                                Task { _ = await model.disconnectHostRelay() }
+                            }
+                            .disabled(model.state.isConfiguringHostRelay)
+                        }
+                        if model.state.isConfiguringHostRelay { ProgressView() }
+                    }
+                    Text("Use only on a trusted network. The Mac host terminal shows the current address, port, and token.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section("Session") {
@@ -52,6 +89,12 @@ struct DiagnosticsView: View {
             }
             .navigationTitle("Status & Diagnostics")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                let settings = HostRelaySettingsStore.load()
+                if hostRelayHost.isEmpty { hostRelayHost = settings.host }
+                if hostRelayPort.isEmpty { hostRelayPort = settings.port }
+                if hostRelayToken.isEmpty { hostRelayToken = settings.token }
+            }
         }
     }
 
@@ -62,7 +105,7 @@ struct DiagnosticsView: View {
     private var executionTitle: String {
         switch model.state.executionMode {
         case .preview:
-            return "Preview only"
+            return model.state.hostRelayConnected ? "Mac host relay; physical result unverified" : "Preview only"
         case .deviceUnavailable(let reason):
             return reason
         case .deviceEnabled:

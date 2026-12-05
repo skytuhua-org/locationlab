@@ -5,9 +5,9 @@ Status updated December 3, 2026. This document is the source of truth for the ne
 ## Current baseline
 
 - Repository: skytuhua-org/locationlab; protected main; four implementation PRs merged.
-- Current main includes Apple MapKit street-following drive geometry, compact map-first controls, dynamic GPX speed/red-light-style synthetic stops, the persistent host-controlled transport helper and the local development-IPA packaging helper.
+- Current main includes Apple MapKit street-following drive geometry, compact map-first controls, dynamic GPX speed/red-light-style synthetic stops, the persistent host-controlled transport helper, a token-authenticated iPhone-to-Mac relay control path and the local development-IPA packaging helper.
 - Exact candidate CI evidence must be attached for the immutable release-candidate SHA. Do not rely on this document as a substitute for the candidate run.
-- Product state: native SwiftUI preview, actual Swift core modules, Apple MapKit street-following drive geometry where available, deterministic synthetic routing in automated UI tests, preview backend. The observer can independently receive Core Location samples on an authorized device but no physical observation has been validated.
+- Product state: native SwiftUI preview, actual Swift core modules, Apple MapKit street-following drive geometry where available, deterministic synthetic routing in automated UI tests, preview backend by default, and an explicitly configured token-authenticated Mac host relay control path. The observer can independently receive Core Location samples on an authorized device but no physical observation has been validated.
 
 ## Release scope and gates
 
