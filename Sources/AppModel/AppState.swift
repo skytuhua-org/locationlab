@@ -43,6 +43,9 @@ public struct AppState: Equatable, Sendable {
     public internal(set) var session: SessionSnapshot
     public internal(set) var activeTimeline: Timeline? = nil
     public internal(set) var activeTimelineRevision: UInt64 = 0
+    public internal(set) var activePlaybackRate: Double = 1.0
+    public internal(set) var gpxApproachRoute: [Coordinate] = []
+    public internal(set) var gpxReturnRoute: [Coordinate] = []
     public internal(set) var activeSessionKind: ActiveSessionKind
     public internal(set) var isStarting: Bool
     public internal(set) var isStopping: Bool
@@ -222,5 +225,13 @@ public struct AppState: Equatable, Sendable {
         let priorElapsed = timeline.legs.prefix(boundedLegIndex).reduce(0.0) { $0 + $1.durationSeconds }
         let currentElapsed = min(session.legElapsedSeconds, timeline.legs[boundedLegIndex].durationSeconds)
         return max(0, total - priorElapsed - currentElapsed)
+    }
+
+    public var activeWallClockRemainingSeconds: Double? {
+        guard let remaining = activePlaybackRemainingDuration else { return nil }
+        if activeSessionKind == .gpx {
+            return remaining / max(0.25, activePlaybackRate)
+        }
+        return remaining
     }
 }

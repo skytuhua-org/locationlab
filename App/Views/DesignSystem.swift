@@ -1,72 +1,17 @@
 import SwiftUI
+import UIKit
 
 enum LabDesign {
-    static let sheetCornerRadius: CGFloat = 24
+    static let sheetCornerRadius: CGFloat = 22
     static let cardCornerRadius: CGFloat = 14
     static let controlCornerRadius: CGFloat = 12
-    static let spring = Animation.spring(response: 0.34, dampingFraction: 0.88)
-    static let snappySpring = Animation.spring(response: 0.24, dampingFraction: 0.9)
-}
+    static let controlHeight: CGFloat = 44
+    static let spring = Animation.spring(response: 0.32, dampingFraction: 0.88)
+    static let snappySpring = Animation.spring(response: 0.22, dampingFraction: 0.9)
 
-struct LabFloatingCard<Content: View>: View {
-    let cornerRadius: CGFloat
-    @ViewBuilder let content: Content
-
-    init(cornerRadius: CGFloat = LabDesign.sheetCornerRadius, @ViewBuilder content: () -> Content) {
-        self.cornerRadius = cornerRadius
-        self.content = content()
-    }
-
-    var body: some View {
-        content
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(.primary.opacity(0.09), lineWidth: 0.75)
-            )
-            .shadow(color: .black.opacity(0.14), radius: 18, x: 0, y: 8)
-    }
-}
-
-struct LabCoordinateInputRow: View {
-    let latitudeLabel: String
-    let longitudeLabel: String
-    @Binding var latitude: String
-    @Binding var longitude: String
-    let latitudeID: String
-    let longitudeID: String
-
-    init(
-        latitudeLabel: String = "Latitude",
-        longitudeLabel: String = "Longitude",
-        latitude: Binding<String>,
-        longitude: Binding<String>,
-        latitudeID: String,
-        longitudeID: String
-    ) {
-        self.latitudeLabel = latitudeLabel
-        self.longitudeLabel = longitudeLabel
-        self._latitude = latitude
-        self._longitude = longitude
-        self.latitudeID = latitudeID
-        self.longitudeID = longitudeID
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            LabLabeledField(
-                tag: "LAT",
-                placeholder: latitudeLabel,
-                text: $latitude,
-                identifier: latitudeID
-            )
-            LabLabeledField(
-                tag: "LON",
-                placeholder: longitudeLabel,
-                text: $longitude,
-                identifier: longitudeID
-            )
-        }
+    @MainActor
+    static func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 }
 
@@ -111,7 +56,7 @@ struct LabStatusPill: View {
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .minimumScaleFactor(0.8)
                 .modifier(OptionalAccessibilityID(identifier: identifier))
         }
         .padding(.horizontal, 10)
@@ -122,30 +67,6 @@ struct LabStatusPill: View {
                 .strokeBorder(.primary.opacity(0.08), lineWidth: 0.75)
         )
         .shadow(color: .black.opacity(0.08), radius: 6, x: 0, y: 2)
-    }
-}
-
-struct LabMetricTile: View {
-    let label: String
-    let value: String
-    var valueID: String? = nil
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label)
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.subheadline.weight(.semibold).monospacedDigit())
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .modifier(OptionalAccessibilityID(identifier: valueID))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -178,7 +99,7 @@ struct LabPrimaryActionButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
                 if isLoading {
                     ProgressView()
                         .tint(.white)
@@ -189,13 +110,54 @@ struct LabPrimaryActionButton: View {
                 }
                 Text(title)
                     .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
+            .foregroundStyle(isDisabled ? Color.secondary : Color.white)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
+            .frame(minHeight: LabDesign.controlHeight)
+            .padding(.horizontal, 12)
+            .background(
+                isDisabled ? Color(.tertiarySystemFill) : tint,
+                in: RoundedRectangle(cornerRadius: LabDesign.controlCornerRadius, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: LabDesign.controlCornerRadius, style: .continuous))
         }
-        .buttonStyle(.borderedProminent)
-        .buttonBorderShape(.roundedRectangle(radius: 14))
-        .tint(tint)
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+struct LabSecondaryActionButton: View {
+    let title: String
+    let systemImage: String
+    var tint: Color = .primary
+    var isDisabled: Bool = false
+    let identifier: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.subheadline.weight(.semibold))
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(isDisabled ? Color.secondary : tint)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: LabDesign.controlHeight)
+            .padding(.horizontal, 12)
+            .background(
+                Color(.tertiarySystemFill),
+                in: RoundedRectangle(cornerRadius: LabDesign.controlCornerRadius, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: LabDesign.controlCornerRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
         .disabled(isDisabled)
         .accessibilityIdentifier(identifier)
     }
@@ -211,5 +173,98 @@ struct OptionalAccessibilityID: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+enum LabDurationFormat {
+    static func shortDuration(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let secs = total % 60
+        if hours > 0 { return "\(hours)h \(minutes)m" }
+        if minutes > 0 { return secs > 0 ? "\(minutes)m \(secs)s" : "\(minutes)m" }
+        return "\(secs)s"
+    }
+
+    static func etaClock(_ secondsFromNow: Double) -> String {
+        let arrival = Date().addingTimeInterval(max(0, secondsFromNow))
+        return arrival.formatted(date: .omitted, time: .shortened)
+    }
+
+    static func multiplier(_ rate: Double) -> String {
+        if abs(rate - rate.rounded()) < 0.01 {
+            return "\(Int(rate.rounded()))x"
+        }
+        if abs((rate * 10).rounded() - rate * 10) < 0.01 {
+            return String(format: "%.1fx", rate)
+        }
+        return String(format: "%.2fx", rate)
+    }
+}
+
+struct LabSpeedControl: View {
+    @Binding var rate: Double
+    let baseDurationSeconds: Double?
+    let tint: Color
+    let identifierPrefix: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(LabDurationFormat.multiplier(rate))
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(tint.opacity(0.14), in: Capsule())
+                    .accessibilityIdentifier("\(identifierPrefix)-speed-value")
+
+                Slider(value: $rate, in: 0.25...4.0, step: 0.25)
+                    .tint(tint)
+                    .accessibilityIdentifier("\(identifierPrefix)-speed-slider")
+
+                if let baseDurationSeconds, baseDurationSeconds.isFinite, baseDurationSeconds > 0 {
+                    let scaled = baseDurationSeconds / max(0.25, rate)
+                    Text("ETA \(LabDurationFormat.shortDuration(scaled)) · \(LabDurationFormat.etaClock(scaled))")
+                        .font(.caption2.weight(.medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .accessibilityIdentifier("\(identifierPrefix)-eta")
+                }
+            }
+
+            HStack(spacing: 5) {
+                presetButton(0.5)
+                presetButton(1.0)
+                presetButton(2.0)
+                presetButton(4.0)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(Color(.tertiarySystemFill).opacity(0.55), in: RoundedRectangle(cornerRadius: LabDesign.controlCornerRadius, style: .continuous))
+    }
+
+    private func presetButton(_ preset: Double) -> some View {
+        let isSelected = abs(rate - preset) < 0.01
+        return Button {
+            withAnimation(LabDesign.snappySpring) {
+                rate = preset
+            }
+        } label: {
+            Text(LabDurationFormat.multiplier(preset))
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(isSelected ? .white : .primary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+                .background(
+                    isSelected ? tint : Color(.tertiarySystemFill),
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("\(identifierPrefix)-rate-\(LabDurationFormat.multiplier(preset))")
     }
 }

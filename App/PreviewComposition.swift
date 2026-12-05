@@ -67,6 +67,34 @@ private actor HealthForwardingBackend: LocationBackend, BackendHealthReporting {
     }
 }
 
+private struct RealisticDrivingCompiler: DrivingCompiling, Sendable {
+    private let base = DrivingCompiler()
+    nonisolated func compile(route: RoutePlan, profile: VehicleProfile) throws -> DrivingResult {
+        try base.compile(route: route, profile: profile, dynamicTraffic: .realistic())
+    }
+    nonisolated func compileRemaining(route: RoutePlan, profile: VehicleProfile, anchor: PlaybackFrame) throws -> TimelineLeg {
+        try base.compileRemaining(route: route, profile: profile, anchor: anchor)
+    }
+}
+
+private struct RandomizedRecordedTrackCompiler: RecordedTrackCompiling, Sendable {
+    private let base = RecordedTrackCompiler()
+    nonisolated func compile(_ track: GPXTrack, gapPolicy: GapPolicy) throws -> Timeline {
+        try base.compile(track, gapPolicy: gapPolicy)
+    }
+    nonisolated func compileConstantSpeed(_ track: GPXTrack, metersPerSecond: Double, gapPolicy: GapPolicy) throws -> Timeline {
+        try base.compileConstantSpeed(track, metersPerSecond: metersPerSecond, gapPolicy: gapPolicy)
+    }
+    nonisolated func compileDynamicSpeed(_ track: GPXTrack, maximumMetersPerSecond: Double, gapPolicy: GapPolicy) throws -> Timeline {
+        try base.compileDynamicSpeed(
+            track,
+            maximumMetersPerSecond: maximumMetersPerSecond,
+            gapPolicy: gapPolicy,
+            randomSeed: UInt64.random(in: 1...UInt64.max)
+        )
+    }
+}
+
 enum PreviewComposition {
     static var recoveryMarkerStore: RecoveryMarkerStore {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -150,8 +178,8 @@ enum PreviewComposition {
         let switchableSession = SwitchableSessionController(previewController: previewSession, relayClient: relayClient)
         let dependencies = AppDependencies(
             importer: GPXImporter(),
-            replay: RecordedTrackCompiler(),
-            driving: DrivingCompiler(),
+            replay: RandomizedRecordedTrackCompiler(),
+            driving: RealisticDrivingCompiler(),
             routing: routing,
             session: switchableSession
         )

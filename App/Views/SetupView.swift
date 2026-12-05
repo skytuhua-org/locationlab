@@ -24,12 +24,12 @@ struct SetupView: View {
     @State private var activeDriveTarget: DrivePinTarget = .origin
 
     @State private var gpxSegments: [[Coordinate]] = []
-    @State private var gpxSimplified = false
 
     @State private var mapStyleOption: LabMapStyleOption = .standard
     @State private var recenterToken = 0
-    @State private var showDiagnosticsSheet = false
+    @State private var showSettingsSheet = false
     @State private var isSheetCollapsed = false
+    @State private var attemptedAutomaticRelayConnect = false
 
     private var isCompactHeight: Bool {
         verticalSizeClass == .compact
@@ -71,6 +71,16 @@ struct SetupView: View {
         return gpxSegments
     }
 
+    private var mapPlannedCoordinate: Coordinate? {
+        guard !model.state.hostRelayConnected else { return nil }
+        switch model.state.session.phase {
+        case .preparing, .holding, .running, .paused, .awaitingBoundaryConfirmation, .reconnecting, .stopping:
+            return model.state.session.planned?.coordinate
+        case .idle, .stopped, .unknown:
+            return nil
+        }
+    }
+
     private var mapAccessibilityID: String {
         if model.state.mode == .gpx && !gpxSegments.isEmpty {
             return "gpx-review-map"
@@ -87,26 +97,28 @@ struct SetupView: View {
     }
 
     var body: some View {
-        ZStack {
-            if !isCompactHeight {
-                fullBleedMap
-                    .ignoresSafeArea()
-            }
+        GeometryReader { geometry in
+            ZStack {
+                if !isCompactHeight {
+                    fullBleedMap
+                        .ignoresSafeArea()
+                }
 
-            VStack(spacing: 0) {
-                topChrome
-                    .padding(.horizontal, 14)
-                    .padding(.top, 6)
+                VStack(spacing: 0) {
+                    topChrome
+                        .padding(.horizontal, 12)
+                        .padding(.top, 6)
 
-                if isCompactHeight {
-                    compactLandscapeBody
-                } else {
-                    portraitOverlayBody
+                    if isCompactHeight {
+                        compactLandscapeBody
+                    } else {
+                        portraitOverlayBody(availableHeight: geometry.size.height)
+                    }
                 }
             }
         }
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(isPresented: $showDiagnosticsSheet) {
+        .sheet(isPresented: $showSettingsSheet) {
             DiagnosticsView(model: model)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
@@ -114,6 +126,7 @@ struct SetupView: View {
         .onAppear {
             syncHoldFromModel()
             syncDriveFromModel()
+            connectSavedHostRelayIfNeeded()
         }
         .onChange(of: model.state.holdCoordinate) { _, _ in
             syncHoldFromModel()
@@ -145,9 +158,10 @@ struct SetupView: View {
             mode: model.state.mode,
             selectedCoordinate: mapSelectedCoordinate,
             secondaryCoordinate: mapSecondaryCoordinate,
-            plannedCoordinate: model.state.session.planned?.coordinate,
+            plannedCoordinate: mapPlannedCoordinate,
             routeCoordinates: mapRouteCoordinates,
             gpxSegments: mapGPXSegments,
+            auxiliaryRoutes: [model.state.gpxApproachRoute, model.state.gpxReturnRoute].filter { $0.count > 1 },
             allowsSelection: model.state.mode != .gpx,
             accessibilityID: mapAccessibilityID,
             mapStyleOption: mapStyleOption,
@@ -157,30 +171,18 @@ struct SetupView: View {
         }
     }
 
-    private var portraitOverlayBody: some View {
-        VStack(spacing: 10) {
-            Spacer(minLength: 8)
-
+    private func portraitOverlayBody(availableHeight: CGFloat) -> some View {
+        VStack(spacing: 0) {
             HStack {
                 Spacer()
-                VStack(spacing: 8) {
-                    if hasMapTarget {
-                        floatingMapButton(systemImage: "scope", label: "Recenter map") {
-                            recenterToken &+= 1
-                        }
-                    }
-                    floatingMapButton(systemImage: mapStyleOption.systemImage, label: mapStyleOption.accessibilityLabel) {
-                        withAnimation(LabDesign.snappySpring) {
-                            mapStyleOption = mapStyleOption.next
-                        }
-                    }
-                }
+                mapActionButtons
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
 
-            controlSheet
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
+            Spacer(minLength: 8)
+
+            controlDock(availableHeight: availableHeight)
         }
         .animation(LabDesign.spring, value: PlaybackPanel.shouldDisplay(for: model.state))
         .animation(LabDesign.spring, value: PlaybackPanel.ownsSheet(for: model.state))
@@ -189,68 +191,83 @@ struct SetupView: View {
 
     private var compactLandscapeBody: some View {
         HStack(spacing: 12) {
-            fullBleedMap
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(.primary.opacity(0.09), lineWidth: 0.75)
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ZStack(alignment: .topTrailing) {
+                fullBleedMap
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(.primary.opacity(0.09), lineWidth: 0.75)
+                    )
 
-            ScrollView {
-                VStack(spacing: 10) {
-                    sheetContent
-                        .padding(14)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(.primary.opacity(0.08), lineWidth: 0.75)
-                        )
-                }
-                .padding(.bottom, 8)
+                mapActionButtons
+                    .padding(10)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            ScrollView(showsIndicators: false) {
+                sheetContent
+                    .padding(12)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(.primary.opacity(0.08), lineWidth: 0.75)
+                    )
+                    .padding(.bottom, 8)
             }
             .scrollDismissesKeyboard(.immediately)
-            .frame(maxWidth: .infinity)
+            .frame(minWidth: 270, maxWidth: 340)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 12)
         .padding(.top, 8)
     }
 
-    private var topChrome: some View {
+    private var mapActionButtons: some View {
         VStack(spacing: 8) {
+            floatingMapButton(systemImage: mapStyleOption.systemImage, label: mapStyleOption.accessibilityLabel, identifier: "map-style-toggle") {
+                withAnimation(LabDesign.snappySpring) {
+                    mapStyleOption = mapStyleOption.next
+                }
+            }
+            if hasMapTarget {
+                floatingMapButton(systemImage: "scope", label: "Recenter map", identifier: "recenter-map") {
+                    recenterToken &+= 1
+                }
+            }
+        }
+    }
+
+    private var topChrome: some View {
+        VStack(spacing: 6) {
             HStack(spacing: 8) {
                 segmentedModeBar
-                Button {
-                    showDiagnosticsSheet = true
-                } label: {
-                    Image(systemName: "info.circle")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 40, height: 40)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .overlay(Circle().strokeBorder(.primary.opacity(0.09), lineWidth: 0.75))
-                        .shadow(color: .black.opacity(0.1), radius: 8, x: 0, y: 3)
-                }
-                .accessibilityLabel("Status and diagnostics")
-                .accessibilityIdentifier("diagnostics-button")
+                settingsButton
             }
 
-            statusStrip
+            if case .deviceUnavailable = model.state.executionMode {
+                alertPill(
+                    text: "Device simulation unavailable",
+                    systemImage: "exclamationmark.triangle.fill",
+                    tint: .orange,
+                    identifier: "device-unavailable-label"
+                )
+            }
+
+            if case .stale = model.state.trafficPresentation {
+                alertPill(
+                    text: "Traffic estimate is stale",
+                    systemImage: "clock.badge.exclamationmark",
+                    tint: .orange,
+                    identifier: "traffic-status"
+                )
+            }
 
             if model.state.recoveryRestoreRequired {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                    Text("Previous device session unresolved")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.orange)
-                        .accessibilityIdentifier("recovery-warning")
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.orange.opacity(0.35), lineWidth: 1))
+                alertPill(
+                    text: "Previous device session unresolved",
+                    systemImage: "exclamationmark.triangle.fill",
+                    tint: .orange,
+                    identifier: "recovery-warning"
+                )
             }
 
             if let error = model.state.errorMessage {
@@ -262,35 +279,65 @@ struct SetupView: View {
         }
     }
 
+    private var settingsButton: some View {
+        Button {
+            showSettingsSheet = true
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "gearshape.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 38, height: 38)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(Circle().strokeBorder(.primary.opacity(0.09), lineWidth: 0.75))
+                    .shadow(color: .black.opacity(0.1), radius: 8, x: 0, y: 3)
+
+                if model.state.hostRelayConnected {
+                    Circle()
+                        .fill(.green)
+                        .frame(width: 9, height: 9)
+                        .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
+                        .offset(x: -1, y: 1)
+                        .accessibilityIdentifier("host-relay-connected-dot")
+                }
+            }
+        }
+        .accessibilityLabel(model.state.hostRelayConnected ? "Settings (Mac host relay connected)" : "Settings")
+        .accessibilityIdentifier("diagnostics-button")
+    }
+
     private var segmentedModeBar: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 3) {
             modeSegment(title: "Hold", icon: "mappin.and.ellipse", mode: .hold, identifier: "mode-hold")
             modeSegment(title: "Drive", icon: "car.fill", mode: .drive, identifier: "mode-drive")
             modeSegment(title: "GPX", icon: "point.topleft.down.curvedto.point.bottomright.up", mode: .gpx, identifier: "mode-gpx")
         }
-        .padding(4)
+        .padding(3)
         .background(.ultraThinMaterial, in: Capsule())
         .overlay(Capsule().strokeBorder(.primary.opacity(0.09), lineWidth: 0.75))
-        .shadow(color: .black.opacity(0.12), radius: 12, x: 0, y: 4)
+        .shadow(color: .black.opacity(0.1), radius: 10, x: 0, y: 3)
     }
 
     private func modeSegment(title: String, icon: String, mode: AppMode, identifier: String) -> some View {
         let isSelected = model.state.mode == mode
         return Button {
+            LabDesign.dismissKeyboard()
             withAnimation(LabDesign.spring) {
-                isSheetCollapsed = false
                 model.selectMode(mode)
             }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Image(systemName: icon)
                     .font(.caption.weight(.semibold))
                 Text(title)
                     .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             .foregroundStyle(isSelected ? .white : .primary)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+            .padding(.vertical, 7)
+            .padding(.horizontal, 4)
             .background {
                 if isSelected {
                     Capsule()
@@ -304,124 +351,159 @@ struct SetupView: View {
         .accessibilityIdentifier(identifier)
     }
 
-    private var statusStrip: some View {
-        HStack(spacing: 6) {
-            executionStatusPill
-            Spacer(minLength: 4)
-            LabStatusPill(
-                text: DiagnosticsView.trafficStatusText(for: model.state.trafficPresentation),
-                systemImage: trafficIcon,
-                tint: trafficTint,
-                identifier: "traffic-status"
-            )
-        }
-    }
+    private func controlDock(availableHeight: CGFloat) -> some View {
+        let maxContentHeight = min(preferredSheetMaxHeight, max(150, availableHeight * 0.42))
+        let dockShape = UnevenRoundedRectangle(
+            topLeadingRadius: LabDesign.sheetCornerRadius,
+            bottomLeadingRadius: 0,
+            bottomTrailingRadius: 0,
+            topTrailingRadius: LabDesign.sheetCornerRadius,
+            style: .continuous
+        )
 
-    @ViewBuilder
-    private var executionStatusPill: some View {
-        switch model.state.executionMode {
-        case .preview:
-            if model.state.hostRelayConnected {
-                LabStatusPill(text: "Mac host relay", systemImage: "laptopcomputer.and.iphone", tint: .orange, identifier: "host-relay-label")
+        return VStack(spacing: 0) {
+            dockHandle
+
+            if isSheetCollapsed {
+                collapsedBar
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
             } else {
-                LabStatusPill(text: "Preview only", systemImage: "eye.fill", tint: .blue, identifier: "preview-label")
-            }
-        case .deviceUnavailable:
-            LabStatusPill(text: "Device simulation unavailable", systemImage: "exclamationmark.triangle.fill", tint: .orange, identifier: "device-unavailable-label")
-        case .deviceEnabled:
-            LabStatusPill(text: "Device simulation enabled", systemImage: "iphone", tint: .green)
-        case .deviceValidation(let consented):
-            LabStatusPill(
-                text: "Unverified device validation",
-                systemImage: "exclamationmark.shield.fill",
-                tint: consented ? .orange : .red,
-                identifier: "device-validation-label"
-            )
-        }
-    }
+                ViewThatFits(in: .vertical) {
+                    sheetContent
+                        .padding(.horizontal, 16)
+                        .padding(.top, 2)
+                        .padding(.bottom, 12)
+                        .fixedSize(horizontal: false, vertical: true)
 
-    private var trafficIcon: String {
-        switch model.state.trafficPresentation {
-        case .unavailable: return "antenna.radiowaves.left.and.right.slash"
-        case .synthetic: return "waveform.path.ecg"
-        case .estimated: return "car.2.fill"
-        case .stale: return "clock.badge.exclamationmark"
-        case .modeled: return "chart.line.uptrend.xyaxis"
-        }
-    }
-
-    private var trafficTint: Color {
-        switch model.state.trafficPresentation {
-        case .unavailable: return .secondary
-        case .synthetic, .modeled: return .blue
-        case .estimated: return .green
-        case .stale: return .orange
-        }
-    }
-
-    private var controlSheet: some View {
-        LabFloatingCard {
-            VStack(spacing: 0) {
-                Button {
-                    withAnimation(LabDesign.spring) {
-                        isSheetCollapsed.toggle()
-                    }
-                } label: {
-                    VStack(spacing: 4) {
-                        Capsule()
-                            .fill(.secondary.opacity(0.35))
-                            .frame(width: 36, height: 4)
-                        if isSheetCollapsed {
-                            Text(collapsedSheetLabel)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 8)
-                    .padding(.bottom, isSheetCollapsed ? 10 : 4)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(isSheetCollapsed ? "Expand controls" : "Collapse controls")
-
-                if !isSheetCollapsed {
-                    ViewThatFits(in: .vertical) {
+                    ScrollView(showsIndicators: false) {
                         sheetContent
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, 16)
                             .padding(.top, 2)
                             .padding(.bottom, 12)
-                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .scrollDismissesKeyboard(.immediately)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxHeight: maxContentHeight)
+                }
+            }
+        }
+        .background {
+            dockShape
+                .fill(.regularMaterial)
+                .ignoresSafeArea(edges: .bottom)
+                .shadow(color: .black.opacity(0.12), radius: 14, x: 0, y: -4)
+        }
+        .overlay(alignment: .top) {
+            dockShape
+                .strokeBorder(.primary.opacity(0.08), lineWidth: 0.75)
+                .ignoresSafeArea(edges: .bottom)
+                .allowsHitTesting(false)
+        }
+    }
 
-                        ScrollView(showsIndicators: false) {
-                            sheetContent
-                                .padding(.horizontal, 14)
-                                .padding(.top, 2)
-                                .padding(.bottom, 12)
-                        }
-                        .scrollDismissesKeyboard(.immediately)
-                        .scrollBounceBehavior(.basedOnSize)
-                        .frame(maxHeight: sheetMaxHeight)
+    private var dockHandle: some View {
+        Button {
+            LabDesign.dismissKeyboard()
+            withAnimation(LabDesign.spring) {
+                isSheetCollapsed.toggle()
+            }
+        } label: {
+            VStack(spacing: 0) {
+                Capsule()
+                    .fill(.secondary.opacity(0.38))
+                    .frame(width: 36, height: 4)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 8)
+            .padding(.bottom, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isSheetCollapsed ? "Expand controls" : "Collapse controls")
+        .accessibilityIdentifier("sheet-collapse-handle")
+        .gesture(
+            DragGesture(minimumDistance: 12)
+                .onEnded { value in
+                    if value.translation.height > 24, !isSheetCollapsed {
+                        LabDesign.dismissKeyboard()
+                        withAnimation(LabDesign.spring) { isSheetCollapsed = true }
+                    } else if value.translation.height < -24, isSheetCollapsed {
+                        withAnimation(LabDesign.spring) { isSheetCollapsed = false }
                     }
                 }
+        )
+    }
+
+    private var collapsedBar: some View {
+        HStack(spacing: 10) {
+            Text(collapsedSummaryText)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+
+            Spacer(minLength: 4)
+
+            if PlaybackPanel.ownsSheet(for: model.state), model.state.canStopOrRecoverSession {
+                Button {
+                    Task { await model.stop() }
+                } label: {
+                    Label("Stop", systemImage: "stop.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(model.state.hostRelayConnected ? Color.red : Color.blue, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("collapsed-stop-session")
+            } else {
+                Button {
+                    withAnimation(LabDesign.spring) { isSheetCollapsed = false }
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .background(Color(.tertiarySystemFill), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Expand controls")
             }
         }
     }
 
-    private var sheetMaxHeight: CGFloat {
+    private var collapsedSummaryText: String {
+        if PlaybackPanel.ownsSheet(for: model.state) {
+            return PlaybackPanel.phaseTitle(for: model.state)
+        }
         switch model.state.mode {
-        case .hold: return 340
-        case .drive: return 360
-        case .gpx: return 400
+        case .hold:
+            if let coord = mapSelectedCoordinate {
+                return String(format: "%.5f, %.5f", coord.latitude, coord.longitude)
+            }
+            return "Tap map to set pin"
+        case .drive:
+            if model.state.routePlan != nil { return "Route ready" }
+            if mapSelectedCoordinate != nil && mapSecondaryCoordinate != nil { return "A → B selected" }
+            if mapSelectedCoordinate != nil { return "Tap map for B" }
+            return "Tap map for A & B"
+        case .gpx:
+            if let doc = model.state.gpxDocument,
+               let idx = model.state.selectedGPXTrackIndex,
+               doc.tracks.indices.contains(idx) {
+                return doc.tracks[idx].name ?? "Track \(idx + 1)"
+            }
+            return "Import GPX"
         }
     }
 
-    private var collapsedSheetLabel: String {
-        if PlaybackPanel.ownsSheet(for: model.state) { return "Session Controls" }
+    private var preferredSheetMaxHeight: CGFloat {
         switch model.state.mode {
-        case .hold: return "Hold Controls"
-        case .drive: return "Route Controls"
-        case .gpx: return "GPX Replay Controls"
+        case .hold: return 260
+        case .drive: return 290
+        case .gpx: return 340
         }
     }
 
@@ -447,7 +529,8 @@ struct SetupView: View {
             HoldView(
                 model: model,
                 latitudeText: $holdLatitudeText,
-                longitudeText: $holdLongitudeText
+                longitudeText: $holdLongitudeText,
+                onRequestRecenter: { recenterToken &+= 1 }
             )
         case .drive:
             DrivingView(
@@ -456,27 +539,26 @@ struct SetupView: View {
                 originLongitude: $originLongitudeText,
                 destinationLatitude: $destinationLatitudeText,
                 destinationLongitude: $destinationLongitudeText,
-                activeTarget: $activeDriveTarget
+                activeTarget: $activeDriveTarget,
+                onRequestRecenter: { recenterToken &+= 1 }
             )
         case .gpx:
-            GPXImportView(
-                model: model,
-                mapPreviewSimplified: gpxSimplified
-            )
+            GPXImportView(model: model)
         }
     }
 
-    private func floatingMapButton(systemImage: String, label: String, action: @escaping () -> Void) -> some View {
+    private func floatingMapButton(systemImage: String, label: String, identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
-                .frame(width: 40, height: 40)
+                .frame(width: 38, height: 38)
                 .background(.ultraThinMaterial, in: Circle())
                 .overlay(Circle().strokeBorder(.primary.opacity(0.09), lineWidth: 0.75))
                 .shadow(color: .black.opacity(0.12), radius: 8, x: 0, y: 3)
         }
         .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
     }
 
     private func alertPill(text: String, systemImage: String, tint: Color, identifier: String) -> some View {
@@ -488,6 +570,7 @@ struct SetupView: View {
                 .font(.caption.weight(.medium))
                 .foregroundStyle(tint)
                 .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier(identifier)
             Spacer(minLength: 0)
         }
@@ -495,6 +578,18 @@ struct SetupView: View {
         .padding(.vertical, 8)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tint.opacity(0.3), lineWidth: 1))
+    }
+
+    private func connectSavedHostRelayIfNeeded() {
+        guard !attemptedAutomaticRelayConnect,
+              !model.state.hostRelayConnected,
+              !model.state.isConfiguringHostRelay else { return }
+        attemptedAutomaticRelayConnect = true
+        let settings = HostRelaySettingsStore.load()
+        guard !settings.host.isEmpty, !settings.port.isEmpty, !settings.token.isEmpty else { return }
+        Task {
+            _ = await model.connectHostRelay(host: settings.host, portText: settings.port, token: settings.token)
+        }
     }
 
     private func handleMapTap(_ coordinate: Coordinate) {
@@ -558,12 +653,10 @@ struct SetupView: View {
               let index = model.state.selectedGPXTrackIndex,
               document.tracks.indices.contains(index) else {
             gpxSegments = []
-            gpxSimplified = false
             return
         }
         let track = document.tracks[index]
         gpxSegments = []
-        gpxSimplified = false
 
         let worker = Task.detached(priority: .userInitiated) { () throws -> [[Coordinate]] in
             var loaded: [[Coordinate]] = []
@@ -593,7 +686,5 @@ struct SetupView: View {
         }
         guard !Task.isCancelled else { return }
         gpxSegments = loaded
-        gpxSimplified = loaded.count > MapDisplayLimits.maximumRenderedGPXSegments ||
-            loaded.reduce(0) { $0 + $1.count } > MapDisplayLimits.maximumRenderedGPXPoints
     }
 }

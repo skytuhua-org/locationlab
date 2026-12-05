@@ -342,7 +342,17 @@ public final class LocationLabModel {
         }
     }
 
-    public func startGPX(playbackRate: Double) async {
+    public enum GPXReturnTarget: Equatable, Sendable {
+        case none
+        case gpxStart
+        case coordinate(Coordinate)
+    }
+
+    public func startGPX(
+        playbackRate: Double,
+        driveToStartFrom: Coordinate? = nil,
+        returnTarget: GPXReturnTarget = .none
+    ) async {
         guard playbackRate.isFinite, (0.25...4).contains(playbackRate) else {
             state.errorMessage = "Playback rate must be finite and between 0.25x and 4x."
             return
@@ -350,11 +360,11 @@ public final class LocationLabModel {
         await refreshSnapshot()
         guard canStartNewSession() else { return }
         guard executionAllowsStart() else { return }
-        guard let timeline = state.compiledGPXTimeline else {
+        guard let baseTimeline = state.compiledGPXTimeline else {
             state.errorMessage = "Compile the selected GPX timing before starting replay."
             return
         }
-        guard timeline.source == .recordedGPX || timeline.source == .generatedGPX else {
+        guard baseTimeline.source == .recordedGPX || baseTimeline.source == .generatedGPX else {
             state.errorMessage = AppErrorPresentation.invalidInput
             return
         }
@@ -368,8 +378,16 @@ public final class LocationLabModel {
         state.isStarting = true
         state.errorMessage = nil
         state.clearOutcomeMessage = nil
+        state.gpxApproachRoute = []
+        state.gpxReturnRoute = []
 
         do {
+            let timeline = try await buildStitchedGPXTimeline(
+                baseTimeline: baseTimeline,
+                driveToStartFrom: driveToStartFrom,
+                returnTarget: returnTarget
+            )
+            guard epoch == sessionEpoch, activeGPXOperationID == operationID else { return }
             try await dependencies.session.start(timeline, playbackRate: playbackRate)
             guard epoch == sessionEpoch, activeGPXOperationID == operationID else { return }
             let snapshot = await dependencies.session.snapshot()
@@ -378,6 +396,7 @@ public final class LocationLabModel {
             state.activeSessionKind = isInactive(snapshot.phase) ? .none : .gpx
             state.activeTimeline = isInactive(snapshot.phase) ? nil : timeline
             state.activeTimelineRevision = snapshot.timelineRevision
+            state.activePlaybackRate = playbackRate
         } catch {
             guard epoch == sessionEpoch, activeGPXOperationID == operationID else { return }
             await refreshSnapshot()
@@ -388,6 +407,73 @@ public final class LocationLabModel {
             state.isStarting = false
             activeGPXOperationID = nil
         }
+    }
+
+    private func buildStitchedGPXTimeline(
+        baseTimeline: Timeline,
+        driveToStartFrom: Coordinate?,
+        returnTarget: GPXReturnTarget
+    ) async throws -> Timeline {
+        guard driveToStartFrom != nil || returnTarget != .none,
+              let gpxStart = baseTimeline.legs.first?.knots.first?.coordinate,
+              let gpxEnd = baseTimeline.legs.last?.knots.last?.coordinate else {
+            return baseTimeline
+        }
+
+        var approachLeg: TimelineLeg?
+        if let origin = driveToStartFrom, origin.distance(to: gpxStart) > 25 {
+            let request = RouteRequest(origin: origin, destination: gpxStart)
+            let plan = try await dependencies.routing.route(request)
+            guard plan.policy.simulationAuthorized else { throw ContractError.notAuthorized }
+            let profile = try VehicleProfile()
+            let result = try dependencies.driving.compile(route: plan, profile: profile)
+            approachLeg = result.timeline.legs.first
+            state.gpxApproachRoute = plan.vertices
+        }
+
+        var returnLeg: TimelineLeg?
+        let destination: Coordinate? = switch returnTarget {
+        case .none: nil
+        case .gpxStart: gpxStart
+        case .coordinate(let coord): coord
+        }
+        if let destination, gpxEnd.distance(to: destination) > 25 {
+            let request = RouteRequest(origin: gpxEnd, destination: destination)
+            let plan = try await dependencies.routing.route(request)
+            guard plan.policy.simulationAuthorized else { throw ContractError.notAuthorized }
+            let profile = try VehicleProfile()
+            let result = try dependencies.driving.compile(route: plan, profile: profile)
+            returnLeg = result.timeline.legs.first
+            state.gpxReturnRoute = plan.vertices
+        }
+
+        guard approachLeg != nil || returnLeg != nil else { return baseTimeline }
+
+        var rawLegs: [TimelineLeg] = []
+        if let approachLeg { rawLegs.append(approachLeg) }
+        rawLegs.append(contentsOf: baseTimeline.legs)
+        if let returnLeg { rawLegs.append(returnLeg) }
+
+        var stitched: [TimelineLeg] = []
+        stitched.reserveCapacity(rawLegs.count)
+        var distanceOffset = 0.0
+        for (index, leg) in rawLegs.enumerated() {
+            let firstDistance = leg.knots.first?.distanceMeters ?? 0
+            let shiftedKnots = leg.knots.map { knot in
+                PlaybackFrame(
+                    elapsedSeconds: knot.elapsedSeconds,
+                    coordinate: knot.coordinate,
+                    distanceMeters: distanceOffset + max(0, knot.distanceMeters - firstDistance),
+                    modeledSpeedMPS: knot.modeledSpeedMPS,
+                    modeledCourseDegrees: knot.modeledCourseDegrees
+                )
+            }
+            let gap = index == 0 ? nil : leg.sourceGapBeforeSeconds
+            let newLeg = try TimelineLeg(knots: shiftedKnots, sourceGapBeforeSeconds: gap)
+            stitched.append(newLeg)
+            distanceOffset = shiftedKnots.last?.distanceMeters ?? distanceOffset
+        }
+        return try Timeline(source: baseTimeline.source, legs: stitched)
     }
 
     public func setRouteEndpoints(
@@ -517,7 +603,11 @@ public final class LocationLabModel {
         state.errorMessage = nil
     }
 
-    public func startDriving() async {
+    public func startDriving(speedMultiplier: Double = 1.0) async {
+        guard speedMultiplier.isFinite, (0.25...4.0).contains(speedMultiplier) else {
+            state.errorMessage = "Speed multiplier must be between 0.25x and 4x."
+            return
+        }
         guard let plan = state.routePlan, let result = state.drivingResult, let request = state.routeRequest else {
             if state.errorMessage != AppErrorPresentation.notAuthorized {
                 state.errorMessage = "Calculate and review a route before starting."
@@ -549,7 +639,8 @@ public final class LocationLabModel {
         state.clearOutcomeMessage = nil
 
         do {
-            try await dependencies.session.start(result.timeline, playbackRate: 1)
+            let timeline = try Self.scaledTimeline(result.timeline, by: speedMultiplier)
+            try await dependencies.session.start(timeline, playbackRate: 1)
             guard epoch == sessionEpoch, activeDrivingOperationID == operationID else { return }
             let snapshot = await dependencies.session.snapshot()
             guard epoch == sessionEpoch, activeDrivingOperationID == operationID else { return }
@@ -558,10 +649,11 @@ public final class LocationLabModel {
             if !isInactive(snapshot.phase) {
                 state.activeRouteRequest = request
                 state.activeRoutePlan = plan
-                state.activeTimeline = result.timeline
+                state.activeTimeline = timeline
                 state.activeTimelineRevision = snapshot.timelineRevision
+                state.activePlaybackRate = speedMultiplier
                 if state.trafficRefreshOptIn {
-                    refreshCoordinator?.start(route: plan, request: request, sessionGeneration: snapshot.generation, timeline: result.timeline, revision: snapshot.timelineRevision)
+                    refreshCoordinator?.start(route: plan, request: request, sessionGeneration: snapshot.generation, timeline: timeline, revision: snapshot.timelineRevision)
                 }
             }
         } catch {
@@ -574,6 +666,23 @@ public final class LocationLabModel {
             state.isStarting = false
             activeDrivingOperationID = nil
         }
+    }
+
+    private static func scaledTimeline(_ timeline: Timeline, by rate: Double) throws -> Timeline {
+        guard rate != 1.0 else { return timeline }
+        let scaledLegs = try timeline.legs.map { leg in
+            let knots = leg.knots.map { knot in
+                PlaybackFrame(
+                    elapsedSeconds: knot.elapsedSeconds / rate,
+                    coordinate: knot.coordinate,
+                    distanceMeters: knot.distanceMeters,
+                    modeledSpeedMPS: knot.modeledSpeedMPS.map { $0 * rate },
+                    modeledCourseDegrees: knot.modeledCourseDegrees
+                )
+            }
+            return try TimelineLeg(knots: knots, sourceGapBeforeSeconds: leg.sourceGapBeforeSeconds)
+        }
+        return try Timeline(source: timeline.source, legs: scaledLegs)
     }
 
 

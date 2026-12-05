@@ -2,9 +2,22 @@ import SwiftUI
 import LocationContracts
 
 struct PlaceSearchField: View {
+    let placeholder: String
     let inputIdentifier: String
     let submitIdentifier: String
     let onSelect: (Coordinate) -> Void
+
+    init(
+        placeholder: String = "Search place",
+        inputIdentifier: String,
+        submitIdentifier: String,
+        onSelect: @escaping (Coordinate) -> Void
+    ) {
+        self.placeholder = placeholder
+        self.inputIdentifier = inputIdentifier
+        self.submitIdentifier = submitIdentifier
+        self.onSelect = onSelect
+    }
 
     @State private var searchText = ""
     @State private var searchResults: [PlaceSearchResult] = []
@@ -17,13 +30,13 @@ struct PlaceSearchField: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    TextField("Search for a place", text: $searchText)
+                    TextField(placeholder, text: $searchText)
                         .font(.subheadline)
                         .submitLabel(.search)
                         .accessibilityIdentifier(inputIdentifier)
@@ -39,27 +52,36 @@ struct PlaceSearchField: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Clear search")
                     }
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 9)
+                .frame(minHeight: 40)
                 .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: LabDesign.controlCornerRadius, style: .continuous))
 
                 Button {
                     runSearch()
                 } label: {
-                    Text("Search")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(searchIsDisabled ? Color.secondary : Color.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(
-                            searchIsDisabled ? Color(.tertiarySystemFill) : Color.blue,
-                            in: RoundedRectangle(cornerRadius: LabDesign.controlCornerRadius, style: .continuous)
-                        )
+                    Group {
+                        if isSearching {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        } else {
+                            Image(systemName: "arrow.right")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                    }
+                    .foregroundStyle(searchIsDisabled ? Color.secondary : Color.white)
+                    .frame(width: 40, height: 40)
+                    .background(
+                        searchIsDisabled ? Color(.tertiarySystemFill) : Color.blue,
+                        in: RoundedRectangle(cornerRadius: LabDesign.controlCornerRadius, style: .continuous)
+                    )
                 }
                 .buttonStyle(.plain)
                 .disabled(searchIsDisabled)
+                .accessibilityLabel("Search")
                 .accessibilityIdentifier(submitIdentifier)
             }
 
@@ -67,12 +89,14 @@ struct PlaceSearchField: View {
                 Text(searchMessage)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if !searchResults.isEmpty {
                 VStack(spacing: 4) {
-                    ForEach(searchResults.prefix(4)) { result in
+                    ForEach(searchResults.prefix(3)) { result in
                         Button {
+                            LabDesign.dismissKeyboard()
                             onSelect(result.coordinate)
                             searchResults = []
                             searchMessage = nil
@@ -88,8 +112,9 @@ struct PlaceSearchField: View {
                                     Text(String(format: "%.5f, %.5f", result.coordinate.latitude, result.coordinate.longitude))
                                         .font(.caption2.monospacedDigit())
                                         .foregroundStyle(.secondary)
+                                        .lineLimit(1)
                                 }
-                                Spacer()
+                                Spacer(minLength: 0)
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 7)
@@ -103,6 +128,7 @@ struct PlaceSearchField: View {
     }
 
     private func runSearch() {
+        LabDesign.dismissKeyboard()
         isSearching = true
         Task {
             defer { isSearching = false }
@@ -121,11 +147,11 @@ struct PlaceSearchField: View {
                     searchMessage = nil
                 case .unavailable:
                     searchResults = []
-                    searchMessage = "Place search is unavailable."
+                    searchMessage = "Search unavailable."
                 }
             } catch {
                 searchResults = []
-                searchMessage = "Place search is unavailable."
+                searchMessage = "Search unavailable."
             }
         }
     }

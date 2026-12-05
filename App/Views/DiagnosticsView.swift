@@ -3,6 +3,8 @@ import LocationContracts
 import AppModel
 
 struct DiagnosticsView: View {
+    @Environment(\.dismiss) private var dismiss
+
     let model: LocationLabModel
     @State private var hostRelayHost = ""
     @State private var hostRelayPort = ""
@@ -11,14 +13,6 @@ struct DiagnosticsView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Execution") {
-                    LabeledContent("Mode", value: executionTitle)
-                    LabeledContent("Traffic", value: DiagnosticsView.trafficStatusText(for: model.state.trafficPresentation))
-                    if let message = model.state.session.message {
-                        LabeledContent("Runtime", value: message)
-                    }
-                }
-
                 Section("Mac Host Relay") {
                     LabeledContent("Status", value: model.state.hostRelayConnected ? "Connected" : "Off")
                     TextField("Host address", text: $hostRelayHost)
@@ -30,7 +24,7 @@ struct DiagnosticsView: View {
                     SecureField("Token", text: $hostRelayToken)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    HStack {
+                    HStack(spacing: 12) {
                         Button(model.state.hostRelayConnected ? "Reconnect" : "Connect") {
                             let settings = HostRelaySettings(host: hostRelayHost, port: hostRelayPort, token: hostRelayToken)
                             Task {
@@ -39,56 +33,67 @@ struct DiagnosticsView: View {
                                 }
                             }
                         }
+                        .buttonStyle(.borderedProminent)
                         .disabled(model.state.isConfiguringHostRelay)
+
                         if model.state.hostRelayConnected {
-                            Button("Disconnect") {
+                            Button("Disconnect", role: .destructive) {
                                 Task { _ = await model.disconnectHostRelay() }
                             }
+                            .buttonStyle(.bordered)
                             .disabled(model.state.isConfiguringHostRelay)
                         }
-                        if model.state.isConfiguringHostRelay { ProgressView() }
+
+                        if model.state.isConfiguringHostRelay {
+                            ProgressView()
+                            Text("Connecting…")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                    Text("Use only on a trusted network. The Mac host terminal shows the current address, port, and token.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-
-                Section("Session") {
-                    LabeledContent("Planned", value: model.state.session.planned.map { Self.format($0.coordinate) } ?? "None")
-                    LabeledContent("Last service acknowledgement", value: model.state.session.lastAcknowledgedCoordinate.map(Self.format) ?? "None")
-                    LabeledContent("Observed physical location", value: "Not independently measured")
-                }
-
-                if let attribution = model.state.routePlan?.policy.attribution ?? model.state.activeRoutePlan?.policy.attribution {
-                    Section("Route Source") {
-                        Text(attribution)
+                    if let errorMessage = model.state.errorMessage {
+                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.red)
+                    } else if let noticeMessage = model.state.noticeMessage {
+                        Label(noticeMessage, systemImage: "checkmark.circle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.green)
+                    }
+                }
+
+                Section("Status") {
+                    LabeledContent("Backend", value: executionTitle)
+                    if let planned = model.state.session.planned {
+                        LabeledContent("Planned", value: Self.format(planned.coordinate))
+                    }
+                    if let acknowledged = model.state.session.lastAcknowledgedCoordinate {
+                        LabeledContent("Acknowledged", value: Self.format(acknowledged))
+                    }
+                    if let message = model.state.session.message {
+                        LabeledContent("Runtime", value: message)
                     }
                 }
 
                 if model.state.recoveryRestoreRequired {
                     Section("Recovery") {
-                        Label("Previous device session unresolved. Use Restore Actual Location to clear it.", systemImage: "exclamationmark.triangle.fill")
+                        Label("Previous device session unresolved. Use Restore Location to clear it.", systemImage: "exclamationmark.triangle.fill")
                             .font(.footnote)
                             .foregroundStyle(.orange)
                     }
                 }
-
-                Section("Measurement & Privacy") {
-                    Text("Planned positions are model output. Service acknowledgements are transport results. Observed physical positions require the separate Observer app and are not measured here.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Text("A software-simulated source flag can be visible to other applications. Not all applications necessarily accept simulated locations.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Text("Pairing credentials, raw provider responses, private GPX contents, and exact private traces are not shown or uploaded.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                    .accessibilityIdentifier("settings-done")
                 }
             }
-            .navigationTitle("Status & Diagnostics")
-            .navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 let settings = HostRelaySettingsStore.load()
                 if hostRelayHost.isEmpty { hostRelayHost = settings.host }
@@ -105,28 +110,13 @@ struct DiagnosticsView: View {
     private var executionTitle: String {
         switch model.state.executionMode {
         case .preview:
-            return model.state.hostRelayConnected ? "Mac host relay; physical result unverified" : "Preview only"
+            return model.state.hostRelayConnected ? "Mac Host Relay" : "Preview"
         case .deviceUnavailable(let reason):
             return reason
         case .deviceEnabled:
-            return "Device simulation enabled"
+            return "Device"
         case .deviceValidation(let consented):
-            return consented ? "Validation (consented)" : "Validation (consent required)"
-        }
-    }
-
-    static func trafficStatusText(for presentation: TrafficPresentation) -> String {
-        switch presentation {
-        case .unavailable:
-            return "Traffic: unavailable"
-        case .synthetic:
-            return "Traffic: synthetic preview, not live"
-        case .estimated(let retrievedAt):
-            return "Traffic estimate retrieved at \(retrievedAt.formatted(date: .abbreviated, time: .standard)); measurement age is not guaranteed"
-        case .stale:
-            return "Traffic: stale; last usable estimate retained"
-        case .modeled:
-            return "Traffic: modeled fallback, not live"
+            return consented ? "Validation" : "Validation (consent required)"
         }
     }
 }

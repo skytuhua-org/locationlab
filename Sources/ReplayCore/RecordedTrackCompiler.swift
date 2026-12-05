@@ -99,6 +99,22 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
             track,
             maximumMetersPerSecond: maximumMetersPerSecond,
             gapPolicy: gapPolicy,
+            randomSeed: nil,
+            cancellationProbe: { Task.isCancelled }
+        )
+    }
+
+    public func compileDynamicSpeed(
+        _ track: GPXTrack,
+        maximumMetersPerSecond: Double,
+        gapPolicy: GapPolicy,
+        randomSeed: UInt64?
+    ) throws -> Timeline {
+        try compileDynamicSpeed(
+            track,
+            maximumMetersPerSecond: maximumMetersPerSecond,
+            gapPolicy: gapPolicy,
+            randomSeed: randomSeed,
             cancellationProbe: { Task.isCancelled }
         )
     }
@@ -122,8 +138,18 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
         _ track: GPXTrack,
         maximumMetersPerSecond: Double,
         gapPolicy: GapPolicy,
+        randomSeed: UInt64? = nil,
         cancellationProbe: () -> Bool = { Task.isCancelled }
     ) throws -> Timeline {
+        if let seed = randomSeed {
+            return try compileRandomizedDynamicSpeed(
+                track,
+                maximumMetersPerSecond: maximumMetersPerSecond,
+                gapPolicy: gapPolicy,
+                seed: seed,
+                cancellationProbe: cancellationProbe
+            )
+        }
         var sharpTurnOrdinal = 0
         return try compileGeneratedSpeed(
             track,
@@ -142,6 +168,70 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
                 guard turnDegrees(atVertex: vertexIndex, in: vertices) >= 55 else { return 0 }
                 sharpTurnOrdinal += 1
                 return dynamicRedLightDwellSeconds(sharpTurnOrdinal: sharpTurnOrdinal)
+            }
+        )
+    }
+
+    private struct SeededPRNG {
+        private var state: UInt64
+        init(seed: UInt64) { self.state = seed == 0 ? 0x9E3779B97F4A7C15 : seed }
+        mutating func nextUInt64() -> UInt64 {
+            state &+= 0x9E3779B97F4A7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+            z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+            return z ^ (z >> 31)
+        }
+        mutating func nextUnitDouble() -> Double {
+            Double(nextUInt64() >> 11) / Double(1 << 53)
+        }
+    }
+
+    private func compileRandomizedDynamicSpeed(
+        _ track: GPXTrack,
+        maximumMetersPerSecond: Double,
+        gapPolicy: GapPolicy,
+        seed: UInt64,
+        cancellationProbe: () -> Bool
+    ) throws -> Timeline {
+        var rng = SeededPRNG(seed: seed)
+        var lastStopDistance = -Double.infinity
+        let phase = Double(seed % 360) * .pi / 180.0
+        return try compileGeneratedSpeed(
+            track,
+            referenceMetersPerSecond: maximumMetersPerSecond,
+            gapPolicy: gapPolicy,
+            cancellationProbe: cancellationProbe,
+            speedForEdge: { edgeIndex, vertices, geometry in
+                let base = dynamicGeneratedSpeed(
+                    edgeIndex: edgeIndex,
+                    vertices: vertices,
+                    geometry: geometry,
+                    maximumMetersPerSecond: maximumMetersPerSecond
+                )
+                let dist = (geometry.cumulativeMeters[edgeIndex] + geometry.cumulativeMeters[edgeIndex + 1]) * 0.5
+                let variation = 0.94 + 0.06 * sin(dist / 80.0 + phase)
+                return min(maximumMetersPerSecond, max(1.0, base * variation))
+            },
+            dwellSecondsAtVertex: { vertexIndex, vertices, geometry in
+                guard vertexIndex > 0, vertexIndex + 1 < vertices.count else { return 0 }
+                let dist = geometry.cumulativeMeters[vertexIndex]
+                guard dist >= 30, geometry.totalMeters - dist >= 30 else { return 0 }
+                let turn = turnDegrees(atVertex: vertexIndex, in: vertices)
+                if turn >= 45, dist - lastStopDistance >= 100 {
+                    if rng.nextUnitDouble() < 0.48 {
+                        lastStopDistance = dist
+                        return (5.0 + rng.nextUnitDouble() * 11.0).rounded()
+                    }
+                } else if dist - lastStopDistance >= 380 {
+                    if rng.nextUnitDouble() < 0.25 {
+                        lastStopDistance = dist
+                        return (5.0 + rng.nextUnitDouble() * 10.0).rounded()
+                    } else {
+                        lastStopDistance = dist - 180
+                    }
+                }
+                return 0
             }
         )
     }

@@ -21,11 +21,24 @@ struct SpeedPlan: Sendable {
 enum SpeedPlanner {
     private static let distanceTolerance = 1e-9
 
-    static func plan(route: RoutePlan, profile: VehicleProfile) throws -> SpeedPlan {
+    static func plan(route: RoutePlan, profile: VehicleProfile, dynamicTraffic: DynamicTrafficOptions? = nil) throws -> SpeedPlan {
         let geometry = try RouteValidator.validate(route)
-        let grid = try buildGrid(route: route, geometry: geometry, startDistance: 0, anchorCoordinate: nil)
+        var grid = try buildGrid(route: route, geometry: geometry, startDistance: 0, anchorCoordinate: nil)
         let references = referenceSpeeds(route: route, geometry: geometry, profile: profile)
-        let softTargets = nodeTargets(grid: grid, route: route, geometry: geometry, edgeReferences: references.speeds, profile: profile)
+        var junctionSpeedMultipliers: [Int: Double] = [:]
+        if let dynamicTraffic {
+            junctionSpeedMultipliers = applyDynamicTraffic(to: &grid, geometry: geometry, options: dynamicTraffic)
+        }
+        var softTargets = nodeTargets(grid: grid, route: route, geometry: geometry, edgeReferences: references.speeds, profile: profile)
+        if let dynamicTraffic {
+            applyDynamicTargets(
+                &softTargets,
+                grid: grid,
+                profile: profile,
+                junctionMultipliers: junctionSpeedMultipliers,
+                options: dynamicTraffic
+            )
+        }
         var hardCaps = hardCaps(grid: grid, route: route, geometry: geometry, profile: profile, forceStartZero: true)
         propagateBackward(&hardCaps, grid: grid, braking: profile.brakingMPS2)
         propagateForward(&hardCaps, grid: grid, acceleration: profile.accelerationMPS2)
@@ -360,5 +373,97 @@ enum SpeedPlanner {
         let x = longitudeDelta * .pi / 180 * Coordinate.earthRadiusMeters * cos(meanLatitude)
         let y = (coordinate.latitude - origin.latitude) * .pi / 180 * Coordinate.earthRadiusMeters
         return (x, y)
+    }
+
+    private struct SeededGenerator {
+        private var state: UInt64
+        init(seed: UInt64) { self.state = seed == 0 ? 0x9E3779B97F4A7C15 : seed }
+        mutating func nextUInt64() -> UInt64 {
+            state &+= 0x9E3779B97F4A7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+            z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+            return z ^ (z >> 31)
+        }
+        mutating func nextUnitDouble() -> Double {
+            Double(nextUInt64() >> 11) / Double(1 << 53)
+        }
+    }
+
+    private static func turnAngleDegrees(nodes: [MotionNode], index: Int) -> Double {
+        guard index > 0, index + 1 < nodes.count,
+              let incoming = nodes[index - 1].coordinate.bearing(to: nodes[index].coordinate),
+              let outgoing = nodes[index].coordinate.bearing(to: nodes[index + 1].coordinate) else {
+            return 0
+        }
+        let diff = abs(outgoing - incoming)
+        return min(diff, 360 - diff)
+    }
+
+    private static func applyDynamicTraffic(
+        to grid: inout MotionGrid,
+        geometry: PathGeometry,
+        options: DynamicTrafficOptions
+    ) -> [Int: Double] {
+        guard grid.nodes.count >= 3 else { return [:] }
+        var rng = SeededGenerator(seed: options.randomSeed)
+        var junctionMultipliers: [Int: Double] = [:]
+        var lastEventDistance = -Double.infinity
+        let totalMeters = geometry.totalMeters
+
+        for index in 1..<(grid.nodes.count - 1) {
+            let distance = grid.nodes[index].distance
+            // Leave clear buffer near route start and destination.
+            guard distance >= 40, totalMeters - distance >= 40 else { continue }
+            guard grid.nodes[index].dwellDurations.isEmpty else { continue }
+
+            let turn = turnAngleDegrees(nodes: grid.nodes, index: index)
+            if grid.nodes[index].isOriginalVertex, turn >= 45, distance - lastEventDistance >= 100 {
+                if options.redLightStopProbability > 0, rng.nextUnitDouble() < options.redLightStopProbability {
+                    let dwell = options.redLightMinSeconds + rng.nextUnitDouble() * (options.redLightMaxSeconds - options.redLightMinSeconds)
+                    grid.nodes[index].dwellDurations.append(dwell.rounded())
+                    lastEventDistance = distance
+                } else if options.junctionSlowdownEnabled {
+                    junctionMultipliers[index] = turn >= 70 ? 0.45 : 0.60
+                    lastEventDistance = distance
+                }
+            } else if options.junctionSlowdownEnabled, grid.nodes[index].isOriginalVertex, turn >= 25, distance - lastEventDistance >= 60 {
+                junctionMultipliers[index] = 0.72
+            } else if options.redLightStopProbability > 0, distance - lastEventDistance >= 380 {
+                // Occasional mid-corridor traffic light on long city straightaways.
+                if rng.nextUnitDouble() < options.redLightStopProbability * 0.45 {
+                    let dwell = options.redLightMinSeconds + rng.nextUnitDouble() * (options.redLightMaxSeconds - options.redLightMinSeconds)
+                    grid.nodes[index].dwellDurations.append(dwell.rounded())
+                    lastEventDistance = distance
+                } else {
+                    lastEventDistance = distance - 180
+                }
+            }
+        }
+        return junctionMultipliers
+    }
+
+    private static func applyDynamicTargets(
+        _ targets: inout [Double],
+        grid: MotionGrid,
+        profile: VehicleProfile,
+        junctionMultipliers: [Int: Double],
+        options: DynamicTrafficOptions
+    ) {
+        let phaseOffset = Double(options.randomSeed % 360) * .pi / 180.0
+        for index in 1..<(grid.nodes.count - 1) {
+            guard targets[index] > 0, grid.nodes[index].dwellDurations.isEmpty else { continue }
+            if let multiplier = junctionMultipliers[index] {
+                targets[index] = max(1.5, targets[index] * multiplier)
+                continue
+            }
+            let turn = turnAngleDegrees(nodes: grid.nodes, index: index)
+            if turn < 8 {
+                // Smoothly accelerate on straightaways with subtle organic driver speed variation.
+                let wave = 1.0 + 0.06 * sin(grid.nodes[index].distance / 75.0 + phaseOffset)
+                let boosted = targets[index] * options.straightBoostFactor * wave
+                targets[index] = min(profile.maximumSpeedMPS, max(1.0, boosted))
+            }
+        }
     }
 }

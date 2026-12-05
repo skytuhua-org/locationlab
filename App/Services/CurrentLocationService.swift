@@ -7,21 +7,30 @@ enum CurrentLocationError: Error, Equatable {
     case unavailable
 }
 
-/// One-shot, explicit user-requested current location lookup. It never starts continuous updates.
+/// Bounded, explicit user-requested current location lookup. Updates stop as soon as a usable fix arrives.
 @MainActor
 final class CurrentLocationService: NSObject, CLLocationManagerDelegate {
-    private let manager = CLLocationManager()
+    private var manager: CLLocationManager?
     private var continuation: CheckedContinuation<Coordinate, Error>?
     private var timeoutTask: Task<Void, Never>?
+    private var allowSimulatedLocations = true
 
     override init() {
         super.init()
-        manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyBest
     }
 
-    func coordinate() async throws -> Coordinate {
+    private func ensureManager() -> CLLocationManager {
+        if let manager { return manager }
+        let created = CLLocationManager()
+        created.delegate = self
+        created.desiredAccuracy = kCLLocationAccuracyBest
+        manager = created
+        return created
+    }
+
+    func coordinate(allowSimulated: Bool = true) async throws -> Coordinate {
         guard continuation == nil else { throw CurrentLocationError.unavailable }
+        allowSimulatedLocations = allowSimulated
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 self.continuation = continuation
@@ -41,11 +50,12 @@ final class CurrentLocationService: NSObject, CLLocationManagerDelegate {
             guard !Task.isCancelled else { return }
             self?.finish(.failure(CurrentLocationError.unavailable))
         }
-        switch manager.authorizationStatus {
+        let locationManager = ensureManager()
+        switch locationManager.authorizationStatus {
         case .notDetermined:
-            manager.requestWhenInUseAuthorization()
+            locationManager.requestWhenInUseAuthorization()
         case .authorizedWhenInUse, .authorizedAlways:
-            manager.requestLocation()
+            locationManager.startUpdatingLocation()
         case .denied, .restricted:
             finish(.failure(CurrentLocationError.denied))
         @unknown default:
@@ -63,6 +73,12 @@ final class CurrentLocationService: NSObject, CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let location = locations.last else { return }
         Task { @MainActor in
+            let ageSeconds = -location.timestamp.timeIntervalSinceNow
+            guard ageSeconds <= 10 else { return }
+            if !self.allowSimulatedLocations,
+               location.sourceInformation?.isSimulatedBySoftware == true {
+                return
+            }
             if let coordinate = try? Coordinate(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude) {
                 self.finish(.success(coordinate))
             } else {
@@ -80,6 +96,7 @@ final class CurrentLocationService: NSObject, CLLocationManagerDelegate {
     private func cancelPendingRequest() {
         timeoutTask?.cancel()
         timeoutTask = nil
+        manager?.stopUpdatingLocation()
         guard let continuation else { return }
         self.continuation = nil
         continuation.resume(throwing: CancellationError())
@@ -88,8 +105,20 @@ final class CurrentLocationService: NSObject, CLLocationManagerDelegate {
     private func finish(_ result: Result<Coordinate, Error>) {
         timeoutTask?.cancel()
         timeoutTask = nil
+        manager?.stopUpdatingLocation()
         guard let continuation else { return }
         self.continuation = nil
         continuation.resume(with: result)
+    }
+}
+
+extension SessionPhase {
+    var allowsSimulatedCurrentLocation: Bool {
+        switch self {
+        case .preparing, .holding, .running, .paused, .awaitingBoundaryConfirmation, .reconnecting, .stopping:
+            return true
+        case .idle, .stopped, .unknown:
+            return false
+        }
     }
 }

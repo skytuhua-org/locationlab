@@ -6,65 +6,78 @@ struct HoldView: View {
     let model: LocationLabModel
     @Binding var latitudeText: String
     @Binding var longitudeText: String
+    var onRequestRecenter: () -> Void = {}
 
     @State private var currentLocationService = CurrentLocationService()
     @State private var isResolvingCurrentLocation = false
     @State private var currentLocationMessage: String?
 
-    private var coordinateIsValid: Bool {
-        (try? CoordinateTextParser.parse(latitudeText: latitudeText, longitudeText: longitudeText)) != nil
+    private var selectedCoordinate: Coordinate? {
+        try? CoordinateTextParser.parse(latitudeText: latitudeText, longitudeText: longitudeText)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Label("Hold Location", systemImage: "mappin.and.ellipse")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
+            HStack(alignment: .top, spacing: 6) {
+                PlaceSearchField(
+                    placeholder: "Search or tap map",
+                    inputIdentifier: "place-search-input",
+                    submitIdentifier: "place-search-submit"
+                ) { coordinate in
+                    setCoordinate(coordinate, recenter: true)
+                }
+
                 Button {
                     useCurrentLocation()
                 } label: {
-                    Label(isResolvingCurrentLocation ? "Locating…" : "Current", systemImage: "location.fill")
-                        .font(.caption.weight(.medium))
-                        .lineLimit(1)
+                    Group {
+                        if isResolvingCurrentLocation {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "location.fill")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                    }
+                    .foregroundStyle(.blue)
+                    .frame(width: 40, height: 40)
+                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: LabDesign.controlCornerRadius, style: .continuous))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .buttonStyle(.plain)
                 .disabled(isResolvingCurrentLocation)
                 .accessibilityLabel("Use Current Location")
                 .accessibilityIdentifier("use-current-hold-location")
-                if !latitudeText.isEmpty || !longitudeText.isEmpty {
-                    Button {
-                        latitudeText = ""
-                        longitudeText = ""
-                    } label: {
-                        Text("Clear")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Color(.tertiarySystemFill), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            PlaceSearchField(inputIdentifier: "place-search-input", submitIdentifier: "place-search-submit") { coordinate in
-                setCoordinate(coordinate)
             }
 
             if let currentLocationMessage {
                 Text(currentLocationMessage)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            if coordinateIsValid {
-                Label(String(format: "Selected: %.5f, %.5f", Double(latitudeText) ?? 0, Double(longitudeText) ?? 0), systemImage: "mappin.circle.fill")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("selected-hold-coordinate")
+            if let coord = selectedCoordinate {
+                HStack(spacing: 6) {
+                    Image(systemName: "mappin.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.blue)
+                    Text(String(format: "%.5f, %.5f", coord.latitude, coord.longitude))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("selected-hold-coordinate")
+                    Spacer(minLength: 4)
+                    Button {
+                        latitudeText = ""
+                        longitudeText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear pin")
+                }
             }
 
             LabPrimaryActionButton(
@@ -72,19 +85,23 @@ struct HoldView: View {
                 systemImage: "play.fill",
                 tint: .blue,
                 isLoading: model.state.isStarting,
-                isDisabled: !coordinateIsValid || model.state.isStarting || !model.state.canRequestNewSession,
+                isDisabled: selectedCoordinate == nil || model.state.isStarting || !model.state.canRequestNewSession,
                 identifier: "start-hold"
             ) {
+                LabDesign.dismissKeyboard()
                 try? model.setHoldCoordinate(latitudeText: latitudeText, longitudeText: longitudeText)
                 Task { await model.startHold() }
             }
         }
     }
 
-    private func setCoordinate(_ coordinate: Coordinate) {
+    private func setCoordinate(_ coordinate: Coordinate, recenter: Bool) {
         latitudeText = String(format: "%.6f", coordinate.latitude)
         longitudeText = String(format: "%.6f", coordinate.longitude)
         try? model.setHoldCoordinate(latitudeText: latitudeText, longitudeText: longitudeText)
+        if recenter {
+            onRequestRecenter()
+        }
     }
 
     private func useCurrentLocation() {
@@ -93,11 +110,13 @@ struct HoldView: View {
         Task {
             defer { isResolvingCurrentLocation = false }
             do {
-                let coordinate = try await currentLocationService.coordinate()
-                setCoordinate(coordinate)
+                let coordinate = try await currentLocationService.coordinate(
+                    allowSimulated: model.state.session.phase.allowsSimulatedCurrentLocation
+                )
+                setCoordinate(coordinate, recenter: true)
                 currentLocationMessage = nil
             } catch {
-                currentLocationMessage = "Current location unavailable; tap the map or search."
+                currentLocationMessage = "Current location unavailable."
             }
         }
     }

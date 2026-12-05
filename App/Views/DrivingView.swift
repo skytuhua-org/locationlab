@@ -10,11 +10,13 @@ struct DrivingView: View {
     @Binding var destinationLatitude: String
     @Binding var destinationLongitude: String
     @Binding var activeTarget: DrivePinTarget
+    var onRequestRecenter: () -> Void = {}
 
     @State private var currentLocationService = CurrentLocationService()
     @State private var isResolvingCurrentLocation = false
     @State private var currentLocationMessage: String?
     @State private var isEditingEndpoints = true
+    @State private var speedMultiplier: Double = 1.0
 
     private var endpointsAreValid: Bool {
         originCoordinate != nil && destinationCoordinate != nil
@@ -40,33 +42,6 @@ struct DrivingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("Drive Route", systemImage: "car.fill")
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
-                if model.state.routePlan != nil, !isEditingEndpoints {
-                    compactTextButton(title: "Edit", systemImage: "pencil") {
-                        isEditingEndpoints = true
-                    }
-                } else {
-                    Button { useCurrentLocationAsOrigin() } label: {
-                        Label(isResolvingCurrentLocation ? "Locating…" : "Current as A", systemImage: "location.fill")
-                            .font(.caption.weight(.medium))
-                            .lineLimit(1)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .disabled(isResolvingCurrentLocation)
-                    .accessibilityLabel("Use Current Location as A")
-                    .accessibilityIdentifier("use-current-origin")
-
-                    compactTextButton(title: "Swap", systemImage: "arrow.up.arrow.down") {
-                        swapEndpoints()
-                    }
-                    .disabled(originLatitude.isEmpty && destinationLatitude.isEmpty)
-                }
-            }
-
             if showsEndpointEditor {
                 endpointEditor
             }
@@ -80,19 +55,55 @@ struct DrivingView: View {
 
     private var endpointEditor: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PlaceSearchField(inputIdentifier: "drive-place-search-input", submitIdentifier: "drive-place-search-submit") { coordinate in
-                setEndpoint(coordinate, target: activeTarget)
+            HStack(alignment: .top, spacing: 6) {
+                PlaceSearchField(
+                    placeholder: activeTarget == .origin ? "Search origin (A)" : "Search destination (B)",
+                    inputIdentifier: "drive-place-search-input",
+                    submitIdentifier: "drive-place-search-submit"
+                ) { coordinate in
+                    setEndpoint(coordinate, target: activeTarget, recenter: true)
+                }
+
+                Button {
+                    useCurrentLocationAsOrigin()
+                } label: {
+                    Group {
+                        if isResolvingCurrentLocation {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "location.fill")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                    }
+                    .foregroundStyle(.green)
+                    .frame(width: 40, height: 40)
+                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: LabDesign.controlCornerRadius, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(isResolvingCurrentLocation)
+                .accessibilityLabel("Use Current Location as A")
+                .accessibilityIdentifier("use-current-origin")
             }
 
             if let currentLocationMessage {
                 Text(currentLocationMessage)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            HStack(spacing: 8) {
-                endpointSlot(badge: "A", title: "Origin", color: .green, target: .origin, coordinate: originCoordinate)
-                endpointSlot(badge: "B", title: "Destination", color: .red, target: .destination, coordinate: destinationCoordinate)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    endpointSlot(badge: "A", color: .green, target: .origin, coordinate: originCoordinate)
+                    swapButton
+                    endpointSlot(badge: "B", color: .red, target: .destination, coordinate: destinationCoordinate)
+                }
+
+                VStack(spacing: 6) {
+                    endpointSlot(badge: "A", color: .green, target: .origin, coordinate: originCoordinate)
+                    endpointSlot(badge: "B", color: .red, target: .destination, coordinate: destinationCoordinate)
+                }
             }
 
             LabPrimaryActionButton(
@@ -103,6 +114,7 @@ struct DrivingView: View {
                 isDisabled: !endpointsAreValid || model.state.isCalculatingRoute,
                 identifier: "calculate-route"
             ) {
+                LabDesign.dismissKeyboard()
                 try? model.setRouteEndpoints(
                     originLatitudeText: originLatitude,
                     originLongitudeText: originLongitude,
@@ -119,90 +131,95 @@ struct DrivingView: View {
         }
     }
 
+    private var swapButton: some View {
+        Button {
+            swapEndpoints()
+        } label: {
+            Image(systemName: "arrow.left.arrow.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, height: 34)
+                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(originLatitude.isEmpty && destinationLatitude.isEmpty)
+        .accessibilityLabel("Swap origin and destination")
+    }
+
     private func routeSummary(plan: RoutePlan, result: DrivingResult) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                Image(systemName: "checkmark.shield.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.blue)
-                Text(model.state.routeDataIsSynthetic ? "Synthetic route preview" : "Apple Maps route")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.blue)
-                Spacer(minLength: 4)
-                Text(compactMetrics(plan: plan, result: result))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Label(compactMetrics(plan: plan, result: result), systemImage: "car.fill")
+                    .font(.subheadline.weight(.medium).monospacedDigit())
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .accessibilityIdentifier("route-summary-metrics")
+                Spacer(minLength: 4)
+                if !isEditingEndpoints {
+                    Button("Edit") {
+                        isEditingEndpoints = true
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.blue)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.blue.opacity(0.12), in: Capsule())
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("edit-route-endpoints")
+                }
             }
 
-            ForEach(result.warnings, id: \.self) { warning in
-                Text(warning)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
+            LabSpeedControl(
+                rate: $speedMultiplier,
+                baseDurationSeconds: result.timeline.durationSeconds,
+                tint: .blue,
+                identifierPrefix: "drive"
+            )
 
             LabPrimaryActionButton(
                 title: "Start Driving",
-                systemImage: "car.fill",
+                systemImage: "play.fill",
                 tint: .blue,
                 isLoading: model.state.isStarting,
                 isDisabled: !reviewedEndpointsMatch || !model.state.canRequestNewSession,
                 identifier: "start-driving"
             ) {
-                Task { await model.startDriving() }
+                Task { await model.startDriving(speedMultiplier: speedMultiplier) }
             }
         }
-        .padding(10)
-        .background(Color(.secondarySystemBackground).opacity(0.7), in: RoundedRectangle(cornerRadius: LabDesign.cardCornerRadius, style: .continuous))
     }
 
-    private func compactTextButton(title: String, systemImage: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.caption.weight(.medium))
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.mini)
-    }
-
-    private func endpointSlot(badge: String, title: String, color: Color, target: DrivePinTarget, coordinate: Coordinate?) -> some View {
+    private func endpointSlot(badge: String, color: Color, target: DrivePinTarget, coordinate: Coordinate?) -> some View {
         let isTargeted = activeTarget == target
         return Button { activeTarget = target } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    Text(badge)
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 16, height: 16)
-                        .background(color, in: Circle())
-                    Text(title)
-                        .font(.caption2.weight(.semibold))
-                    Spacer(minLength: 2)
-                    if isTargeted {
-                        Text("Tap map")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(color)
-                    }
-                }
-                Text(coordinate.map { String(format: "%.5f, %.5f", $0.latitude, $0.longitude) } ?? "Not set")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(coordinate == nil ? .tertiary : .secondary)
+            HStack(spacing: 6) {
+                Text(badge)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 18, height: 18)
+                    .background(color, in: Circle())
+                    .fixedSize()
+                Text(coordinate.map { String(format: "%.4f, %.4f", $0.latitude, $0.longitude) } ?? "Tap map")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(coordinate == nil ? (isTargeted ? color : .secondary) : .primary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.vertical, 8)
             .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(isTargeted ? color.opacity(0.65) : .clear, lineWidth: 1)
+                    .strokeBorder(isTargeted ? color.opacity(0.75) : .clear, lineWidth: 1.5)
             )
         }
         .buttonStyle(.plain)
     }
 
-    private func setEndpoint(_ coordinate: Coordinate, target: DrivePinTarget) {
+    private func setEndpoint(_ coordinate: Coordinate, target: DrivePinTarget, recenter: Bool) {
         let lat = String(format: "%.6f", coordinate.latitude)
         let lon = String(format: "%.6f", coordinate.longitude)
         if target == .origin {
@@ -214,6 +231,9 @@ struct DrivingView: View {
             destinationLongitude = lon
         }
         commitEndpoints()
+        if recenter {
+            onRequestRecenter()
+        }
     }
 
     private func useCurrentLocationAsOrigin() {
@@ -222,10 +242,12 @@ struct DrivingView: View {
         Task {
             defer { isResolvingCurrentLocation = false }
             do {
-                let coordinate = try await currentLocationService.coordinate()
-                setEndpoint(coordinate, target: .origin)
+                let coordinate = try await currentLocationService.coordinate(
+                    allowSimulated: model.state.session.phase.allowsSimulatedCurrentLocation
+                )
+                setEndpoint(coordinate, target: .origin, recenter: true)
             } catch {
-                currentLocationMessage = "Current location unavailable; tap the map or search."
+                currentLocationMessage = "Current location unavailable."
             }
         }
     }
@@ -250,11 +272,7 @@ struct DrivingView: View {
     }
 
     private func compactMetrics(plan: RoutePlan, result: DrivingResult) -> String {
-        var parts = [formattedLength(plan), formatDuration(result.timeline.durationSeconds)]
-        if let estimated = plan.estimatedDurationSeconds {
-            parts.append("ETA \(formatDuration(estimated))")
-        }
-        return parts.joined(separator: " · ")
+        "\(formattedLength(plan)) · \(formatDuration(result.timeline.durationSeconds))"
     }
 
     private func formattedLength(_ plan: RoutePlan) -> String {
@@ -269,7 +287,7 @@ struct DrivingView: View {
     }
 
     private func formatDuration(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds >= 0, seconds.rounded() < Double(Int.max) else { return "Unavailable" }
+        guard seconds.isFinite, seconds >= 0, seconds.rounded() < Double(Int.max) else { return "--" }
         let totalSeconds = Int(seconds.rounded())
         return "\(totalSeconds / 60)m \(totalSeconds % 60)s"
     }

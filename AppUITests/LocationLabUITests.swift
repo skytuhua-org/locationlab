@@ -15,13 +15,25 @@ final class LocationLabUITests: XCTestCase {
         field.typeText(text)
     }
 
+    private func assertWithinScreenBounds(_ element: XCUIElement, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let screen = app.windows.firstMatch.frame
+        let frame = element.frame
+        XCTAssertGreaterThan(frame.width, 0, "Element width should be > 0", file: file, line: line)
+        XCTAssertGreaterThan(frame.height, 0, "Element height should be > 0", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(frame.minX, screen.minX - 1, "Element clipped on left", file: file, line: line)
+        XCTAssertLessThanOrEqual(frame.maxX, screen.maxX + 1, "Element clipped on right", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(frame.minY, screen.minY - 1, "Element clipped on top", file: file, line: line)
+        XCTAssertLessThanOrEqual(frame.maxY, screen.maxY + 1, "Element clipped on bottom", file: file, line: line)
+    }
+
     func testInitialInactiveNoPermission() {
         let app = launchApp()
 
-        XCTAssertTrue(app.staticTexts["Preview only"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["mode-hold"].exists)
+        XCTAssertTrue(app.buttons["mode-hold"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["mode-drive"].exists)
         XCTAssertTrue(app.buttons["mode-gpx"].exists)
+        XCTAssertFalse(app.staticTexts["Preview only"].exists)
+        XCTAssertFalse(app.staticTexts["Traffic: unavailable"].exists)
         XCTAssertFalse(app.buttons["stop-session"].exists)
         XCTAssertFalse(app.alerts.firstMatch.exists)
     }
@@ -120,7 +132,7 @@ final class LocationLabUITests: XCTestCase {
         app.buttons["mode-drive"].tap()
 
         app.buttons["calculate-route"].tap()
-        XCTAssertTrue(app.staticTexts["Synthetic route preview"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["route-summary-metrics"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["confirm-route-origin"].exists)
         XCTAssertTrue(app.buttons["start-driving"].isEnabled)
         app.buttons["start-driving"].tap()
@@ -134,7 +146,7 @@ final class LocationLabUITests: XCTestCase {
         let app = launchApp(extraArguments: ["-uitest-traffic-stale"])
 
         XCTAssertTrue(app.staticTexts["traffic-status"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Traffic: stale; last usable estimate retained"].exists)
+        XCTAssertTrue(app.staticTexts["Traffic estimate is stale"].exists)
     }
 
     func testDeniedUnavailableRealMode() {
@@ -155,7 +167,6 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertFalse(submit.isEnabled)
         typeText("Synthetic test place", into: input, in: app)
         XCTAssertTrue(submit.isEnabled)
-        XCTAssertTrue(app.staticTexts["preview-label"].exists)
     }
 
     func testStopPreviewDisabledAfterAcknowledgedPreviewStop() {
@@ -164,7 +175,7 @@ final class LocationLabUITests: XCTestCase {
         app.buttons["start-hold"].tap()
         XCTAssertTrue(app.staticTexts["Holding"].waitForExistence(timeout: 5))
         app.buttons["stop-session"].tap()
-        XCTAssertTrue(app.staticTexts["Stopped"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Preview stopped"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["stop-session"].exists)
         XCTAssertTrue(app.buttons["start-hold"].isEnabled)
     }
@@ -175,30 +186,77 @@ final class LocationLabUITests: XCTestCase {
         app.buttons["start-hold"].tap()
         XCTAssertTrue(app.staticTexts["Holding"].waitForExistence(timeout: 5))
         app.buttons["stop-session"].tap()
-        XCTAssertTrue(app.staticTexts["Stopped"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Preview stopped"].waitForExistence(timeout: 5))
         app.buttons["mode-drive"].tap()
         app.swipeUp()
         XCTAssertTrue(app.buttons["mode-gpx"].isHittable)
     }
-
 
     func testGPXInvalidNumericInputDisablesActions() {
         let app = launchApp()
 
         app.buttons["mode-gpx"].tap()
         app.buttons["load-synthetic-gpx"].tap()
-        XCTAssertTrue(app.staticTexts["dynamic-speed-explanation"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["dynamic-speed-explanation"].exists)
         app.buttons["compile-recorded-gpx"].tap()
         let start = app.buttons["start-replay"]
         XCTAssertTrue(start.waitForExistence(timeout: 5))
 
         typeText("abc", into: app.textFields["generated-speed-input"], in: app)
         XCTAssertFalse(app.buttons["compile-generated-gpx"].isEnabled)
-        typeText("abc", into: app.textFields["playback-rate-input"], in: app)
-        XCTAssertFalse(start.isEnabled)
     }
 
-    func testAccessibilityIdentifiers() {
+    func testSpeedSliderETAAndGPXLibraryAndRoutingToggles() {
+        let app = launchApp(extraArguments: ["-uitest-prefill-route"])
+
+        app.buttons["mode-drive"].tap()
+        let calculate = app.buttons["calculate-route"]
+        XCTAssertTrue(calculate.waitForExistence(timeout: 5))
+        calculate.tap()
+
+        XCTAssertTrue(app.sliders["drive-speed-slider"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["drive-eta"].exists)
+        app.buttons["drive-rate-2x"].tap()
+        XCTAssertEqual(app.staticTexts["drive-speed-value"].label, "2x")
+        assertWithinScreenBounds(app.sliders["drive-speed-slider"], in: app)
+
+        app.buttons["mode-gpx"].tap()
+        app.buttons["load-synthetic-gpx"].tap()
+        let saveButton = app.buttons["save-gpx-library"]
+        if saveButton.waitForExistence(timeout: 3) {
+            saveButton.tap()
+        }
+        XCTAssertTrue(app.scrollViews["gpx-library"].waitForExistence(timeout: 5))
+
+        app.buttons["compile-recorded-gpx"].tap()
+        XCTAssertTrue(app.sliders["gpx-speed-slider"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["gpx-eta"].exists)
+        XCTAssertTrue(app.buttons["gpx-drive-to-start"].exists)
+        XCTAssertTrue(app.buttons["gpx-drive-back"].exists)
+        assertWithinScreenBounds(app.buttons["start-replay"], in: app)
+    }
+
+    func testSheetCollapseExpandAndSettingsSheet() {
+        let app = launchApp()
+
+        let handle = app.buttons["sheet-collapse-handle"]
+        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["start-hold"].exists)
+
+        handle.tap()
+        XCTAssertFalse(app.buttons["start-hold"].exists)
+
+        handle.tap()
+        XCTAssertTrue(app.buttons["start-hold"].waitForExistence(timeout: 5))
+
+        app.buttons["diagnostics-button"].tap()
+        let done = app.buttons["settings-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        XCTAssertTrue(app.buttons["mode-hold"].waitForExistence(timeout: 5))
+    }
+
+    func testAccessibilityIdentifiersAndNoClipping() {
         let app = launchApp()
 
         XCTAssertTrue(app.buttons["mode-hold"].waitForExistence(timeout: 5))
@@ -209,21 +267,28 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertFalse(app.textFields["latitude-input"].exists)
         XCTAssertFalse(app.textFields["longitude-input"].exists)
         XCTAssertTrue(app.buttons["start-hold"].exists)
-        XCTAssertTrue(app.staticTexts["preview-label"].exists)
+
+        assertWithinScreenBounds(app.buttons["mode-hold"], in: app)
+        assertWithinScreenBounds(app.buttons["mode-gpx"], in: app)
+        assertWithinScreenBounds(app.buttons["diagnostics-button"], in: app)
+        assertWithinScreenBounds(app.buttons["start-hold"], in: app)
+        assertWithinScreenBounds(app.buttons["use-current-hold-location"], in: app)
     }
 
-    func testLargeDynamicTypeAndLandscapeKeepPrimaryControlsVisible() {
+    func testLargeDynamicTypeAndPortraitLockKeepPrimaryControlsVisible() {
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = launchApp(extraArguments: ["-uitest-large-type", "-uitest-prefill-hold"])
 
         XCTAssertTrue(app.buttons["start-hold"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["start-hold"].isHittable)
+        assertWithinScreenBounds(app.buttons["start-hold"], in: app)
 
         XCUIDevice.shared.orientation = .landscapeLeft
-        XCTAssertTrue(app.buttons["start-hold"].waitForExistence(timeout: 5))
+        let windowFrame = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(windowFrame.height, windowFrame.width, "App should stay locked to portrait orientation")
         XCTAssertTrue(app.buttons["start-hold"].isHittable)
-        XCTAssertTrue(app.staticTexts["preview-label"].exists)
+        assertWithinScreenBounds(app.buttons["start-hold"], in: app)
 
         XCUIDevice.shared.orientation = .portrait
     }

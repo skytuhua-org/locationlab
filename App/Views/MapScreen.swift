@@ -50,6 +50,7 @@ struct MapScreen: View {
     let plannedCoordinate: Coordinate?
     let routeCoordinates: [Coordinate]
     let gpxSegments: [[Coordinate]]
+    let auxiliaryRoutes: [[Coordinate]]
     let allowsSelection: Bool
     let accessibilityID: String
     let mapStyleOption: LabMapStyleOption
@@ -63,6 +64,7 @@ struct MapScreen: View {
         plannedCoordinate: Coordinate? = nil,
         routeCoordinates: [Coordinate],
         gpxSegments: [[Coordinate]],
+        auxiliaryRoutes: [[Coordinate]] = [],
         allowsSelection: Bool = true,
         accessibilityID: String = "preview-map",
         mapStyleOption: LabMapStyleOption = .standard,
@@ -75,6 +77,7 @@ struct MapScreen: View {
         self.plannedCoordinate = plannedCoordinate
         self.routeCoordinates = routeCoordinates
         self.gpxSegments = gpxSegments
+        self.auxiliaryRoutes = auxiliaryRoutes
         self.allowsSelection = allowsSelection
         self.accessibilityID = accessibilityID
         self.mapStyleOption = mapStyleOption
@@ -96,64 +99,77 @@ struct MapScreen: View {
         return segments.map { thinned($0, limit: perSegmentLimit) }
     }
 
-    private var framingSignature: String {
-        let sel = selectedCoordinate.map { "\($0.latitude),\($0.longitude)" } ?? "nil"
-        let sec = secondaryCoordinate.map { "\($0.latitude),\($0.longitude)" } ?? "nil"
+    /// Only reframe camera on explicit user-requested actions (recenter, search, current location,
+    /// route calculation, or GPX track load) — never hijack the camera on direct map taps.
+    private var autoFrameSignature: String {
         let routeCount = routeCoordinates.count
+        let routeStart = routeCoordinates.first.map { "\($0.latitude),\($0.longitude)" } ?? ""
         let gpxCount = gpxSegments.reduce(0) { $0 + $1.count }
-        return "\(mode.rawValue)|\(sel)|\(sec)|\(routeCount)|\(gpxCount)|\(recenterToken)"
+        let gpxStart = gpxSegments.first?.first.map { "\($0.latitude),\($0.longitude)" } ?? ""
+        return "\(routeCount)|\(routeStart)|\(gpxCount)|\(gpxStart)|\(recenterToken)"
     }
 
     var body: some View {
         MapReader { proxy in
             Map(position: $cameraPosition) {
+                UserAnnotation()
                 if let selectedCoordinate {
                     Annotation(
-                        mode == .drive ? "Origin A" : "Hold Pin",
+                        "",
                         coordinate: selectedCoordinate.mapCoordinate,
                         anchor: .bottom
                     ) {
                         pinBadge(
-                            symbol: mode == .drive ? "a.circle.fill" : "mappin.circle.fill",
+                            label: mode == .drive ? "A" : nil,
+                            symbol: mode == .drive ? nil : "mappin",
                             color: mode == .drive ? .green : .blue
                         )
                     }
+                    .annotationTitles(.hidden)
                 }
                 if let secondaryCoordinate {
                     Annotation(
-                        "Destination B",
+                        "",
                         coordinate: secondaryCoordinate.mapCoordinate,
                         anchor: .bottom
                     ) {
-                        pinBadge(symbol: "b.circle.fill", color: .red)
+                        pinBadge(label: "B", symbol: nil, color: .red)
                     }
+                    .annotationTitles(.hidden)
                 }
                 if let plannedCoordinate {
-                    Annotation("Planned Position", coordinate: plannedCoordinate.mapCoordinate) {
+                    Annotation("", coordinate: plannedCoordinate.mapCoordinate) {
                         ZStack {
                             Circle()
                                 .fill(.blue.opacity(0.22))
-                                .frame(width: 30, height: 30)
+                                .frame(width: 28, height: 28)
                             Circle()
                                 .fill(.white)
-                                .frame(width: 16, height: 16)
+                                .frame(width: 15, height: 15)
                                 .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
                             Circle()
                                 .fill(.blue)
-                                .frame(width: 11, height: 11)
+                                .frame(width: 10, height: 10)
                         }
                     }
+                    .annotationTitles(.hidden)
                 }
                 if routeCoordinates.count > 1 {
                     MapPolyline(coordinates: routeCoordinates.map(\.mapCoordinate))
                         .stroke(.blue, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+                }
+                ForEach(Array(auxiliaryRoutes.enumerated()), id: \.offset) { _, segment in
+                    if segment.count > 1 {
+                        MapPolyline(coordinates: segment.map(\.mapCoordinate))
+                            .stroke(.blue.opacity(0.85), style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round, dash: [8, 6]))
+                    }
                 }
                 ForEach(Array(displayedGPXSegments.enumerated()), id: \.offset) { _, segment in
                     if segment.count > 1 {
                         MapPolyline(coordinates: segment.map(\.mapCoordinate))
                             .stroke(.orange, style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round))
                     } else if let point = segment.first {
-                        Marker("GPX point", coordinate: point.mapCoordinate)
+                        Marker("GPX", coordinate: point.mapCoordinate)
                             .tint(.orange)
                     }
                 }
@@ -164,33 +180,45 @@ struct MapScreen: View {
                     .mapControlVisibility(.hidden)
             }
             .onTapGesture { point in
+                LabDesign.dismissKeyboard()
                 guard allowsSelection,
                       let location = proxy.convert(point, from: .local),
                       let coordinate = try? Coordinate(latitude: location.latitude, longitude: location.longitude) else { return }
                 onSelect(coordinate)
             }
         }
-        .onChange(of: framingSignature) { _, _ in
+        .onChange(of: autoFrameSignature) { _, _ in
             updateCamera()
         }
         .onAppear {
             updateCamera()
         }
-        .accessibilityLabel(allowsSelection
-            ? "Preview map. Pins are user-selected or synthetic, not the phone's actual location."
-            : "GPX track review map. Orange lines are local imported data, not the phone's actual location.")
+        .accessibilityLabel(allowsSelection ? "Map" : "GPX track map")
         .accessibilityIdentifier(accessibilityID)
     }
 
-    private func pinBadge(symbol: String, color: Color) -> some View {
-        ZStack {
-            Circle()
-                .fill(.white)
-                .frame(width: 30, height: 30)
-                .shadow(color: .black.opacity(0.25), radius: 4, x: 0, y: 2)
-            Image(systemName: symbol)
-                .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(color)
+    private func pinBadge(label: String?, symbol: String?, color: Color) -> some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Circle()
+                    .fill(color)
+                    .frame(width: 28, height: 28)
+                    .overlay(Circle().strokeBorder(.white, lineWidth: 2))
+                    .shadow(color: .black.opacity(0.28), radius: 4, x: 0, y: 2)
+                if let label {
+                    Text(label)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                } else if let symbol {
+                    Image(systemName: symbol)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                }
+            }
+            PinPointer()
+                .fill(color)
+                .frame(width: 10, height: 7)
+                .offset(y: -1)
         }
     }
 
@@ -209,11 +237,10 @@ struct MapScreen: View {
         guard !points.isEmpty else { return }
 
         if points.count == 1, let only = points.first {
-            // Offset slightly southward so the pin sits cleanly above the bottom control sheet.
-            let center = CLLocationCoordinate2D(latitude: only.latitude - 0.0025, longitude: only.longitude)
+            let center = CLLocationCoordinate2D(latitude: only.latitude - 0.0015, longitude: only.longitude)
             let region = MKCoordinateRegion(
                 center: center,
-                span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)
+                span: MKCoordinateSpan(latitudeDelta: 0.018, longitudeDelta: 0.018)
             )
             withAnimation(LabDesign.spring) {
                 cameraPosition = .region(region)
@@ -226,9 +253,9 @@ struct MapScreen: View {
         guard let minLat = lats.min(), let maxLat = lats.max(),
               let minLon = lons.min(), let maxLon = lons.max() else { return }
 
-        let latDelta = max((maxLat - minLat) * 2.1, 0.008)
-        let lonDelta = max((maxLon - minLon) * 1.6, 0.008)
-        let centerLat = (minLat + maxLat) / 2 - latDelta * 0.14
+        let latDelta = max((maxLat - minLat) * 1.85, 0.008)
+        let lonDelta = max((maxLon - minLon) * 1.5, 0.008)
+        let centerLat = (minLat + maxLat) / 2 - latDelta * 0.08
         let centerLon = (minLon + maxLon) / 2
 
         let region = MKCoordinateRegion(
@@ -248,6 +275,17 @@ struct MapScreen: View {
             let sourceIndex = min(coordinates.count - 1, Int((fraction * Double(coordinates.count - 1)).rounded()))
             return coordinates[sourceIndex]
         }
+    }
+}
+
+private struct PinPointer: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }
 
