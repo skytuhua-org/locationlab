@@ -10,6 +10,8 @@ public actor HostRelayClient: SessionControlling {
     private var token: String
     private var connection: NWConnection?
     private var nextRequestID: UInt64 = 0
+    private var performInFlight = false
+    private var performWaiters: [CheckedContinuation<Void, Never>] = []
 
     public init(host: String, port: UInt16, token: String) {
         self.host = host
@@ -96,6 +98,8 @@ public actor HostRelayClient: SessionControlling {
     }
 
     private func perform(_ template: HostRelayRequest) async throws -> HostRelayResponse {
+        await acquirePerformTurn()
+        defer { releasePerformTurn() }
         guard !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !token.isEmpty,
               port != 0 else { throw ContractError.unavailable }
@@ -127,6 +131,25 @@ public actor HostRelayClient: SessionControlling {
             resetConnection()
             throw error
         }
+    }
+
+    private func acquirePerformTurn() async {
+        guard performInFlight else {
+            performInFlight = true
+            return
+        }
+        await withCheckedContinuation { continuation in
+            performWaiters.append(continuation)
+        }
+    }
+
+    private func releasePerformTurn() {
+        guard !performWaiters.isEmpty else {
+            performInFlight = false
+            return
+        }
+        let next = performWaiters.removeFirst()
+        next.resume()
     }
 
     private func ensureConnection() async throws -> NWConnection {
