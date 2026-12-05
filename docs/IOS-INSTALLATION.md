@@ -92,6 +92,30 @@ This path is only a control channel. It does not bypass cable/pairing/Developer 
 
 Follow [device matrix](device-matrix.md) and [physical test report](evidence/device-report-template.md). Record independently observed coordinates, timestamps, accuracy and source information locally; only publish redacted statistics. Begin with hold/clear and known synthetic locations. Do not run movement or leave a session active until clear/recovery is established. A service receipt alone is not proof of observed location. Stop on uncertainty, explain state accurately and follow a validated recovery procedure.
 
+### Host-controlled validation commands
+
+After initial Apple pairing/trust and Developer Mode are established, build the host-side validation executable and native helper on the controlling Mac:
+
+```sh
+Scripts/build-location-helper.sh
+swift build -c release --product locationlab-host
+```
+
+Use only synthetic coordinates and an authorized device. Examples:
+
+```sh
+# Hold a synthetic coordinate for 60 seconds over USB, then clear it.
+.build/release/locationlab-host hold usb   tools/location-helper/target/release/locationlab-location-helper   37.000000 -122.000000 60
+
+# Replay a synthetic GPX with generated dynamic speed over USB, then clear it.
+.build/release/locationlab-host gpx usb   tools/location-helper/target/release/locationlab-location-helper   Fixtures/GPX/timed-dwell.gpx 15 1
+
+# Validate a short Apple-Maps-routed drive over USB, then clear it.
+.build/release/locationlab-host drive usb   tools/location-helper/target/release/locationlab-location-helper   36.974100 -122.030800 36.963800 -122.021000
+```
+
+Replace the USB mode with the documented remote-pairing arguments only after explicit pairing succeeds. These commands are development validation tools, not the iOS app runtime and not evidence by themselves that physical location was independently observed. They fail unless the session reaches the intended completed state and clear is service-acknowledged.
+
 ## 4. Signed candidate and distribution
 
 Choose the distribution channel first. A development-signed test installation is not a public release. The first release candidate must have an explicitly approved feature scope and all matching readiness gates passed.
