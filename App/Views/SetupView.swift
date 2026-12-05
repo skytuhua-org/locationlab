@@ -30,6 +30,7 @@ struct SetupView: View {
     @State private var recenterToken = 0
     @State private var showDiagnosticsSheet = false
     @State private var isSheetCollapsed = false
+    @State private var attemptedAutomaticRelayConnect = false
 
     private var isCompactHeight: Bool {
         verticalSizeClass == .compact
@@ -127,6 +128,7 @@ struct SetupView: View {
         .onAppear {
             syncHoldFromModel()
             syncDriveFromModel()
+            connectSavedHostRelayIfNeeded()
         }
         .onChange(of: model.state.holdCoordinate) { _, _ in
             syncHoldFromModel()
@@ -508,6 +510,18 @@ struct SetupView: View {
         .padding(.vertical, 8)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tint.opacity(0.3), lineWidth: 1))
+    }
+
+    private func connectSavedHostRelayIfNeeded() {
+        guard !attemptedAutomaticRelayConnect,
+              !model.state.hostRelayConnected,
+              !model.state.isConfiguringHostRelay else { return }
+        attemptedAutomaticRelayConnect = true
+        let settings = HostRelaySettingsStore.load()
+        guard !settings.host.isEmpty, !settings.port.isEmpty, !settings.token.isEmpty else { return }
+        Task {
+            _ = await model.connectHostRelay(host: settings.host, portText: settings.port, token: settings.token)
+        }
     }
 
     private func handleMapTap(_ coordinate: Coordinate) {
