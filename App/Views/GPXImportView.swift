@@ -21,6 +21,11 @@ struct GPXImportView: View {
     @State private var fileMessage: String?
     @State private var lastLoadedData: Data?
     @State private var lastLoadedName: String?
+    @State private var pendingDeleteItem: SavedGPXRoute?
+
+    private var showsSampleButton: Bool {
+        ProcessInfo.processInfo.arguments.contains("-uitest-preview")
+    }
 
     @State private var driveToStart = false
     @State private var driveBack = false
@@ -51,18 +56,20 @@ struct GPXImportView: View {
                     importerPresented = true
                 }
 
-                compactActionChip(
-                    title: "Sample",
-                    systemImage: "waveform.path",
-                    tint: .primary,
-                    filled: false,
-                    isDisabled: !model.state.canRequestNewSession,
-                    identifier: "load-synthetic-gpx"
-                ) {
-                    let data = PreviewComposition.syntheticGPXData
-                    lastLoadedData = data
-                    lastLoadedName = "Sample GPX"
-                    Task { await importAndCompileRecordedTiming(data) }
+                if showsSampleButton {
+                    compactActionChip(
+                        title: "Sample",
+                        systemImage: "waveform.path",
+                        tint: .primary,
+                        filled: false,
+                        isDisabled: !model.state.canRequestNewSession,
+                        identifier: "load-synthetic-gpx"
+                    ) {
+                        let data = PreviewComposition.syntheticGPXData
+                        lastLoadedData = data
+                        lastLoadedName = "Sample GPX"
+                        Task { await importAndCompileRecordedTiming(data) }
+                    }
                 }
 
                 if let document = model.state.gpxDocument,
@@ -139,6 +146,27 @@ struct GPXImportView: View {
                 fileMessage = nil
             }
         }
+        .onAppear {
+            library.reload()
+        }
+        .confirmationDialog(
+            "Delete saved route?",
+            isPresented: Binding(
+                get: { pendingDeleteItem != nil },
+                set: { if !$0 { pendingDeleteItem = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let item = pendingDeleteItem {
+                Button("Delete \(item.name)", role: .destructive) {
+                    library.delete(item)
+                    pendingDeleteItem = nil
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                pendingDeleteItem = nil
+            }
+        }
         .onChange(of: driveToStart) { _, enabled in
             if enabled {
                 returnDestination = .startDot
@@ -208,7 +236,7 @@ struct GPXImportView: View {
             Task { await importAndCompileRecordedTiming(data) }
         }
         let onDelete: @MainActor @Sendable (SavedGPXRoute) -> Void = { item in
-            library.delete(item)
+            pendingDeleteItem = item
         }
 
         return ScrollView(.horizontal, showsIndicators: false) {
