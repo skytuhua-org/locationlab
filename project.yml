@@ -20,6 +20,10 @@ targets:
     type: application
     platform: iOS
     sources: [App]
+    info:
+      path: App/Info.plist
+      properties:
+        NSBonjourServices: [_locationlab._tcp]
     settings:
       base:
         TARGETED_DEVICE_FAMILY: '1'
@@ -30,7 +34,7 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: Use your current location only when you explicitly choose it as a route origin or hold pin.
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to your Mac relay.
-        INFOPLIST_KEY_NSBonjourServices: [_locationlab._tcp]
+        GENERATE_INFOPLIST_FILE: YES
     dependencies:
       - package: LocationLabPackages
         product: LocationContracts
