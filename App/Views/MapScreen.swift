@@ -107,6 +107,7 @@ struct MapScreen: View {
     var body: some View {
         MapReader { proxy in
             Map(position: $cameraPosition) {
+                UserAnnotation()
                 if let selectedCoordinate {
                     Annotation(
                         mode == .drive ? "Origin A" : "Hold Pin",

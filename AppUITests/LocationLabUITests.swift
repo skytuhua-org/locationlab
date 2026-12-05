@@ -164,7 +164,7 @@ final class LocationLabUITests: XCTestCase {
         app.buttons["start-hold"].tap()
         XCTAssertTrue(app.staticTexts["Holding"].waitForExistence(timeout: 5))
         app.buttons["stop-session"].tap()
-        XCTAssertTrue(app.staticTexts["Stopped"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Preview stopped"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["stop-session"].exists)
         XCTAssertTrue(app.buttons["start-hold"].isEnabled)
     }
@@ -175,7 +175,7 @@ final class LocationLabUITests: XCTestCase {
         app.buttons["start-hold"].tap()
         XCTAssertTrue(app.staticTexts["Holding"].waitForExistence(timeout: 5))
         app.buttons["stop-session"].tap()
-        XCTAssertTrue(app.staticTexts["Stopped"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Preview stopped"].waitForExistence(timeout: 5))
         app.buttons["mode-drive"].tap()
         app.swipeUp()
         XCTAssertTrue(app.buttons["mode-gpx"].isHittable)

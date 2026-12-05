@@ -148,7 +148,15 @@ struct PlaybackPanel: View {
         case .awaitingBoundaryConfirmation: return "Segment boundary"
         case .reconnecting: return "Reconnecting"
         case .stopping: return "Stopping"
-        case .stopped: return "Stopped"
+        case .stopped:
+            switch model.state.session.stopOutcome {
+            case .serviceAcknowledged, .notActive:
+                return "Location restored"
+            case .previewStopped:
+                return "Preview stopped"
+            case .unknown, nil:
+                return "Stopped"
+            }
         case .unknown: return "State unknown"
         }
     }
@@ -160,6 +168,13 @@ struct PlaybackPanel: View {
         case .unknown: return "exclamationmark.triangle.fill"
         case .awaitingBoundaryConfirmation: return "arrow.triangle.branch"
         case .holding: return "mappin.circle.fill"
+        case .stopped:
+            switch model.state.session.stopOutcome {
+            case .serviceAcknowledged, .previewStopped, .notActive:
+                return "checkmark.circle.fill"
+            case .unknown, nil:
+                return "location.circle.fill"
+            }
         default: return "location.circle.fill"
         }
     }
@@ -169,6 +184,13 @@ struct PlaybackPanel: View {
         case .running: return .green
         case .paused, .awaitingBoundaryConfirmation, .unknown: return .orange
         case .holding: return .blue
+        case .stopped:
+            switch model.state.session.stopOutcome {
+            case .serviceAcknowledged, .previewStopped, .notActive:
+                return .green
+            case .unknown, nil:
+                return .secondary
+            }
         default: return .secondary
         }
     }

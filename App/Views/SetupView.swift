@@ -30,6 +30,7 @@ struct SetupView: View {
     @State private var recenterToken = 0
     @State private var showDiagnosticsSheet = false
     @State private var isSheetCollapsed = false
+    @State private var attemptedAutomaticRelayConnect = false
 
     private var isCompactHeight: Bool {
         verticalSizeClass == .compact
@@ -69,6 +70,19 @@ struct SetupView: View {
     private var mapGPXSegments: [[Coordinate]] {
         guard model.state.mode == .gpx else { return [] }
         return gpxSegments
+    }
+
+    private var mapPlannedCoordinate: Coordinate? {
+        // During host-controlled execution the system user-location annotation already
+        // reflects the simulated position; drawing the planned frame as another blue dot
+        // makes it look like two physical locations are active.
+        guard !model.state.hostRelayConnected else { return nil }
+        switch model.state.session.phase {
+        case .preparing, .holding, .running, .paused, .awaitingBoundaryConfirmation, .reconnecting, .stopping:
+            return model.state.session.planned?.coordinate
+        case .idle, .stopped, .unknown:
+            return nil
+        }
     }
 
     private var mapAccessibilityID: String {
@@ -114,6 +128,7 @@ struct SetupView: View {
         .onAppear {
             syncHoldFromModel()
             syncDriveFromModel()
+            connectSavedHostRelayIfNeeded()
         }
         .onChange(of: model.state.holdCoordinate) { _, _ in
             syncHoldFromModel()
@@ -145,7 +160,7 @@ struct SetupView: View {
             mode: model.state.mode,
             selectedCoordinate: mapSelectedCoordinate,
             secondaryCoordinate: mapSecondaryCoordinate,
-            plannedCoordinate: model.state.session.planned?.coordinate,
+            plannedCoordinate: mapPlannedCoordinate,
             routeCoordinates: mapRouteCoordinates,
             gpxSegments: mapGPXSegments,
             allowsSelection: model.state.mode != .gpx,
@@ -495,6 +510,18 @@ struct SetupView: View {
         .padding(.vertical, 8)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tint.opacity(0.3), lineWidth: 1))
+    }
+
+    private func connectSavedHostRelayIfNeeded() {
+        guard !attemptedAutomaticRelayConnect,
+              !model.state.hostRelayConnected,
+              !model.state.isConfiguringHostRelay else { return }
+        attemptedAutomaticRelayConnect = true
+        let settings = HostRelaySettingsStore.load()
+        guard !settings.host.isEmpty, !settings.port.isEmpty, !settings.token.isEmpty else { return }
+        Task {
+            _ = await model.connectHostRelay(host: settings.host, portText: settings.port, token: settings.token)
+        }
     }
 
     private func handleMapTap(_ coordinate: Coordinate) {
