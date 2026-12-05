@@ -21,8 +21,8 @@ private enum HostValidationError: Error, CustomStringConvertible {
               locationlab-host gpx rp <helper> <device-ip> <pairing-file> <gpx-file> <maximum-mps> <playback-rate>
               locationlab-host drive usb <helper> <origin-latitude> <origin-longitude> <destination-latitude> <destination-longitude>
               locationlab-host drive rp <helper> <device-ip> <pairing-file> <origin-latitude> <origin-longitude> <destination-latitude> <destination-longitude>
-              locationlab-host serve usb <helper> [token]
-              locationlab-host serve rp <helper> <device-ip> <pairing-file> [token]
+              locationlab-host serve usb <helper> [token] [port]
+              locationlab-host serve rp <helper> <device-ip> <pairing-file> [token] [port]
             """
         case .invalidInput(let detail), .validationFailed(let detail):
             return detail
@@ -250,21 +250,31 @@ private struct LocationLabHostValidation {
     private static func runServe(_ arguments: [String]) async throws {
         let spec: ConnectionSpec
         let token: String
-        if arguments.count == 3 || arguments.count == 4, arguments[1] == "usb" {
+        let portText: String?
+        if (3...5).contains(arguments.count), arguments[1] == "usb" {
             spec = .usb(helper: arguments[2])
-            token = arguments.count == 4 ? arguments[3] : generatedToken()
-        } else if arguments.count == 5 || arguments.count == 6, arguments[1] == "rp" {
+            token = arguments.count >= 4 ? arguments[3] : generatedToken()
+            portText = arguments.count == 5 ? arguments[4] : nil
+        } else if (5...7).contains(arguments.count), arguments[1] == "rp" {
             spec = .remotePairing(helper: arguments[2], deviceIP: arguments[3], pairingFile: arguments[4])
-            token = arguments.count == 6 ? arguments[5] : generatedToken()
+            token = arguments.count >= 6 ? arguments[5] : generatedToken()
+            portText = arguments.count == 7 ? arguments[6] : nil
         } else {
             throw HostValidationError.usage
         }
         guard token.count >= 16, token.count <= 256, !token.contains("\n"), !token.contains("\r") else {
             throw HostValidationError.invalidInput("relay token must be 16...256 characters without newlines")
         }
+        var requestedPort: UInt16 = 0
+        if let portText {
+            guard let parsed = UInt16(portText), parsed != 0 else {
+                throw HostValidationError.invalidInput("relay port must be 1...65535")
+            }
+            requestedPort = parsed
+        }
 
         let harness = try makeHarness(spec)
-        let server = HostRelayServer(session: harness.session, token: token, port: 0, allowLAN: true)
+        let server = HostRelayServer(session: harness.session, token: token, port: requestedPort, allowLAN: true)
         let port = try await server.start()
         let addresses = localIPv4Addresses().joined(separator: ",")
         print("host-relay port=\(port) addresses=\(addresses) token=\(token)")

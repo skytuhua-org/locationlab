@@ -84,9 +84,17 @@ swift build -c release --product locationlab-host
 .build/release/locationlab-host serve rp   tools/location-helper/target/release/locationlab-location-helper   <device-ip> <pairing-file>
 ```
 
-The command prints a port, candidate Mac IPv4 addresses and a one-time operator token. Keep the process running. In LocationLab on the iPhone, open Status & Diagnostics > Mac Host Relay, enter those values and connect. Use a trusted network such as the iPhone hotspot. Relay messages are AES-GCM authenticated using the token, but the token still grants control of the host session while the process is running; do not share it or commit it.
+The command prints a port, candidate Mac IPv4 addresses and a one-time operator token. Keep the process running. In LocationLab on the iPhone, open Status & Diagnostics > Mac Host Relay, enter those values and connect. The app stores the settings locally and automatically reconnects once after later launches. Use a trusted network such as the iPhone hotspot. Relay messages are AES-GCM authenticated using the token, but the token still grants control of the host session while the process is running; do not share it or commit it.
 
-This path is only a control channel. It does not bypass cable/pairing/Developer Mode/signing prerequisites and does not itself prove that the physical iPhone observed the requested location. Stop and clear before closing the host relay. Physical validation still requires the independent observations described below.
+For automatic host startup after login, install a per-user launch agent instead:
+
+```sh
+Scripts/install-host-relay-agent.sh [port]
+```
+
+The installer keeps the relay alive with launchd, stores a locally generated token in the user's private Application Support directory, prints the port/token for the one-time app connection, and writes operational logs to the same local directory. The token and launch agent are host-local secrets/configuration; never commit them.
+
+This path is only a control channel. It does not bypass cable/pairing/Developer Mode/signing prerequisites and does not itself prove that the physical iPhone observed the requested location. Stop and clear before closing or uninstalling the host relay. Physical validation still requires the independent observations described below.
 
 ## 3. Validate on a physical iPhone
 
