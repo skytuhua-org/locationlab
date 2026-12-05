@@ -169,7 +169,7 @@ public actor HostRelayClient: SessionControlling {
                 guard newline == buffer.index(before: buffer.endIndex) else { throw ContractError.invalidResponse }
                 return line
             }
-            guard buffer.count < HostRelayWire.maximumMessageBytes else { throw ContractError.invalidResponse }
+            guard buffer.count < HostRelayWire.maximumFrameBytes else { throw ContractError.invalidResponse }
             buffer.append(try await connection.receiveChunk(timeoutSeconds: timeoutSeconds))
         }
     }

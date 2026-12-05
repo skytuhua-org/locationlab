@@ -184,6 +184,7 @@ struct DrivingSpliceAnchorDTO: Codable, Sendable {
 
 enum HostRelayWire {
     static let maximumMessageBytes = 25 * 1024 * 1024
+    static let maximumFrameBytes = maximumMessageBytes * 2
 
     static func encode<T: Encodable>(_ value: T) throws -> Data {
         var data = try JSONEncoder().encode(value)
@@ -210,7 +211,7 @@ enum HostRelayWire {
     }
 
     static func decodeAuthenticated<T: Decodable>(_ type: T.Type, line: Data, token: String) throws -> T {
-        guard line.count <= maximumMessageBytes * 2,
+        guard line.count <= maximumFrameBytes,
               let combined = Data(base64Encoded: line) else { throw ContractError.invalidResponse }
         let key = SymmetricKey(data: SHA256.hash(data: Data(token.utf8)))
         let box = try AES.GCM.SealedBox(combined: combined)

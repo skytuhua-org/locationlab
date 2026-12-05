@@ -75,7 +75,7 @@ public final class HostRelayServer: @unchecked Sendable {
             var buffer = Data()
             while !Task.isCancelled {
                 buffer.append(try await connection.receiveChunk())
-                guard buffer.count <= HostRelayWire.maximumMessageBytes else {
+                guard buffer.count <= HostRelayWire.maximumFrameBytes else {
                     throw ContractError.invalidResponse
                 }
                 while let newline = buffer.firstIndex(of: 0x0a) {
