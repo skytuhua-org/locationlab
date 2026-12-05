@@ -222,7 +222,7 @@ struct DrivingView: View {
         Task {
             defer { isResolvingCurrentLocation = false }
             do {
-                let coordinate = try await currentLocationService.coordinate()
+                let coordinate = try await currentLocationService.coordinate(allowSimulated: model.state.session.phase.allowsSimulatedCurrentLocation)
                 setEndpoint(coordinate, target: .origin)
             } catch {
                 currentLocationMessage = "Current location unavailable; tap the map or search."

@@ -93,7 +93,7 @@ struct HoldView: View {
         Task {
             defer { isResolvingCurrentLocation = false }
             do {
-                let coordinate = try await currentLocationService.coordinate()
+                let coordinate = try await currentLocationService.coordinate(allowSimulated: model.state.session.phase.allowsSimulatedCurrentLocation)
                 setCoordinate(coordinate)
                 currentLocationMessage = nil
             } catch {
