@@ -27,7 +27,9 @@ bundle_id="${LOCATIONLAB_BUNDLE_ID:-org.skytuhua.locationlab}"
 swift build -c release --product locationlab-host
 Scripts/build-location-helper.sh
 
-device_list="$(xcrun devicectl list devices --json-output - 2>/dev/null)" || {
+devicectl_json="$(mktemp "${TMPDIR:-/tmp}/locationlab-devicectl.XXXXXX")"
+trap 'rm -f "$devicectl_json"' EXIT
+device_list="$(xcrun devicectl list devices --json-output "$devicectl_json" >/dev/null 2>&1 && cat "$devicectl_json")" || {
   echo 'Could not list paired devices with devicectl.' >&2
   exit 1
 }
@@ -60,8 +62,8 @@ for record in records if isinstance(records, list) else []:
     reality = str(hardware.get("reality") or "").lower()
     if reality and reality not in ("physical", "device"):
         continue
-    paired = properties.get("isPaired", record.get("isPaired", properties.get("paired", record.get("paired"))))
-    if paired not in (True, "true", "True", "yes", "Yes", "paired"):
+    connection = record.get("connectionProperties") or {}
+    if str(connection.get("pairingState") or "").lower() != "paired":
         continue
     identifier = record.get("identifier") or record.get("deviceIdentifier") or properties.get("udid")
     if isinstance(identifier, str) and identifier:
@@ -75,7 +77,7 @@ print(matches.pop())
   exit 1
 }
 
-device_details="$(xcrun devicectl device info details --device "$device_identifier" --json-output - 2>/dev/null)" || {
+device_details="$(xcrun devicectl device info details --device "$device_identifier" --json-output "$devicectl_json" >/dev/null 2>&1 && cat "$devicectl_json")" || {
   echo 'Could not read paired-device details with devicectl.' >&2
   exit 1
 }
@@ -168,7 +170,7 @@ fi
 provision_dir="$(mktemp -d "${TMPDIR:-/tmp}/locationlab-wireless.XXXXXX")"
 provision_file="$provision_dir/relay-provision.json"
 cleanup_provision() {
-  rm -f "$provision_file"
+  rm -f "$provision_file" "$devicectl_json"
   rmdir "$provision_dir" 2>/dev/null || true
 }
 trap cleanup_provision EXIT
@@ -199,5 +201,6 @@ fi
 
 rm -f "$provision_file"
 rmdir "$provision_dir"
+rm -f "$devicectl_json"
 trap - EXIT
 echo 'Wireless host relay setup complete.'
