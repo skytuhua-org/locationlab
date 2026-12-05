@@ -33,6 +33,7 @@ struct SetupView: View {
     @State private var isSheetCollapsed = false
     @State private var relayDiscovery = HostRelayDiscovery()
     @State private var isSearchingHostRelay = false
+    @State private var originLocationService = CurrentLocationService()
 
     private var isCompactHeight: Bool {
         verticalSizeClass == .compact
@@ -144,7 +145,13 @@ struct SetupView: View {
             }
             await model.sceneDidBecomeActive()
             importHostRelayProvision()
+            Task { await captureTrueOriginIfAuthorized() }
             await connectHostRelayWhileActive()
+        }
+        .onChange(of: model.state.session.phase) { _, newPhase in
+            if newPhase == .idle || newPhase == .stopped {
+                Task { await captureTrueOriginIfAuthorized() }
+            }
         }
         .task(id: sessionPollingID) {
             guard scenePhase == .active, PlaybackPanel.shouldDisplay(for: model.state) else { return }
@@ -744,5 +751,12 @@ struct SetupView: View {
         }
         guard !Task.isCancelled else { return }
         gpxSegments = loaded
+    }
+
+    private func captureTrueOriginIfAuthorized() async {
+        guard model.state.session.phase == .idle || model.state.session.phase == .stopped else { return }
+        if let coordinate = await originLocationService.coordinateIfAuthorized(allowSimulated: false) {
+            model.recordOriginalTrueCoordinate(coordinate)
+        }
     }
 }

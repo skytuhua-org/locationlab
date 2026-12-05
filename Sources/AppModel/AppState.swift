@@ -46,6 +46,8 @@ public struct AppState: Equatable, Sendable {
     public internal(set) var activePlaybackRate: Double = 1.0
     public internal(set) var gpxApproachRoute: [Coordinate] = []
     public internal(set) var gpxReturnRoute: [Coordinate] = []
+    public internal(set) var originalTrueCoordinate: Coordinate? = nil
+    public internal(set) var isDrivingBackToOrigin: Bool = false
     public internal(set) var activeSessionKind: ActiveSessionKind
     public internal(set) var isStarting: Bool
     public internal(set) var isStopping: Bool

@@ -511,15 +511,22 @@ public final class LocationLabModel {
 
         guard approachLeg != nil || returnLeg != nil else { return baseTimeline }
 
-        var rawLegs: [TimelineLeg] = []
-        if let approachLeg { rawLegs.append(approachLeg) }
-        rawLegs.append(contentsOf: baseTimeline.legs)
-        if let returnLeg { rawLegs.append(returnLeg) }
+        var mergedLegs = baseTimeline.legs
+        if let approachLeg, let firstBase = mergedLegs.first {
+            mergedLegs[0] = try Self.concatenateLegs(approachLeg, firstBase, sourceGapBeforeSeconds: nil)
+        }
+        if let returnLeg, let lastBase = mergedLegs.last {
+            mergedLegs[mergedLegs.count - 1] = try Self.concatenateLegs(
+                lastBase,
+                returnLeg,
+                sourceGapBeforeSeconds: lastBase.sourceGapBeforeSeconds
+            )
+        }
 
-        var stitched: [TimelineLeg] = []
-        stitched.reserveCapacity(rawLegs.count)
+        var normalized: [TimelineLeg] = []
+        normalized.reserveCapacity(mergedLegs.count)
         var distanceOffset = 0.0
-        for (index, leg) in rawLegs.enumerated() {
+        for (index, leg) in mergedLegs.enumerated() {
             let firstDistance = leg.knots.first?.distanceMeters ?? 0
             let shiftedKnots = leg.knots.map { knot in
                 PlaybackFrame(
@@ -532,10 +539,39 @@ public final class LocationLabModel {
             }
             let gap = index == 0 ? nil : leg.sourceGapBeforeSeconds
             let newLeg = try TimelineLeg(knots: shiftedKnots, sourceGapBeforeSeconds: gap)
-            stitched.append(newLeg)
+            normalized.append(newLeg)
             distanceOffset = shiftedKnots.last?.distanceMeters ?? distanceOffset
         }
-        return try Timeline(source: baseTimeline.source, legs: stitched)
+        return try Timeline(source: baseTimeline.source, legs: normalized)
+    }
+
+    private static func concatenateLegs(
+        _ first: TimelineLeg,
+        _ second: TimelineLeg,
+        sourceGapBeforeSeconds: Double?
+    ) throws -> TimelineLeg {
+        guard let firstEnd = first.knots.last, let secondStart = second.knots.first else {
+            return first
+        }
+        var knots = first.knots
+        let needsTransitionStep = firstEnd.coordinate.distance(to: secondStart.coordinate) > 1.0 || second.knots.count == 1
+        let timeOffset = firstEnd.elapsedSeconds + (needsTransitionStep ? 0.1 : 0.0)
+        let baseDist = firstEnd.distanceMeters
+        let secondBaseDist = secondStart.distanceMeters
+        let secondSlice = needsTransitionStep ? second.knots[...] : second.knots.dropFirst()
+        knots.reserveCapacity(knots.count + secondSlice.count)
+        for knot in secondSlice {
+            knots.append(
+                PlaybackFrame(
+                    elapsedSeconds: timeOffset + knot.elapsedSeconds,
+                    coordinate: knot.coordinate,
+                    distanceMeters: baseDist + max(0, knot.distanceMeters - secondBaseDist),
+                    modeledSpeedMPS: knot.modeledSpeedMPS,
+                    modeledCourseDegrees: knot.modeledCourseDegrees
+                )
+            )
+        }
+        return try TimelineLeg(knots: knots, sourceGapBeforeSeconds: sourceGapBeforeSeconds)
     }
 
     public func setRouteEndpoints(
@@ -798,6 +834,81 @@ public final class LocationLabModel {
         }
     }
 
+    public func recordOriginalTrueCoordinate(_ coordinate: Coordinate) {
+        if isInactive(state.session.phase) || state.originalTrueCoordinate == nil {
+            state.originalTrueCoordinate = coordinate
+        }
+    }
+
+    public func driveBackToOriginalLocation() async {
+        guard !state.isStarting, !state.isStopping else { return }
+        guard let origin = state.session.planned?.coordinate ?? state.holdCoordinate else {
+            await stop()
+            return
+        }
+        guard let home = state.originalTrueCoordinate else {
+            state.errorMessage = "Original GPS location is unavailable."
+            return
+        }
+        if origin.distance(to: home) <= 25 {
+            await stop()
+            return
+        }
+
+        sessionEpoch &+= 1
+        let epoch = sessionEpoch
+        nextOperationID &+= 1
+        let operationID = nextOperationID
+        activeDrivingOperationID = operationID
+        refreshCoordinator?.stop()
+        state.isStarting = true
+        state.errorMessage = nil
+        state.clearOutcomeMessage = nil
+
+        do {
+            let request = RouteRequest(origin: origin, destination: home)
+            let plan = try await dependencies.routing.route(request)
+            guard epoch == sessionEpoch, activeDrivingOperationID == operationID else { return }
+            guard plan.policy.simulationAuthorized else { throw ContractError.notAuthorized }
+            let profile = try VehicleProfile()
+            let result = try dependencies.driving.compile(route: plan, profile: profile)
+            guard epoch == sessionEpoch, activeDrivingOperationID == operationID else { return }
+
+            let stopOutcome = await dependencies.session.stopAndClear()
+            guard epoch == sessionEpoch, activeDrivingOperationID == operationID else { return }
+            if stopOutcome == .unknown {
+                await refreshSnapshot()
+                state.isStarting = false
+                activeDrivingOperationID = nil
+                return
+            }
+
+            try await dependencies.session.start(result.timeline, playbackRate: 1.0)
+            guard epoch == sessionEpoch, activeDrivingOperationID == operationID else { return }
+            let snapshot = await dependencies.session.snapshot()
+            guard epoch == sessionEpoch, activeDrivingOperationID == operationID else { return }
+            state.session = snapshot
+            state.activeSessionKind = isInactive(snapshot.phase) ? .none : .driving
+            state.activeTimeline = isInactive(snapshot.phase) ? nil : result.timeline
+            state.activeTimelineRevision = snapshot.timelineRevision
+            state.activePlaybackRate = 1.0
+            state.activeRouteRequest = request
+            state.activeRoutePlan = plan
+            state.gpxApproachRoute = []
+            state.gpxReturnRoute = plan.vertices
+            state.isDrivingBackToOrigin = !isInactive(snapshot.phase)
+        } catch {
+            guard epoch == sessionEpoch, activeDrivingOperationID == operationID else { return }
+            await refreshSnapshot()
+            guard epoch == sessionEpoch, activeDrivingOperationID == operationID else { return }
+            state.errorMessage = AppErrorPresentation.message(for: error)
+        }
+        if epoch == sessionEpoch, activeDrivingOperationID == operationID {
+            state.isStarting = false
+            activeDrivingOperationID = nil
+        }
+    }
+
     public func stop() async {
         guard !state.isStopping else { return }
         guard state.canStopOrRecoverSession else { return }
@@ -822,6 +933,8 @@ public final class LocationLabModel {
         state.session = snapshot
         state.activeSessionKind = .none
         state.activeTimeline = nil
+        state.isDrivingBackToOrigin = false
+        state.gpxReturnRoute = []
         refreshCoordinator?.stop()
         state.activeRouteRequest = nil
         state.activeRoutePlan = nil
@@ -837,6 +950,11 @@ public final class LocationLabModel {
         let snapshot = await dependencies.session.snapshot()
         guard refreshEpoch == snapshotRefreshEpoch, epoch == sessionEpoch else { return }
         state.session = snapshot
+        if state.isDrivingBackToOrigin && snapshot.phase == .holding {
+            state.isDrivingBackToOrigin = false
+            await stop()
+            return
+        }
         if isRealDeviceExecution, (snapshot.phase == .unknown || snapshot.stopOutcome == .unknown) {
             state.recoveryRestoreRequired = true
         }

@@ -217,23 +217,47 @@ public struct RecordedTrackCompiler: RecordedTrackCompiling {
                 guard vertexIndex > 0, vertexIndex + 1 < vertices.count else { return 0 }
                 let dist = geometry.cumulativeMeters[vertexIndex]
                 guard dist >= 30, geometry.totalMeters - dist >= 30 else { return 0 }
-                let turn = turnDegrees(atVertex: vertexIndex, in: vertices)
-                if turn >= 45, dist - lastStopDistance >= 100 {
-                    if rng.nextUnitDouble() < 0.48 {
+                let turn = windowTurnDegrees(atVertex: vertexIndex, in: vertices, geometry: geometry)
+                if turn >= 42, dist - lastStopDistance >= 100 {
+                    if rng.nextUnitDouble() < 0.55 {
                         lastStopDistance = dist
-                        return (5.0 + rng.nextUnitDouble() * 11.0).rounded()
+                        return (5.0 + rng.nextUnitDouble() * 35.0).rounded()
                     }
-                } else if dist - lastStopDistance >= 380 {
-                    if rng.nextUnitDouble() < 0.25 {
+                } else if dist - lastStopDistance >= 260 {
+                    if rng.nextUnitDouble() < 0.30 {
                         lastStopDistance = dist
-                        return (5.0 + rng.nextUnitDouble() * 10.0).rounded()
+                        return (5.0 + rng.nextUnitDouble() * 35.0).rounded()
                     } else {
-                        lastStopDistance = dist - 180
+                        lastStopDistance = dist - 130
                     }
                 }
                 return 0
             }
         )
+    }
+
+    private func windowTurnDegrees(
+        atVertex index: Int,
+        in vertices: [GPXPoint],
+        geometry: PathGeometry,
+        windowMeters: Double = 25
+    ) -> Double {
+        guard index > 0, index + 1 < vertices.count else { return 0 }
+        let currentDist = geometry.cumulativeMeters[index]
+        var back = index - 1
+        while back > 0 && currentDist - geometry.cumulativeMeters[back] < windowMeters {
+            back -= 1
+        }
+        var forward = index + 1
+        while forward + 1 < vertices.count && geometry.cumulativeMeters[forward] - currentDist < windowMeters {
+            forward += 1
+        }
+        guard let incoming = vertices[back].coordinate.bearing(to: vertices[index].coordinate),
+              let outgoing = vertices[index].coordinate.bearing(to: vertices[forward].coordinate) else {
+            return turnDegrees(atVertex: index, in: vertices)
+        }
+        let diff = abs(outgoing - incoming)
+        return max(turnDegrees(atVertex: index, in: vertices), min(diff, 360 - diff))
     }
 
     private func compileGeneratedSpeed(

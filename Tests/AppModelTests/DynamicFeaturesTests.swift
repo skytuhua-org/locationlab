@@ -93,12 +93,33 @@ final class DynamicFeaturesTests: XCTestCase {
         )
 
         let timeline = try XCTUnwrap(model.state.activeTimeline)
-        XCTAssertEqual(timeline.legs.count, 3, "Expected approach + GPX + return legs")
+        XCTAssertEqual(timeline.legs.count, 1, "Expected approach + GPX + return merged into one seamless leg")
         XCTAssertFalse(model.state.gpxApproachRoute.isEmpty)
         XCTAssertFalse(model.state.gpxReturnRoute.isEmpty)
         XCTAssertEqual(model.state.activePlaybackRate, 2.0)
         XCTAssertEqual(timeline.legs.first?.knots.first?.coordinate, startDot)
         XCTAssertEqual(timeline.legs.last?.knots.last?.coordinate, startDot)
+        XCTAssertGreaterThan(timeline.durationSeconds, 30, "Merged timeline should include approach + GPX + return durations")
         await model.stop()
+    }
+
+    func testDriveBackToOriginalLocationRoutesFromCurrentHoldToOrigin() async throws {
+        let model = makeModel()
+        let home = try Coordinate(latitude: 37.7700, longitude: -122.4200)
+        let away = try Coordinate(latitude: 37.7760, longitude: -122.4200)
+        model.recordOriginalTrueCoordinate(home)
+        try model.setHoldCoordinate(latitudeText: "\(away.latitude)", longitudeText: "\(away.longitude)")
+        await model.startHold()
+        XCTAssertEqual(model.state.session.phase, .holding)
+
+        await model.driveBackToOriginalLocation()
+
+        XCTAssertTrue(model.state.isDrivingBackToOrigin)
+        XCTAssertEqual(model.state.activeSessionKind, .driving)
+        XCTAssertEqual(model.state.activeTimeline?.legs.first?.knots.first?.coordinate, away)
+        XCTAssertEqual(model.state.activeTimeline?.legs.last?.knots.last?.coordinate, home)
+        XCTAssertFalse(model.state.gpxReturnRoute.isEmpty)
+        await model.stop()
+        XCTAssertFalse(model.state.isDrivingBackToOrigin)
     }
 }

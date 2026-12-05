@@ -400,6 +400,25 @@ enum SpeedPlanner {
         return min(diff, 360 - diff)
     }
 
+    private static func windowTurnAngleDegrees(nodes: [MotionNode], index: Int, windowMeters: Double = 25) -> Double {
+        guard index > 0, index + 1 < nodes.count else { return 0 }
+        let currentDistance = nodes[index].distance
+        var back = index - 1
+        while back > 0 && currentDistance - nodes[back].distance < windowMeters {
+            back -= 1
+        }
+        var forward = index + 1
+        while forward + 1 < nodes.count && nodes[forward].distance - currentDistance < windowMeters {
+            forward += 1
+        }
+        guard let incoming = nodes[back].coordinate.bearing(to: nodes[index].coordinate),
+              let outgoing = nodes[index].coordinate.bearing(to: nodes[forward].coordinate) else {
+            return turnAngleDegrees(nodes: nodes, index: index)
+        }
+        let diff = abs(outgoing - incoming)
+        return max(turnAngleDegrees(nodes: nodes, index: index), min(diff, 360 - diff))
+    }
+
     private static func applyDynamicTraffic(
         to grid: inout MotionGrid,
         geometry: PathGeometry,
@@ -417,8 +436,8 @@ enum SpeedPlanner {
             guard distance >= 40, totalMeters - distance >= 40 else { continue }
             guard grid.nodes[index].dwellDurations.isEmpty else { continue }
 
-            let turn = turnAngleDegrees(nodes: grid.nodes, index: index)
-            if grid.nodes[index].isOriginalVertex, turn >= 45, distance - lastEventDistance >= 100 {
+            let turn = windowTurnAngleDegrees(nodes: grid.nodes, index: index)
+            if turn >= 42, distance - lastEventDistance >= 100 {
                 if options.redLightStopProbability > 0, rng.nextUnitDouble() < options.redLightStopProbability {
                     let dwell = options.redLightMinSeconds + rng.nextUnitDouble() * (options.redLightMaxSeconds - options.redLightMinSeconds)
                     grid.nodes[index].dwellDurations.append(dwell.rounded())
@@ -427,16 +446,16 @@ enum SpeedPlanner {
                     junctionMultipliers[index] = turn >= 70 ? 0.45 : 0.60
                     lastEventDistance = distance
                 }
-            } else if options.junctionSlowdownEnabled, grid.nodes[index].isOriginalVertex, turn >= 25, distance - lastEventDistance >= 60 {
+            } else if options.junctionSlowdownEnabled, turn >= 25, distance - lastEventDistance >= 60 {
                 junctionMultipliers[index] = 0.72
-            } else if options.redLightStopProbability > 0, distance - lastEventDistance >= 380 {
+            } else if options.redLightStopProbability > 0, distance - lastEventDistance >= 260 {
                 // Occasional mid-corridor traffic light on long city straightaways.
-                if rng.nextUnitDouble() < options.redLightStopProbability * 0.45 {
+                if rng.nextUnitDouble() < options.redLightStopProbability * 0.55 {
                     let dwell = options.redLightMinSeconds + rng.nextUnitDouble() * (options.redLightMaxSeconds - options.redLightMinSeconds)
                     grid.nodes[index].dwellDurations.append(dwell.rounded())
                     lastEventDistance = distance
                 } else {
-                    lastEventDistance = distance - 180
+                    lastEventDistance = distance - 130
                 }
             }
         }

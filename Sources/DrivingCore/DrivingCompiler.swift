@@ -15,9 +15,9 @@ public struct DynamicTrafficOptions: Equatable, Sendable {
 
     public init(
         junctionSlowdownEnabled: Bool = true,
-        redLightStopProbability: Double = 0.45,
-        redLightMinSeconds: Double = 6,
-        redLightMaxSeconds: Double = 18,
+        redLightStopProbability: Double = 0.55,
+        redLightMinSeconds: Double = 5,
+        redLightMaxSeconds: Double = 40,
         straightBoostFactor: Double = 1.15,
         cornerRoundingMeters: Double = 12.0,
         gpsDriftMeters: Double = 2.2,

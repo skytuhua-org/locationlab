@@ -7,7 +7,7 @@ struct GPXImportView: View {
     let model: LocationLabModel
 
     enum ReturnDestinationChoice: String, CaseIterable, Identifiable {
-        case startDot = "Start Dot"
+        case startDot = "True GPS"
         case gpxStart = "GPX Start"
         var id: String { rawValue }
     }
@@ -31,6 +31,7 @@ struct GPXImportView: View {
     @State private var driveBack = false
     @State private var returnDestination: ReturnDestinationChoice = .gpxStart
     @State private var resolvedBlueDot: Coordinate?
+    @State private var blueDotTask: Task<Coordinate?, Never>?
 
     private var gpxStartCoordinate: Coordinate? {
         model.state.compiledGPXTimeline?.legs.first?.knots.first?.coordinate
@@ -170,12 +171,13 @@ struct GPXImportView: View {
         .onChange(of: driveToStart) { _, enabled in
             if enabled {
                 returnDestination = .startDot
-                resolveCurrentBlueDot()
+                fileMessage = nil
+                _ = startBlueDotLookupIfNeeded(forceRefresh: true)
             }
         }
         .onChange(of: driveBack) { _, enabled in
-            if enabled && resolvedBlueDot == nil {
-                resolveCurrentBlueDot()
+            if enabled && returnDestination == .startDot {
+                _ = startBlueDotLookupIfNeeded(forceRefresh: false)
             }
         }
     }
@@ -377,9 +379,12 @@ struct GPXImportView: View {
                     identifier: "gpx-drive-back"
                 )
 
-                if driveBack && (driveToStart || blueDotDiffersFromGPXStart) {
+                if driveBack {
                     Button {
                         returnDestination = returnDestination == .startDot ? .gpxStart : .startDot
+                        if returnDestination == .startDot {
+                            _ = startBlueDotLookupIfNeeded(forceRefresh: false)
+                        }
                     } label: {
                         Text(returnDestination.rawValue)
                             .font(.caption2.weight(.semibold))
@@ -440,35 +445,58 @@ struct GPXImportView: View {
         .accessibilityIdentifier(identifier)
     }
 
-    private func resolveCurrentBlueDot() {
-        Task {
-            if let current = try? await currentLocationService.coordinate(
-                allowSimulated: model.state.session.phase.allowsSimulatedCurrentLocation
-            ) {
-                resolvedBlueDot = current
-            } else if let planned = model.state.session.planned?.coordinate ?? model.state.holdCoordinate {
-                resolvedBlueDot = planned
-            }
+    @discardableResult
+    private func startBlueDotLookupIfNeeded(forceRefresh: Bool) -> Task<Coordinate?, Never> {
+        if let existing = blueDotTask {
+            return existing
         }
+        if !forceRefresh, let cached = resolvedBlueDot {
+            return Task { cached }
+        }
+        let allowSimulated = model.state.session.phase.allowsSimulatedCurrentLocation
+        let fallback = model.state.session.planned?.coordinate ?? model.state.holdCoordinate
+        let task = Task<Coordinate?, Never> {
+            let resolved: Coordinate?
+            if let current = try? await currentLocationService.coordinate(allowSimulated: allowSimulated) {
+                resolved = current
+                if !allowSimulated {
+                    model.recordOriginalTrueCoordinate(current)
+                }
+            } else {
+                resolved = fallback
+            }
+            if let resolved {
+                resolvedBlueDot = resolved
+            }
+            blueDotTask = nil
+            return resolved
+        }
+        blueDotTask = task
+        return task
     }
 
     private func startGPXReplay() {
         Task {
+            fileMessage = nil
+            let needsBlueDot = driveToStart || (driveBack && returnDestination == .startDot)
             var blueDot = resolvedBlueDot
-            if (driveToStart || (driveBack && returnDestination == .startDot)) && blueDot == nil {
-                blueDot = (try? await currentLocationService.coordinate(
-                    allowSimulated: model.state.session.phase.allowsSimulatedCurrentLocation
-                ))
-                    ?? model.state.session.planned?.coordinate
-                    ?? model.state.holdCoordinate
-                resolvedBlueDot = blueDot
+            if needsBlueDot && blueDot == nil {
+                blueDot = await startBlueDotLookupIfNeeded(forceRefresh: false).value
+            }
+            if driveToStart && blueDot == nil {
+                fileMessage = "Could not get your current GPS location for To Start."
+                return
+            }
+            if driveBack && returnDestination == .startDot && blueDot == nil {
+                fileMessage = "Could not get your current GPS location for Return."
+                return
             }
 
             let origin: Coordinate? = driveToStart ? blueDot : nil
             let target: LocationLabModel.GPXReturnTarget
             if !driveBack {
                 target = .none
-            } else if returnDestination == .startDot, let blueDot, blueDotDiffersFromGPXStart || driveToStart {
+            } else if returnDestination == .startDot, let blueDot {
                 target = .coordinate(blueDot)
             } else {
                 target = .gpxStart

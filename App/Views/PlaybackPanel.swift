@@ -32,7 +32,7 @@ struct PlaybackPanel: View {
         case .idle: return "Idle"
         case .preparing: return "Preparing"
         case .holding: return state.activeSessionKind == .driving ? "Arrived" : "Holding"
-        case .running: return "Running"
+        case .running: return state.isDrivingBackToOrigin ? "Driving back" : "Running"
         case .paused: return "Paused"
         case .awaitingBoundaryConfirmation: return "Segment boundary"
         case .reconnecting: return "Reconnecting"
@@ -54,6 +54,17 @@ struct PlaybackPanel: View {
 
     private var showsProgress: Bool {
         phase == .running || phase == .paused || phase == .awaitingBoundaryConfirmation
+    }
+
+    private var canDriveBackToOrigin: Bool {
+        guard !model.state.isDrivingBackToOrigin,
+              model.state.originalTrueCoordinate != nil else { return false }
+        switch phase {
+        case .holding, .running, .paused, .awaitingBoundaryConfirmation:
+            return true
+        default:
+            return false
+        }
     }
 
     private var showsStop: Bool {
@@ -111,6 +122,18 @@ struct PlaybackPanel: View {
                         }
 
                         if showsStop {
+                            if canDriveBackToOrigin {
+                                LabSecondaryActionButton(
+                                    title: "Drive Back",
+                                    systemImage: "arrow.uturn.backward",
+                                    tint: .orange,
+                                    isDisabled: model.state.isStarting || model.state.isStopping,
+                                    identifier: "drive-back-origin"
+                                ) {
+                                    Task { await model.driveBackToOriginalLocation() }
+                                }
+                            }
+
                             LabPrimaryActionButton(
                                 title: isPreviewExecution ? "Stop" : "Restore Location",
                                 systemImage: "stop.fill",

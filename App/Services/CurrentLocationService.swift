@@ -34,6 +34,12 @@ final class CurrentLocationService: NSObject, CLLocationManagerDelegate {
         return created
     }
 
+    func coordinateIfAuthorized(allowSimulated: Bool = false) async -> Coordinate? {
+        let status = CLLocationManager().authorizationStatus
+        guard status == .authorizedWhenInUse || status == .authorizedAlways else { return nil }
+        return try? await coordinate(allowSimulated: allowSimulated)
+    }
+
     func coordinate(allowSimulated: Bool = true) async throws -> Coordinate {
         guard continuation == nil else { throw CurrentLocationError.unavailable }
         allowSimulatedLocations = allowSimulated
