@@ -74,16 +74,25 @@ public final class HostRelayServer: @unchecked Sendable {
             try await connection.startAndWait()
             var buffer = Data()
             while !Task.isCancelled {
-                buffer.append(try await connection.receiveChunk())
+                let chunk = try await connection.receiveChunk()
+                let newlineOffset = chunk.firstIndex(of: 0x0a)
+                if let newlineOffset {
+                    guard newlineOffset == chunk.index(before: chunk.endIndex) else {
+                        throw ContractError.invalidResponse
+                    }
+                }
+                buffer.append(chunk)
                 guard buffer.count <= HostRelayWire.maximumFrameBytes else {
                     throw ContractError.invalidResponse
                 }
-                while let newline = buffer.firstIndex(of: 0x0a) {
-                    let line = Data(buffer[..<newline])
-                    buffer.removeSubrange(...newline)
-                    guard !line.isEmpty else { continue }
-                    let response = await responseData(for: line)
-                    try await connection.sendData(response)
+                if newlineOffset != nil {
+                    buffer.removeLast()
+                    let line = buffer
+                    buffer.removeAll()
+                    if !line.isEmpty {
+                        let response = await responseData(for: line)
+                        try await connection.sendData(response)
+                    }
                 }
             }
         } catch {

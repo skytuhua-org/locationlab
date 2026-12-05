@@ -164,13 +164,15 @@ public actor HostRelayClient: SessionControlling {
     private func receiveLine(_ connection: NWConnection, timeoutSeconds: TimeInterval) async throws -> Data {
         var buffer = Data()
         while true {
-            if let newline = buffer.firstIndex(of: 0x0a) {
-                let line = Data(buffer[..<newline])
-                guard newline == buffer.index(before: buffer.endIndex) else { throw ContractError.invalidResponse }
-                return line
+            let chunk = try await connection.receiveChunk(timeoutSeconds: timeoutSeconds)
+            if let newline = chunk.firstIndex(of: 0x0a) {
+                guard newline == chunk.index(before: chunk.endIndex) else { throw ContractError.invalidResponse }
+                buffer.append(chunk)
+                buffer.removeLast()
+                return buffer
             }
-            guard buffer.count < HostRelayWire.maximumFrameBytes else { throw ContractError.invalidResponse }
-            buffer.append(try await connection.receiveChunk(timeoutSeconds: timeoutSeconds))
+            buffer.append(chunk)
+            guard buffer.count <= HostRelayWire.maximumFrameBytes else { throw ContractError.invalidResponse }
         }
     }
 
