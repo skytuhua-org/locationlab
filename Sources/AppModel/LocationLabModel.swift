@@ -26,6 +26,8 @@ public final class LocationLabModel {
     @ObservationIgnored public let refreshCoordinator: RouteRefreshCoordinator?
     @ObservationIgnored private let recoveryStore: (any RecoveryMarkerPersisting)?
     @ObservationIgnored private let freshnessClock: (any MonotonicClock)?
+    @ObservationIgnored private var connectedHostRelayHost: String?
+    @ObservationIgnored private var connectedHostRelayPort: UInt16?
 
     public init(
         dependencies: AppDependencies,
@@ -69,6 +71,78 @@ public final class LocationLabModel {
             recoveryMarker: initialRecoveryMarker,
             recoveryRestoreRequired: initialRecoveryRestoreRequired
         )
+    }
+
+
+    /// Connects the composed session controller to an operator-owned Mac host relay.
+    /// Returns true only after the host answered a snapshot request with the supplied token.
+    @discardableResult
+    public func connectHostRelay(host: String, portText: String, token: String) async -> Bool {
+        guard let switchable = dependencies.session as? SwitchableSessionController else {
+            state.errorMessage = "This build does not include host-relay control."
+            return false
+        }
+        let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedHost.isEmpty,
+              let portNumber = UInt16(portText.trimmingCharacters(in: .whitespacesAndNewlines)),
+              portNumber != 0,
+              token.count >= 16,
+              !token.contains("\n"), !token.contains("\r") else {
+            state.errorMessage = "Enter the host address, port, and token shown by locationlab-host serve."
+            return false
+        }
+        let reconnectingSameEndpoint = connectedHostRelayHost == trimmedHost && connectedHostRelayPort == portNumber
+        guard reconnectingSameEndpoint || (state.activeSessionKind == .none && !state.isStarting && !state.isStopping),
+              !state.isConfiguringHostRelay else {
+            state.errorMessage = "Stop the active session before changing the host relay."
+            return false
+        }
+
+        state.isConfiguringHostRelay = true
+        state.errorMessage = nil
+        state.noticeMessage = nil
+        do {
+            let snapshot = try await switchable.connectRelay(host: trimmedHost, port: portNumber, token: token)
+            state.hostRelayConnected = true
+            connectedHostRelayHost = trimmedHost
+            connectedHostRelayPort = portNumber
+            state.session = snapshot
+            state.noticeMessage = "Connected to the Mac host relay. Physical-device behavior remains host-controlled and is not independently verified by this app."
+        } catch {
+            state.hostRelayConnected = false
+            state.errorMessage = "Could not connect to the Mac host relay. Check the address, port, token, network, and running host process."
+        }
+        state.isConfiguringHostRelay = false
+        return state.hostRelayConnected
+    }
+
+    /// Stops and clears the relay-controlled session before falling back to the local preview.
+    @discardableResult
+    public func disconnectHostRelay() async -> Bool {
+        guard let switchable = dependencies.session as? SwitchableSessionController else { return false }
+        guard state.hostRelayConnected else { return true }
+        guard !state.isStarting, !state.isStopping else {
+            state.errorMessage = "Wait for the active operation before disconnecting the host relay."
+            return false
+        }
+        state.isConfiguringHostRelay = true
+        let outcome = await dependencies.session.stopAndClear()
+        let snapshot = await dependencies.session.snapshot()
+        let uncertainActiveEffect = outcome == .unknown && snapshot.phase != .idle && snapshot.phase != .stopped
+        guard !uncertainActiveEffect else {
+            state.isConfiguringHostRelay = false
+            state.errorMessage = "The host did not confirm clearing the active location; keeping the relay connected."
+            return false
+        }
+        await switchable.usePreview()
+        state.hostRelayConnected = false
+        connectedHostRelayHost = nil
+        connectedHostRelayPort = nil
+        state.isConfiguringHostRelay = false
+        state.errorMessage = nil
+        state.noticeMessage = "Host relay disconnected. Preview mode is active."
+        await refreshSnapshot()
+        return true
     }
 
     public func selectMode(_ mode: AppMode) {

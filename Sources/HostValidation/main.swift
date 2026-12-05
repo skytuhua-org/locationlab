@@ -3,6 +3,7 @@ import LocationContracts
 import ReplayCore
 import DrivingCore
 import DeviceRuntime
+import HostRelay
 
 private enum HostValidationError: Error, CustomStringConvertible {
     case usage
@@ -20,6 +21,8 @@ private enum HostValidationError: Error, CustomStringConvertible {
               locationlab-host gpx rp <helper> <device-ip> <pairing-file> <gpx-file> <maximum-mps> <playback-rate>
               locationlab-host drive usb <helper> <origin-latitude> <origin-longitude> <destination-latitude> <destination-longitude>
               locationlab-host drive rp <helper> <device-ip> <pairing-file> <origin-latitude> <origin-longitude> <destination-latitude> <destination-longitude>
+              locationlab-host serve usb <helper> [token]
+              locationlab-host serve rp <helper> <device-ip> <pairing-file> [token]
             """
         case .invalidInput(let detail), .validationFailed(let detail):
             return detail
@@ -66,6 +69,8 @@ private struct LocationLabHostValidation {
             try await runGPX(arguments)
         case "drive":
             try await runDrive(arguments)
+        case "serve":
+            try await runServe(arguments)
         default:
             throw HostValidationError.usage
         }
@@ -239,6 +244,64 @@ private struct LocationLabHostValidation {
         guard sawAcknowledgedWrite, completedMovement, outcome == .serviceAcknowledged else {
             throw HostValidationError.validationFailed("drive validation did not complete movement with acknowledged set and clear")
         }
+    }
+
+
+    private static func runServe(_ arguments: [String]) async throws {
+        let spec: ConnectionSpec
+        let token: String
+        if arguments.count == 3 || arguments.count == 4, arguments[1] == "usb" {
+            spec = .usb(helper: arguments[2])
+            token = arguments.count == 4 ? arguments[3] : generatedToken()
+        } else if arguments.count == 5 || arguments.count == 6, arguments[1] == "rp" {
+            spec = .remotePairing(helper: arguments[2], deviceIP: arguments[3], pairingFile: arguments[4])
+            token = arguments.count == 6 ? arguments[5] : generatedToken()
+        } else {
+            throw HostValidationError.usage
+        }
+        guard token.count >= 16, token.count <= 256, !token.contains("\n"), !token.contains("\r") else {
+            throw HostValidationError.invalidInput("relay token must be 16...256 characters without newlines")
+        }
+
+        let harness = try makeHarness(spec)
+        let server = HostRelayServer(session: harness.session, token: token, port: 0, allowLAN: true)
+        let port = try await server.start()
+        let addresses = localIPv4Addresses().joined(separator: ",")
+        print("host-relay port=\(port) addresses=\(addresses) token=\(token)")
+        print("keep this process running while controlling the device from the iOS app")
+        fflush(stdout)
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 3_600_000_000_000)
+        }
+        await server.cancel()
+        await harness.finishWithoutThrowing()
+    }
+
+    private static func generatedToken() -> String {
+        let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+        var generator = SystemRandomNumberGenerator()
+        func group() -> String {
+            String((0..<4).map { _ in alphabet[Int.random(in: 0..<alphabet.count, using: &generator)] })
+        }
+        return [group(), group(), group(), group()].joined(separator: "-")
+    }
+
+    private static func localIPv4Addresses() -> [String] {
+        var interfaces: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&interfaces) == 0, let first = interfaces else { return [] }
+        defer { freeifaddrs(interfaces) }
+        var results: [String] = []
+        for interface in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            guard interface.pointee.ifa_addr.pointee.sa_family == UInt8(AF_INET),
+                  (interface.pointee.ifa_flags & UInt32(IFF_LOOPBACK)) == 0,
+                  let address = interface.pointee.ifa_addr else { continue }
+            var hostBuffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            let length = socklen_t(address.pointee.sa_len)
+            guard getnameinfo(address, length, &hostBuffer, socklen_t(hostBuffer.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            let bytes = hostBuffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+            results.append(String(decoding: bytes, as: UTF8.self))
+        }
+        return Array(Set(results)).sorted()
     }
 
     private static func makeHarness(_ spec: ConnectionSpec) throws -> Harness {

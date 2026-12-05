@@ -76,6 +76,8 @@ public struct AppState: Equatable, Sendable {
     public internal(set) var recoveryMarker: RecoveryMarkerState
     public internal(set) var recoveryRestoreRequired: Bool
     public internal(set) var trafficAcceptedMonotonicNanoseconds: UInt64?
+    public internal(set) var hostRelayConnected: Bool
+    public internal(set) var isConfiguringHostRelay: Bool
 
     public init(
         mode: AppMode = .hold,
@@ -116,7 +118,9 @@ public struct AppState: Equatable, Sendable {
         trafficRefreshOptIn: Bool = false,
         recoveryMarker: RecoveryMarkerState = .absent,
         recoveryRestoreRequired: Bool = false,
-        trafficAcceptedMonotonicNanoseconds: UInt64? = nil
+        trafficAcceptedMonotonicNanoseconds: UInt64? = nil,
+        hostRelayConnected: Bool = false,
+        isConfiguringHostRelay: Bool = false
     ) {
         self.mode = mode
         self.executionMode = executionMode
@@ -157,6 +161,8 @@ public struct AppState: Equatable, Sendable {
         self.recoveryMarker = recoveryMarker
         self.recoveryRestoreRequired = recoveryRestoreRequired
         self.trafficAcceptedMonotonicNanoseconds = trafficAcceptedMonotonicNanoseconds
+        self.hostRelayConnected = hostRelayConnected
+        self.isConfiguringHostRelay = isConfiguringHostRelay
     }
 
     public var claimsRealDevice: Bool {

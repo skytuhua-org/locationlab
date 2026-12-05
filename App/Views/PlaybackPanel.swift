@@ -38,7 +38,8 @@ struct PlaybackPanel: View {
     }
 
     private var isPreviewExecution: Bool {
-        model.state.session.isPreviewOnly || model.state.executionMode == .preview
+        guard !model.state.hostRelayConnected else { return false }
+        return model.state.session.isPreviewOnly || model.state.executionMode == .preview
     }
 
     var body: some View {

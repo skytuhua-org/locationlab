@@ -23,7 +23,7 @@ Native Swift iPhone location-simulation research and development for authorized 
 - **Hold:** select a coordinate and run a preview session.
 - **GPX:** local file import, strict recorded timing or explicitly selected geometry-dependent dynamic generated speed with synthetic red-light-style stops, segment-boundary confirmation, pause/resume and clear.
 - **Drive:** street-following Apple Maps route geometry where available plus constrained motion/timeline generation; traffic remains modeled/not live. Refresh orchestration and suffix validation exist but live-traffic activation is blocked.
-- **Device:** bounded transport contracts, a persistent host-controlled helper and independent observer are implemented. No physical-device combination is validated; cable/pairing/Developer Mode/signing prerequisites remain external blockers.
+- **Device:** bounded transport contracts, a persistent host-controlled helper, token-authenticated iPhone-to-Mac relay client/server path and independent observer are implemented. No physical-device combination is validated; cable/pairing/Developer Mode/signing prerequisites remain external blockers.
 
 Main-branch CI runs the Swift package tests, unsigned Debug/Release simulator builds, reusable test-product build, hosted platform tests and sharded simulator UI tests. Exact release-candidate evidence must be recorded for the immutable candidate SHA rather than inferred from this overview. Green CI is not a physical-device or release certification.
 
