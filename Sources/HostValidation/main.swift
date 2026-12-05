@@ -270,11 +270,33 @@ private struct LocationLabHostValidation {
         print("host-relay port=\(port) addresses=\(addresses) token=\(token)")
         print("keep this process running while controlling the device from the iOS app")
         fflush(stdout)
+        let shutdownSources = installShutdownHandlers(server: server, harness: harness)
+        _ = shutdownSources
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 3_600_000_000_000)
         }
         await server.cancel()
         await harness.finishWithoutThrowing()
+    }
+
+    private static func installShutdownHandlers(server: HostRelayServer, harness: Harness) -> [DispatchSourceSignal] {
+        var sources: [DispatchSourceSignal] = []
+        for signalNumber in [SIGINT, SIGTERM] {
+            signal(signalNumber, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .global(qos: .userInitiated))
+            source.setEventHandler {
+                print("shutdown requested; clearing host-controlled session")
+                fflush(stdout)
+                Task {
+                    await server.cancel()
+                    await harness.finishWithoutThrowing()
+                    Foundation.exit(0)
+                }
+            }
+            source.resume()
+            sources.append(source)
+        }
+        return sources
     }
 
     private static func generatedToken() -> String {
