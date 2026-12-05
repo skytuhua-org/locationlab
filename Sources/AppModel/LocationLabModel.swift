@@ -341,7 +341,7 @@ public final class LocationLabModel {
 
     public func compileGPX(mode: GPXTimingMode, gapPolicy: GapPolicy) async {
         if case .dynamicSpeed(let speed) = mode, !Self.isValidGPXSpeed(speed) {
-            state.errorMessage = "Enter a finite maximum generated speed greater than zero and at most 100 meters per second."
+            state.errorMessage = "Enter a finite maximum generated speed greater than zero and at most 360 km/h."
             return
         }
         guard let document = state.gpxDocument,

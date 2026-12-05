@@ -210,61 +210,31 @@ struct LabSpeedControl: View {
     let identifierPrefix: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text(LabDurationFormat.multiplier(rate))
-                    .font(.caption.weight(.bold).monospacedDigit())
-                    .foregroundStyle(tint)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(tint.opacity(0.14), in: Capsule())
-                    .accessibilityIdentifier("\(identifierPrefix)-speed-value")
+        HStack(spacing: 6) {
+            Text(LabDurationFormat.multiplier(rate))
+                .font(.caption.weight(.bold).monospacedDigit())
+                .foregroundStyle(tint)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(tint.opacity(0.14), in: Capsule())
+                .accessibilityIdentifier("\(identifierPrefix)-speed-value")
 
-                Slider(value: $rate, in: 0.25...4.0, step: 0.25)
-                    .tint(tint)
-                    .accessibilityIdentifier("\(identifierPrefix)-speed-slider")
+            Slider(value: $rate, in: 0.25...4.0, step: 0.25)
+                .tint(tint)
+                .accessibilityIdentifier("\(identifierPrefix)-speed-slider")
 
-                if let baseDurationSeconds, baseDurationSeconds.isFinite, baseDurationSeconds > 0 {
-                    let scaled = baseDurationSeconds / max(0.25, rate)
-                    Text("ETA \(LabDurationFormat.shortDuration(scaled)) · \(LabDurationFormat.etaClock(scaled))")
-                        .font(.caption2.weight(.medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .accessibilityIdentifier("\(identifierPrefix)-eta")
-                }
-            }
-
-            HStack(spacing: 5) {
-                presetButton(0.5)
-                presetButton(1.0)
-                presetButton(2.0)
-                presetButton(4.0)
+            if let baseDurationSeconds, baseDurationSeconds.isFinite, baseDurationSeconds > 0 {
+                let scaled = baseDurationSeconds / max(0.25, rate)
+                Text("ETA \(LabDurationFormat.shortDuration(scaled)) · \(LabDurationFormat.etaClock(scaled))")
+                    .font(.caption2.weight(.medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .accessibilityIdentifier("\(identifierPrefix)-eta")
             }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(Color(.tertiarySystemFill).opacity(0.55), in: RoundedRectangle(cornerRadius: LabDesign.controlCornerRadius, style: .continuous))
-    }
-
-    private func presetButton(_ preset: Double) -> some View {
-        let isSelected = abs(rate - preset) < 0.01
-        return Button {
-            withAnimation(LabDesign.snappySpring) {
-                rate = preset
-            }
-        } label: {
-            Text(LabDurationFormat.multiplier(preset))
-                .font(.caption2.weight(.semibold).monospacedDigit())
-                .foregroundStyle(isSelected ? .white : .primary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 4)
-                .background(
-                    isSelected ? tint : Color(.tertiarySystemFill),
-                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                )
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("\(identifierPrefix)-rate-\(LabDurationFormat.multiplier(preset))")
     }
 }

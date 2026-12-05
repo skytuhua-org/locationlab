@@ -13,7 +13,7 @@ struct GPXImportView: View {
     }
 
     @State private var importerPresented = false
-    @State private var maximumSpeedText = "16"
+    @State private var maximumSpeedText = "58"
     @State private var playbackRate: Double = 1.0
     @State private var reader = LocalGPXReader()
     @State private var library = GPXLibraryStore()
@@ -100,7 +100,9 @@ struct GPXImportView: View {
             }
 
             if let document = model.state.gpxDocument {
-                trackCompactRow(document: document)
+                if document.tracks.count > 1 {
+                    trackCompactRow(document: document)
+                }
                 timingCompactRow
 
                 if let timeline = model.state.compiledGPXTimeline {
@@ -182,7 +184,7 @@ struct GPXImportView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
-            .foregroundStyle(isDisabled ? .secondary : (filled ? .white : tint))
+            .foregroundStyle(isDisabled ? Color.secondary : (filled ? Color.white : Color.primary))
             .frame(maxWidth: .infinity)
             .frame(height: 36)
             .padding(.horizontal, 8)
@@ -222,7 +224,6 @@ struct GPXImportView: View {
     private func trackCompactRow(document: GPXDocument) -> some View {
         let selectedIndex = model.state.selectedGPXTrackIndex ?? 0
         let track = document.tracks.indices.contains(selectedIndex) ? document.tracks[selectedIndex] : nil
-        let pointCount = track?.segments.reduce(0) { $0 + $1.points.count } ?? 0
         let model = model
         let trackOptions = document.tracks.enumerated().map { index, track in
             GPXTrackOption(
@@ -242,45 +243,27 @@ struct GPXImportView: View {
         }
 
         return HStack(spacing: 6) {
-            if document.tracks.count > 1 {
-                Menu {
-                    ForEach(trackOptions) { @Sendable option in
-                        GPXTrackMenuButton(option: option)
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
-                        Text(track?.name ?? "Track \(selectedIndex + 1)")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
+            Menu {
+                ForEach(trackOptions) { @Sendable option in
+                    GPXTrackMenuButton(option: option)
                 }
-                .accessibilityIdentifier("track-picker")
-            } else {
+            } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: "checkmark.circle.fill")
+                    Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
                         .font(.caption2)
                         .foregroundStyle(.orange)
-                    Text(track?.name ?? "Track 1")
+                    Text(track?.name ?? "Track \(selectedIndex + 1)")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
-                .accessibilityIdentifier("track-picker")
             }
+            .accessibilityIdentifier("track-picker")
 
             Spacer(minLength: 4)
-
-            Text("\(pointCount) pts")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .fixedSize()
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -292,7 +275,7 @@ struct GPXImportView: View {
             compactActionChip(
                 title: "Recorded",
                 systemImage: "clock",
-                tint: .primary,
+                tint: .orange,
                 filled: isRecordedTimingActive,
                 isSelected: isRecordedTimingActive,
                 isDisabled: model.state.selectedGPXTrackIndex == nil || model.state.isCompilingGPX,
@@ -304,27 +287,27 @@ struct GPXImportView: View {
             compactActionChip(
                 title: "Dynamic",
                 systemImage: "gauge.with.dots.needle.67percent",
-                tint: .primary,
+                tint: .orange,
                 filled: isDynamicTimingActive,
                 isSelected: isDynamicTimingActive,
                 isDisabled: model.state.selectedGPXTrackIndex == nil || model.state.isCompilingGPX || Double(maximumSpeedText) == nil,
                 identifier: "compile-generated-gpx"
             ) {
-                guard let speed = Double(maximumSpeedText) else { return }
-                let mode = GPXTimingMode.dynamicSpeed(maximumMetersPerSecond: speed)
+                guard let speedKmh = Double(maximumSpeedText) else { return }
+                let mode = GPXTimingMode.dynamicSpeed(maximumMetersPerSecond: speedKmh / 3.6)
                 Task { await model.compileGPX(mode: mode, gapPolicy: .pauseAtBoundary) }
             }
 
             HStack(spacing: 3) {
-                TextField("16", text: $maximumSpeedText)
+                TextField("58", text: $maximumSpeedText)
                     .keyboardType(.numbersAndPunctuation)
                     .font(.caption.monospacedDigit())
                     .multilineTextAlignment(.trailing)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .frame(width: 34)
+                    .frame(width: 42)
                     .accessibilityIdentifier("generated-speed-input")
-                Text("m/s")
+                Text("km/h")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }

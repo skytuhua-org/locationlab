@@ -99,6 +99,8 @@ final class LocationLabUITests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(speed.waitForExistence(timeout: 5))
         XCTAssertFalse(speed.label.contains("unavailable"))
+        XCTAssertTrue(speed.label.hasSuffix(" km/h"))
+        attachScreenshot(app, named: "playback-kmh")
     }
 
     func testBoundaryConfirmation() {
@@ -184,7 +186,8 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertTrue(sample.waitForExistence(timeout: 5))
         sample.tap()
         XCTAssertTrue(app.otherElements["gpx-review-map"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["4 pts"].exists)
+        XCTAssertTrue(app.buttons["start-replay"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["4 pts"].exists)
     }
 
     func testTrafficStaleLabel() {
@@ -259,6 +262,10 @@ final class LocationLabUITests: XCTestCase {
         let start = app.buttons["start-replay"]
         XCTAssertTrue(start.waitForExistence(timeout: 10))
         XCTAssertTrue(start.isEnabled)
+        let maximumSpeed = app.textFields["generated-speed-input"]
+        XCTAssertTrue(maximumSpeed.exists)
+        XCTAssertEqual(maximumSpeed.value as? String, "58")
+        XCTAssertTrue(app.staticTexts["km/h"].exists)
         let recorded = app.buttons["compile-recorded-gpx"]
         XCTAssertTrue(recorded.isSelected)
         XCTAssertFalse(app.buttons["compile-generated-gpx"].isSelected)
@@ -279,6 +286,7 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertTrue(app.buttons["compile-generated-gpx"].isSelected)
         XCTAssertFalse(recorded.isSelected)
         XCTAssertTrue(start.isEnabled)
+        attachScreenshot(app, named: "gpx-dynamic-kmh-selected")
     }
 
     func testSpeedSliderETAAndGPXLibraryAndRoutingToggles() {
@@ -289,11 +297,13 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertTrue(calculate.waitForExistence(timeout: 5))
         calculate.tap()
 
-        XCTAssertTrue(app.sliders["drive-speed-slider"].waitForExistence(timeout: 5))
+        let driveSlider = app.sliders["drive-speed-slider"]
+        XCTAssertTrue(driveSlider.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["drive-eta"].exists)
-        app.buttons["drive-rate-2x"].tap()
-        XCTAssertEqual(app.staticTexts["drive-speed-value"].label, "2x")
-        assertWithinScreenBounds(app.sliders["drive-speed-slider"], in: app)
+        XCTAssertFalse(app.buttons["drive-rate-2x"].exists)
+        driveSlider.adjust(toNormalizedSliderPosition: 0.6)
+        XCTAssertNotEqual(app.staticTexts["drive-speed-value"].label, "1x")
+        assertWithinScreenBounds(driveSlider, in: app)
 
         app.buttons["mode-gpx"].tap()
         app.buttons["load-synthetic-gpx"].tap()
@@ -305,6 +315,7 @@ final class LocationLabUITests: XCTestCase {
 
         XCTAssertTrue(app.sliders["gpx-speed-slider"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["gpx-eta"].exists)
+        XCTAssertFalse(app.buttons["gpx-rate-2x"].exists)
         XCTAssertTrue(app.buttons["gpx-drive-to-start"].exists)
         XCTAssertTrue(app.buttons["gpx-drive-back"].exists)
         assertWithinScreenBounds(app.buttons["start-replay"], in: app)

@@ -147,8 +147,8 @@ struct PlaybackPanel: View {
             }
             Text("·")
             if let speed = playbackSpeedMPS {
-                Text(String(format: "%.1f m/s", speed))
-                    .accessibilityLabel(String(format: "Modeled speed: %.1f m/s", speed))
+                Text(String(format: "%.0f km/h", speed * 3.6))
+                    .accessibilityLabel(String(format: "Modeled speed: %.0f km/h", speed * 3.6))
             } else {
                 Text("—")
                     .accessibilityLabel("Modeled speed: unavailable")
