@@ -1,13 +1,13 @@
 # iOS launch readiness
 
-Status updated December 3, 2026. This document is the source of truth for the next development phase. It supersedes launch-status statements in the archived scaffold and initial agent plans.
+Status updated December 5, 2026 UTC. This document is the source of truth for the next development phase. It supersedes launch-status statements in the archived scaffold and initial agent plans.
 
 ## Current baseline
 
 - Repository: skytuhua-org/locationlab; protected main; four implementation PRs merged.
 - Current main includes Apple MapKit street-following drive geometry, compact map-first controls, dynamic GPX speed/red-light-style synthetic stops, the persistent host-controlled transport helper, a token-authenticated iPhone-to-Mac relay control path and the local development-IPA packaging helper.
 - Exact candidate CI evidence must be attached for the immutable release-candidate SHA. Do not rely on this document as a substitute for the candidate run.
-- Product state: native SwiftUI preview, actual Swift core modules, Apple MapKit street-following drive geometry where available, deterministic synthetic routing in automated UI tests, preview backend by default, and an explicitly configured token-authenticated Mac host relay control path. The observer can independently receive Core Location samples on an authorized device but no physical observation has been validated.
+- Product state: native SwiftUI preview, actual Swift core modules, Apple MapKit street-following drive geometry where available, deterministic synthetic routing in automated UI tests, preview backend by default, and an explicitly configured token-authenticated Mac host relay control path. Initial host-controlled hold, short GPX movement and short drive validation succeeded on one authorized physical iPhone; a user-visible Apple Maps check independently confirmed the held public test coordinate. Full observer-app Core Location metrics and lifecycle/background evidence are still missing.
 
 ## Release scope and gates
 
@@ -20,8 +20,8 @@ Use PASS only for the stated scope and exact tested revision. PARTIAL means some
 | G2 drive core | PASS offline | rerun geometry, speed, closure and splice tests on candidate | B |
 | G3 runtime core | PASS offline | rerun lifecycle/timeout/recovery tests; native transport separately G5 | A |
 | G4 integrated preview | PASS offline/simulator only | rerun integrated simulator UI, hosted platform tests and unsigned builds on each candidate; no physical claim | C/D |
-| G5 real set/hold/clear | BLOCKED | approved native transport, authorized signed iPhone, independent observer | A |
-| G6 physical movement/background | BLOCKED | G5 plus measured GPX, driving, interruption and restore scenarios; report unsupported background behavior | A/C |
+| G5 real set/hold/clear | PARTIAL on one authorized physical iPhone | observer-app Core Location metrics, post-clear independent recovery evidence, exact signed app/distribution scope | A |
+| G6 physical movement/background | PARTIAL on one authorized physical iPhone | measured longer GPX/drive runs with observer metrics, pause/resume, interruption, lock/background, network-loss and restore scenarios | A/C |
 | G7 live traffic | BLOCKED | provider permission, approved restricted credentials/budget, authorized regional test and refresh validation | B/C |
 | G8 public release | BLOCKED | approved distribution channel, exact release artifact, all claims scoped to tested gates, license/privacy/security/review sign-off | D/owner |
 
@@ -29,7 +29,7 @@ For the first personal-development milestone, an owner may explicitly accept a l
 
 ## Distribution decision
 
-The first practical target is **a development-signed build installed through Xcode on an iPhone owned/authorized by the operator**, controlled by the Mac host helper and independently observed where required. Do not assume an App Store app can set system-wide location through ordinary Core Location APIs. The host transport is implemented but not physically validated; validate the authorized development interface before claiming any supported device combination.
+The first practical target is **a development-signed build installed through Xcode on an iPhone owned/authorized by the operator**, controlled by the Mac host helper and independently observed where required. Do not assume an App Store app can set system-wide location through ordinary Core Location APIs. Initial host transport validation exists on one physical device, but it is controlled validation evidence only; do not claim broad supported-device compatibility until observer, lifecycle and exact-candidate evidence is complete.
 
 TestFlight/App Store distribution is a separate product/policy gate, not the next automatic step after a simulator build. Apple requires public APIs used for their intended purposes, complete device-tested functionality and appropriate background services. If a proposed implementation depends on developer-only or private services or unapproved entitlements, do not submit or hide it. A genuinely preview-only public app is a different explicitly scoped product decision.
 
