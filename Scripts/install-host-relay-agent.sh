@@ -56,6 +56,10 @@ label="org.skytuhua.locationlab.hostrelay"
 plist="$launch_dir/$label.plist"
 domain="gui/$(id -u)"
 launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
+for _ in {1..50}; do
+  launchctl print "$domain/$label" >/dev/null 2>&1 || break
+  sleep 0.2
+done
 HOST_BINARY="$host_binary" HELPER_BINARY="$helper_binary" TOKEN="$token" RELAY_PORT="$port" MODE="$mode" PAIRING_FILE="$pairing_file" python3 - <<'PY' > "$plist"
 import os
 import plistlib
