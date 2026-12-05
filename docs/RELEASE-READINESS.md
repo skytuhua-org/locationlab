@@ -20,7 +20,7 @@ Use PASS only for the stated scope and exact tested revision. PARTIAL means some
 | G2 drive core | PASS offline | rerun geometry, speed, closure and splice tests on candidate | B |
 | G3 runtime core | PASS offline | rerun lifecycle/timeout/recovery tests; native transport separately G5 | A |
 | G4 integrated preview | PASS offline/simulator only | rerun integrated simulator UI, hosted platform tests and unsigned builds on each candidate; no physical claim | C/D |
-| G5 real set/hold/clear | PARTIAL on one authorized physical iPhone | observer-app Core Location metrics, post-clear independent recovery evidence, exact signed app/distribution scope | A |
+| G5 real set/hold/clear | PASS for narrow controlled hold on one authorized physical iPhone | broader hardware/OS matrix and repeated controlled runs | A |
 | G6 physical movement/background | PARTIAL on one authorized physical iPhone | measured longer GPX/drive runs with observer metrics, pause/resume, interruption, lock/background, network-loss and restore scenarios | A/C |
 | G7 live traffic | BLOCKED | provider permission, approved restricted credentials/budget, authorized regional test and refresh validation | B/C |
 | G8 public release | BLOCKED | approved distribution channel, exact release artifact, all claims scoped to tested gates, license/privacy/security/review sign-off | D/owner |
