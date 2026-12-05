@@ -71,6 +71,15 @@ struct SetupView: View {
         return gpxSegments
     }
 
+    private var mapPlannedCoordinate: Coordinate? {
+        switch model.state.session.phase {
+        case .preparing, .holding, .running, .paused, .awaitingBoundaryConfirmation, .reconnecting, .stopping:
+            return model.state.session.planned?.coordinate
+        case .idle, .stopped, .unknown:
+            return nil
+        }
+    }
+
     private var mapAccessibilityID: String {
         if model.state.mode == .gpx && !gpxSegments.isEmpty {
             return "gpx-review-map"
@@ -145,7 +154,7 @@ struct SetupView: View {
             mode: model.state.mode,
             selectedCoordinate: mapSelectedCoordinate,
             secondaryCoordinate: mapSecondaryCoordinate,
-            plannedCoordinate: model.state.session.planned?.coordinate,
+            plannedCoordinate: mapPlannedCoordinate,
             routeCoordinates: mapRouteCoordinates,
             gpxSegments: mapGPXSegments,
             allowsSelection: model.state.mode != .gpx,
