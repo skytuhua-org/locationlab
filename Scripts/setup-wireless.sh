@@ -134,8 +134,8 @@ try:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.settimeout(10)
         connection.connect("/var/run/usbmuxd")
-        connection.sendall(struct.pack(">IIII", 16 + len(payload), 1, 8, 1) + payload)
-        length, version, message_type, _ = struct.unpack(">IIII", receive_exact(connection, 16))
+        connection.sendall(struct.pack("<IIII", 16 + len(payload), 1, 8, 1) + payload)
+        length, version, message_type, _ = struct.unpack("<IIII", receive_exact(connection, 16))
         if version != 1 or message_type != 8 or length < 16 or length > 1_048_576:
             raise ValueError("invalid usbmuxd response")
         response = plistlib.loads(receive_exact(connection, length - 16))
