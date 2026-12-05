@@ -72,6 +72,10 @@ struct SetupView: View {
     }
 
     private var mapPlannedCoordinate: Coordinate? {
+        // During host-controlled execution the system user-location annotation already
+        // reflects the simulated position; drawing the planned frame as another blue dot
+        // makes it look like two physical locations are active.
+        guard !model.state.hostRelayConnected else { return nil }
         switch model.state.session.phase {
         case .preparing, .holding, .running, .paused, .awaitingBoundaryConfirmation, .reconnecting, .stopping:
             return model.state.session.planned?.coordinate
