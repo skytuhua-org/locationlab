@@ -141,8 +141,6 @@ try:
         if version != 1 or message_type != 8 or length < 16 or length > 1_048_576:
             raise ValueError("invalid usbmuxd response")
         response = plistlib.loads(receive_exact(connection, length - 16))
-    if response.get("MessageType") != "ReadPairRecord":
-        raise ValueError("unexpected usbmuxd response")
     if response.get("Result") not in (None, "Success") or response.get("Number") not in (None, 0):
         raise ValueError("pair record unavailable")
     record = response.get("PairRecordData")
