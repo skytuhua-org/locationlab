@@ -146,7 +146,7 @@ struct PlaybackPanel: View {
                 Text("\(String(format: "%.0f", model.state.session.legElapsedSeconds))s")
             }
             Text("·")
-            if let speed = model.state.session.planned?.modeledSpeedMPS {
+            if let speed = playbackSpeedMPS {
                 Text(String(format: "%.1f m/s", speed))
                     .accessibilityLabel(String(format: "Modeled speed: %.1f m/s", speed))
             } else {
@@ -158,6 +158,17 @@ struct PlaybackPanel: View {
         .foregroundStyle(.secondary)
         .lineLimit(1)
         .minimumScaleFactor(0.75)
+    }
+
+    private var playbackSpeedMPS: Double? {
+        let session = model.state.session
+        if let speed = session.planned?.modeledSpeedMPS {
+            return speed
+        }
+        return model.state.activeTimeline?.presentationSpeedMPS(
+            for: session.planned,
+            legIndex: session.legIndex
+        )
     }
 
     private var phaseIcon: String {

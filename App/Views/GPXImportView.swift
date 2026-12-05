@@ -21,7 +21,6 @@ struct GPXImportView: View {
     @State private var fileMessage: String?
     @State private var lastLoadedData: Data?
     @State private var lastLoadedName: String?
-    @State private var activeTimingMode: GPXTimingMode?
 
     @State private var driveToStart = false
     @State private var driveBack = false
@@ -152,7 +151,6 @@ struct GPXImportView: View {
     }
 
     private func importAndCompileRecordedTiming(_ data: Data) async {
-        activeTimingMode = nil
         await model.importGPX(data)
         await compileRecordedTimingIfAvailable()
     }
@@ -160,10 +158,8 @@ struct GPXImportView: View {
     private func compileRecordedTimingIfAvailable() async {
         guard model.state.selectedGPXTrackIndex != nil,
               !model.state.canUseGeneratedTiming else {
-            activeTimingMode = nil
             return
         }
-        activeTimingMode = .recorded
         await model.compileGPX(mode: .recorded, gapPolicy: .pauseAtBoundary)
     }
 
@@ -228,7 +224,6 @@ struct GPXImportView: View {
         let track = document.tracks.indices.contains(selectedIndex) ? document.tracks[selectedIndex] : nil
         let pointCount = track?.segments.reduce(0) { $0 + $1.points.count } ?? 0
         let model = model
-        let activeTimingMode = $activeTimingMode
         let trackOptions = document.tracks.enumerated().map { index, track in
             GPXTrackOption(
                 id: index,
@@ -238,10 +233,8 @@ struct GPXImportView: View {
                     Task { @MainActor in
                         guard model.state.selectedGPXTrackIndex != nil,
                               !model.state.canUseGeneratedTiming else {
-                            activeTimingMode.wrappedValue = nil
                             return
                         }
-                        activeTimingMode.wrappedValue = .recorded
                         await model.compileGPX(mode: .recorded, gapPolicy: .pauseAtBoundary)
                     }
                 }
@@ -300,12 +293,11 @@ struct GPXImportView: View {
                 title: "Recorded",
                 systemImage: "clock",
                 tint: .primary,
-                filled: activeTimingMode == .recorded,
-                isSelected: activeTimingMode == .recorded,
+                filled: isRecordedTimingActive,
+                isSelected: isRecordedTimingActive,
                 isDisabled: model.state.selectedGPXTrackIndex == nil || model.state.isCompilingGPX,
                 identifier: "compile-recorded-gpx"
             ) {
-                activeTimingMode = .recorded
                 Task { await model.compileGPX(mode: .recorded, gapPolicy: .pauseAtBoundary) }
             }
 
@@ -320,7 +312,6 @@ struct GPXImportView: View {
             ) {
                 guard let speed = Double(maximumSpeedText) else { return }
                 let mode = GPXTimingMode.dynamicSpeed(maximumMetersPerSecond: speed)
-                activeTimingMode = mode
                 Task { await model.compileGPX(mode: mode, gapPolicy: .pauseAtBoundary) }
             }
 
@@ -343,10 +334,12 @@ struct GPXImportView: View {
         }
     }
 
+    private var isRecordedTimingActive: Bool {
+        model.state.compiledGPXTimeline?.source == .recordedGPX
+    }
+
     private var isDynamicTimingActive: Bool {
-        guard let activeTimingMode else { return false }
-        if case .dynamicSpeed = activeTimingMode { return true }
-        return false
+        model.state.compiledGPXTimeline?.source == .generatedGPX
     }
 
     private func replayCompactSection(timeline: Timeline) -> some View {

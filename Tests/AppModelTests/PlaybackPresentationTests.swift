@@ -15,6 +15,54 @@ final class PlaybackPresentationTests: XCTestCase {
         return try! Timeline(source: .generatedDriving, legs: [leg])
     }
 
+    private func makeRecordedTimeline(distance: Double = 100, duration: Double = 10) throws -> Timeline {
+        let coordinate = fixtureCoordinate(37, -122)
+        let leg = try TimelineLeg(knots: [
+            PlaybackFrame(elapsedSeconds: 0, coordinate: coordinate, distanceMeters: 0),
+            PlaybackFrame(elapsedSeconds: duration, coordinate: coordinate, distanceMeters: distance)
+        ])
+        return try Timeline(source: .recordedGPX, legs: [leg])
+    }
+
+    func testRecordedPresentationSpeedDerivesConstantSpeed() throws {
+        let timeline = try makeRecordedTimeline()
+        let frame = timeline.legs[0].frame(at: 8)
+
+        let speed = try XCTUnwrap(timeline.presentationSpeedMPS(for: frame, legIndex: 0))
+        XCTAssertEqual(speed, 10, accuracy: 0.001)
+    }
+
+    func testRecordedPresentationSpeedReturnsZeroForStationarySpan() throws {
+        let timeline = try makeRecordedTimeline(distance: 0)
+        let frame = timeline.legs[0].frame(at: 8)
+
+        let speed = try XCTUnwrap(timeline.presentationSpeedMPS(for: frame, legIndex: 0))
+        XCTAssertEqual(speed, 0, accuracy: 0.001)
+    }
+
+    func testRecordedPresentationSpeedUsesShortWindowNearStart() throws {
+        let timeline = try makeRecordedTimeline()
+        let frame = timeline.legs[0].frame(at: 0.75)
+        let tooEarlyFrame = timeline.legs[0].frame(at: 0.49)
+
+        let speed = try XCTUnwrap(timeline.presentationSpeedMPS(for: frame, legIndex: 0))
+        XCTAssertEqual(speed, 10, accuracy: 0.001)
+        XCTAssertNil(timeline.presentationSpeedMPS(for: tooEarlyFrame, legIndex: 0))
+    }
+
+    func testRecordedPresentationSpeedPrefersModeledFrameSpeed() throws {
+        let timeline = try makeRecordedTimeline()
+        let frame = PlaybackFrame(
+            elapsedSeconds: 5,
+            coordinate: fixtureCoordinate(37, -122),
+            distanceMeters: 50,
+            modeledSpeedMPS: 4.25
+        )
+
+        let speed = try XCTUnwrap(timeline.presentationSpeedMPS(for: frame, legIndex: 0))
+        XCTAssertEqual(speed, 4.25, accuracy: 0.001)
+    }
+
     private func makeSuffix(anchor: PlaybackFrame, duration: Double = 120, final: PlaybackFrame) -> TimelineLeg {
         try! TimelineLeg(knots: [
             PlaybackFrame(elapsedSeconds: 0, coordinate: anchor.coordinate, distanceMeters: anchor.distanceMeters, modeledSpeedMPS: anchor.modeledSpeedMPS, modeledCourseDegrees: anchor.modeledCourseDegrees),

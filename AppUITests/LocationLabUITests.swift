@@ -89,13 +89,16 @@ final class LocationLabUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Running"].waitForExistence(timeout: 5))
     }
 
-    func testNilRecordedSpeedIsNotDisplayedAsMovingOrZero() {
+    func testNilRecordedSpeedIsDerivedFromTimeline() {
         let app = launchApp()
         startSyntheticReplay(app)
 
         XCTAssertTrue(app.staticTexts["Running"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Modeled speed: unavailable"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["Modeled speed: 0.0 m/s"].exists)
+        let speed = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Modeled speed: ")
+        ).firstMatch
+        XCTAssertTrue(speed.waitForExistence(timeout: 5))
+        XCTAssertFalse(speed.label.contains("unavailable"))
     }
 
     func testBoundaryConfirmation() {
@@ -256,12 +259,25 @@ final class LocationLabUITests: XCTestCase {
         let start = app.buttons["start-replay"]
         XCTAssertTrue(start.waitForExistence(timeout: 10))
         XCTAssertTrue(start.isEnabled)
-        XCTAssertTrue(app.buttons["compile-recorded-gpx"].isSelected)
+        let recorded = app.buttons["compile-recorded-gpx"]
+        XCTAssertTrue(recorded.isSelected)
         XCTAssertFalse(app.buttons["compile-generated-gpx"].isSelected)
+
+        start.tap()
+        XCTAssertTrue(app.staticTexts["Running"].waitForExistence(timeout: 5))
+        let stop = app.buttons["stop-session"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        stop.tap()
+        XCTAssertTrue(app.staticTexts["Preview stopped"].waitForExistence(timeout: 5))
+        XCTAssertTrue(recorded.isSelected)
+
+        app.buttons["mode-hold"].tap()
+        app.buttons["mode-gpx"].tap()
+        XCTAssertTrue(recorded.isSelected)
 
         app.buttons["compile-generated-gpx"].tap()
         XCTAssertTrue(app.buttons["compile-generated-gpx"].isSelected)
-        XCTAssertFalse(app.buttons["compile-recorded-gpx"].isSelected)
+        XCTAssertFalse(recorded.isSelected)
         XCTAssertTrue(start.isEnabled)
     }
 
