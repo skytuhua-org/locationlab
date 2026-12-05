@@ -21,6 +21,7 @@ struct GPXImportView: View {
     @State private var fileMessage: String?
     @State private var lastLoadedData: Data?
     @State private var lastLoadedName: String?
+    @State private var activeTimingMode: GPXTimingMode?
 
     @State private var driveToStart = false
     @State private var driveBack = false
@@ -62,7 +63,7 @@ struct GPXImportView: View {
                     let data = PreviewComposition.syntheticGPXData
                     lastLoadedData = data
                     lastLoadedName = "Sample GPX"
-                    Task { await model.importGPX(data) }
+                    Task { await importAndCompileRecordedTiming(data) }
                 }
 
                 if let document = model.state.gpxDocument,
@@ -123,7 +124,7 @@ struct GPXImportView: View {
                         fileMessage = nil
                         lastLoadedData = data
                         lastLoadedName = routeName
-                        await model.importGPX(data)
+                        await importAndCompileRecordedTiming(data)
                         if let doc = model.state.gpxDocument {
                             library.save(name: routeName, data: data, trackCount: doc.tracks.count)
                         }
@@ -150,11 +151,28 @@ struct GPXImportView: View {
         }
     }
 
+    private func importAndCompileRecordedTiming(_ data: Data) async {
+        activeTimingMode = nil
+        await model.importGPX(data)
+        await compileRecordedTimingIfAvailable()
+    }
+
+    private func compileRecordedTimingIfAvailable() async {
+        guard model.state.selectedGPXTrackIndex != nil,
+              !model.state.canUseGeneratedTiming else {
+            activeTimingMode = nil
+            return
+        }
+        activeTimingMode = .recorded
+        await model.compileGPX(mode: .recorded, gapPolicy: .pauseAtBoundary)
+    }
+
     private func compactActionChip(
         title: String,
         systemImage: String,
         tint: Color,
         filled: Bool,
+        isSelected: Bool = false,
         isDisabled: Bool,
         identifier: String,
         action: @escaping () -> Void
@@ -179,42 +197,26 @@ struct GPXImportView: View {
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(identifier)
     }
 
     private var libraryStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 5) {
-                ForEach(library.items) { item in
-                    HStack(spacing: 4) {
-                        Button {
-                            guard let data = library.loadData(for: item) else { return }
-                            lastLoadedData = data
-                            lastLoadedName = item.name
-                            fileMessage = nil
-                            Task { await model.importGPX(data) }
-                        } label: {
-                            Label(item.name, systemImage: "bookmark.fill")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                        }
-                        .buttonStyle(.plain)
+        let onSelect: @MainActor @Sendable (SavedGPXRoute) -> Void = { item in
+            guard let data = library.loadData(for: item) else { return }
+            lastLoadedData = data
+            lastLoadedName = item.name
+            fileMessage = nil
+            Task { await importAndCompileRecordedTiming(data) }
+        }
+        let onDelete: @MainActor @Sendable (SavedGPXRoute) -> Void = { item in
+            library.delete(item)
+        }
 
-                        Button {
-                            library.delete(item)
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(.secondary)
-                                .padding(2)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Delete \(item.name)")
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color(.tertiarySystemFill), in: Capsule())
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 5) {
+                ForEach(library.items) { @Sendable item in
+                    GPXLibraryPill(item: item, onSelect: onSelect, onDelete: onDelete)
                 }
             }
         }
@@ -225,14 +227,32 @@ struct GPXImportView: View {
         let selectedIndex = model.state.selectedGPXTrackIndex ?? 0
         let track = document.tracks.indices.contains(selectedIndex) ? document.tracks[selectedIndex] : nil
         let pointCount = track?.segments.reduce(0) { $0 + $1.points.count } ?? 0
+        let model = model
+        let activeTimingMode = $activeTimingMode
+        let trackOptions = document.tracks.enumerated().map { index, track in
+            GPXTrackOption(
+                id: index,
+                title: track.name ?? "Track \(index + 1)",
+                onSelect: {
+                    model.selectTrack(index: index)
+                    Task { @MainActor in
+                        guard model.state.selectedGPXTrackIndex != nil,
+                              !model.state.canUseGeneratedTiming else {
+                            activeTimingMode.wrappedValue = nil
+                            return
+                        }
+                        activeTimingMode.wrappedValue = .recorded
+                        await model.compileGPX(mode: .recorded, gapPolicy: .pauseAtBoundary)
+                    }
+                }
+            )
+        }
 
         return HStack(spacing: 6) {
             if document.tracks.count > 1 {
                 Menu {
-                    ForEach(document.tracks.indices, id: \.self) { index in
-                        Button(document.tracks[index].name ?? "Track \(index + 1)") {
-                            model.selectTrack(index: index)
-                        }
+                    ForEach(trackOptions) { @Sendable option in
+                        GPXTrackMenuButton(option: option)
                     }
                 } label: {
                     HStack(spacing: 4) {
@@ -280,10 +300,12 @@ struct GPXImportView: View {
                 title: "Recorded",
                 systemImage: "clock",
                 tint: .primary,
-                filled: false,
+                filled: activeTimingMode == .recorded,
+                isSelected: activeTimingMode == .recorded,
                 isDisabled: model.state.selectedGPXTrackIndex == nil || model.state.isCompilingGPX,
                 identifier: "compile-recorded-gpx"
             ) {
+                activeTimingMode = .recorded
                 Task { await model.compileGPX(mode: .recorded, gapPolicy: .pauseAtBoundary) }
             }
 
@@ -291,12 +313,15 @@ struct GPXImportView: View {
                 title: "Dynamic",
                 systemImage: "gauge.with.dots.needle.67percent",
                 tint: .primary,
-                filled: false,
+                filled: isDynamicTimingActive,
+                isSelected: isDynamicTimingActive,
                 isDisabled: model.state.selectedGPXTrackIndex == nil || model.state.isCompilingGPX || Double(maximumSpeedText) == nil,
                 identifier: "compile-generated-gpx"
             ) {
                 guard let speed = Double(maximumSpeedText) else { return }
-                Task { await model.compileGPX(mode: .dynamicSpeed(maximumMetersPerSecond: speed), gapPolicy: .pauseAtBoundary) }
+                let mode = GPXTimingMode.dynamicSpeed(maximumMetersPerSecond: speed)
+                activeTimingMode = mode
+                Task { await model.compileGPX(mode: mode, gapPolicy: .pauseAtBoundary) }
             }
 
             HStack(spacing: 3) {
@@ -316,6 +341,12 @@ struct GPXImportView: View {
             .frame(height: 36)
             .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
+    }
+
+    private var isDynamicTimingActive: Bool {
+        guard let activeTimingMode else { return false }
+        if case .dynamicSpeed = activeTimingMode { return true }
+        return false
     }
 
     private func replayCompactSection(timeline: Timeline) -> some View {
@@ -445,5 +476,67 @@ struct GPXImportView: View {
                 returnTarget: target
             )
         }
+    }
+}
+
+private struct GPXLibraryPill: View {
+    let item: SavedGPXRoute
+    let onSelect: @MainActor @Sendable (SavedGPXRoute) -> Void
+    let onDelete: @MainActor @Sendable (SavedGPXRoute) -> Void
+
+    nonisolated init(
+        item: SavedGPXRoute,
+        onSelect: @escaping @MainActor @Sendable (SavedGPXRoute) -> Void,
+        onDelete: @escaping @MainActor @Sendable (SavedGPXRoute) -> Void
+    ) {
+        self.item = item
+        self.onSelect = onSelect
+        self.onDelete = onDelete
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button {
+                onSelect(item)
+            } label: {
+                Label(item.name, systemImage: "bookmark.fill")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                onDelete(item)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .padding(2)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Delete \(item.name)")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Color(.tertiarySystemFill), in: Capsule())
+    }
+}
+
+private struct GPXTrackOption: Identifiable, Sendable {
+    let id: Int
+    let title: String
+    let onSelect: @MainActor @Sendable () -> Void
+}
+
+private struct GPXTrackMenuButton: View {
+    let option: GPXTrackOption
+
+    nonisolated init(option: GPXTrackOption) {
+        self.option = option
+    }
+
+    var body: some View {
+        Button(option.title, action: option.onSelect)
     }
 }

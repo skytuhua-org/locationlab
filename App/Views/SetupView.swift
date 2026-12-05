@@ -106,6 +106,7 @@ struct SetupView: View {
 
                 VStack(spacing: 0) {
                     topChrome
+                        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                         .padding(.horizontal, 12)
                         .padding(.top, 6)
 
@@ -234,6 +235,7 @@ struct SetupView: View {
                 }
             }
         }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
     private var topChrome: some View {
@@ -326,13 +328,18 @@ struct SetupView: View {
                 model.selectMode(mode)
             }
         } label: {
-            HStack(spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    Image(systemName: icon)
+                        .font(.caption.weight(.semibold))
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .fixedSize()
+                }
+                .fixedSize(horizontal: true, vertical: false)
+
                 Image(systemName: icon)
                     .font(.caption.weight(.semibold))
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
             }
             .foregroundStyle(isSelected ? .white : .primary)
             .frame(maxWidth: .infinity)
@@ -348,6 +355,7 @@ struct SetupView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(title)
         .accessibilityIdentifier(identifier)
     }
 
@@ -507,19 +515,21 @@ struct SetupView: View {
         }
     }
 
-    @ViewBuilder
     private var sheetContent: some View {
-        if PlaybackPanel.shouldDisplay(for: model.state) {
-            VStack(alignment: .leading, spacing: 10) {
-                PlaybackPanel(model: model)
-                if !PlaybackPanel.ownsSheet(for: model.state) {
-                    Divider()
-                    controlCardContent
+        Group {
+            if PlaybackPanel.shouldDisplay(for: model.state) {
+                VStack(alignment: .leading, spacing: 10) {
+                    PlaybackPanel(model: model)
+                    if !PlaybackPanel.ownsSheet(for: model.state) {
+                        Divider()
+                        controlCardContent
+                    }
                 }
+            } else {
+                controlCardContent
             }
-        } else {
-            controlCardContent
         }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
     @ViewBuilder

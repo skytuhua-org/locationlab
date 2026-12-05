@@ -5,13 +5,13 @@ struct PlaceSearchField: View {
     let placeholder: String
     let inputIdentifier: String
     let submitIdentifier: String
-    let onSelect: (Coordinate) -> Void
+    let onSelect: @MainActor @Sendable (Coordinate) -> Void
 
     init(
         placeholder: String = "Search place",
         inputIdentifier: String,
         submitIdentifier: String,
-        onSelect: @escaping (Coordinate) -> Void
+        onSelect: @escaping @MainActor @Sendable (Coordinate) -> Void
     ) {
         self.placeholder = placeholder
         self.inputIdentifier = inputIdentifier
@@ -27,6 +27,20 @@ struct PlaceSearchField: View {
 
     private var searchIsDisabled: Bool {
         searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching
+    }
+
+    private var searchResultRows: [PlaceSearchResultRowData] {
+        searchResults.prefix(3).map { result in
+            PlaceSearchResultRowData(
+                result: result,
+                onSelect: { @MainActor @Sendable in
+                    LabDesign.dismissKeyboard()
+                    onSelect(result.coordinate)
+                    searchResults = []
+                    searchMessage = nil
+                }
+            )
+        }
     }
 
     var body: some View {
@@ -94,33 +108,8 @@ struct PlaceSearchField: View {
 
             if !searchResults.isEmpty {
                 VStack(spacing: 4) {
-                    ForEach(searchResults.prefix(3)) { result in
-                        Button {
-                            LabDesign.dismissKeyboard()
-                            onSelect(result.coordinate)
-                            searchResults = []
-                            searchMessage = nil
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "mappin.circle.fill")
-                                    .foregroundStyle(.blue)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(result.name)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    Text(String(format: "%.5f, %.5f", result.coordinate.latitude, result.coordinate.longitude))
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
+                    ForEach(searchResultRows) { @Sendable row in
+                        PlaceSearchResultButton(row: row)
                     }
                 }
             }
@@ -154,5 +143,44 @@ struct PlaceSearchField: View {
                 searchMessage = "Search unavailable."
             }
         }
+    }
+}
+
+private struct PlaceSearchResultRowData: Identifiable, Sendable {
+    let result: PlaceSearchResult
+    let onSelect: @MainActor @Sendable () -> Void
+
+    var id: UUID { result.id }
+}
+
+private struct PlaceSearchResultButton: View {
+    let row: PlaceSearchResultRowData
+
+    nonisolated init(row: PlaceSearchResultRowData) {
+        self.row = row
+    }
+
+    var body: some View {
+        Button(action: row.onSelect) {
+            HStack(spacing: 8) {
+                Image(systemName: "mappin.circle.fill")
+                    .foregroundStyle(.blue)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(row.result.name)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(String(format: "%.5f, %.5f", row.result.coordinate.latitude, row.result.coordinate.longitude))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }

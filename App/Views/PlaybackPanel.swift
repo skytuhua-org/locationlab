@@ -85,10 +85,11 @@ struct PlaybackPanel: View {
                     }
                 }
 
-                if let outcome = model.state.clearOutcomeMessage {
+                if model.state.session.stopOutcome == .unknown,
+                   let outcome = model.state.clearOutcomeMessage {
                     Text(outcome)
                         .font(.caption)
-                        .foregroundStyle(model.state.session.stopOutcome == .unknown ? .orange : .secondary)
+                        .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("clear-outcome")
                 }

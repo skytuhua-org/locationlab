@@ -8,6 +8,38 @@ enum MapDisplayLimits {
     static let maximumRenderedGPXPoints = 2_000
 }
 
+private enum MapSegmentStyle: Sendable {
+    case auxiliary
+    case gpx
+}
+
+private struct MapSegmentContent: MapContent {
+    let segment: [Coordinate]
+    let style: MapSegmentStyle
+
+    nonisolated init(segment: [Coordinate], style: MapSegmentStyle) {
+        self.segment = segment
+        self.style = style
+    }
+
+    @MapContentBuilder
+    var body: some MapContent {
+        if segment.count > 1 {
+            switch style {
+            case .auxiliary:
+                MapPolyline(coordinates: segment.map(\.mapCoordinate))
+                    .stroke(.blue.opacity(0.85), style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round, dash: [8, 6]))
+            case .gpx:
+                MapPolyline(coordinates: segment.map(\.mapCoordinate))
+                    .stroke(.orange, style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round))
+            }
+        } else if style == .gpx, let point = segment.first {
+            Marker("GPX", coordinate: point.mapCoordinate)
+                .tint(.orange)
+        }
+    }
+}
+
 enum LabMapStyleOption: String, CaseIterable {
     case standard
     case hybrid
@@ -158,20 +190,11 @@ struct MapScreen: View {
                     MapPolyline(coordinates: routeCoordinates.map(\.mapCoordinate))
                         .stroke(.blue, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
                 }
-                ForEach(Array(auxiliaryRoutes.enumerated()), id: \.offset) { _, segment in
-                    if segment.count > 1 {
-                        MapPolyline(coordinates: segment.map(\.mapCoordinate))
-                            .stroke(.blue.opacity(0.85), style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round, dash: [8, 6]))
-                    }
+                ForEach(Array(auxiliaryRoutes.enumerated()), id: \.offset) { @Sendable entry in
+                    MapSegmentContent(segment: entry.element, style: .auxiliary)
                 }
-                ForEach(Array(displayedGPXSegments.enumerated()), id: \.offset) { _, segment in
-                    if segment.count > 1 {
-                        MapPolyline(coordinates: segment.map(\.mapCoordinate))
-                            .stroke(.orange, style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round))
-                    } else if let point = segment.first {
-                        Marker("GPX", coordinate: point.mapCoordinate)
-                            .tint(.orange)
-                    }
+                ForEach(Array(displayedGPXSegments.enumerated()), id: \.offset) { @Sendable entry in
+                    MapSegmentContent(segment: entry.element, style: .gpx)
                 }
             }
             .mapStyle(mapStyleOption.mapStyle)

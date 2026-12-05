@@ -15,6 +15,12 @@ final class CurrentLocationService: NSObject, CLLocationManagerDelegate {
     private var timeoutTask: Task<Void, Never>?
     private var allowSimulatedLocations = true
 
+#if targetEnvironment(simulator)
+    private var shouldAllowSimulatedLocations: Bool { true }
+#else
+    private var shouldAllowSimulatedLocations: Bool { allowSimulatedLocations }
+#endif
+
     override init() {
         super.init()
     }
@@ -75,7 +81,7 @@ final class CurrentLocationService: NSObject, CLLocationManagerDelegate {
         Task { @MainActor in
             let ageSeconds = -location.timestamp.timeIntervalSinceNow
             guard ageSeconds <= 10 else { return }
-            if !self.allowSimulatedLocations,
+            if !self.shouldAllowSimulatedLocations,
                location.sourceInformation?.isSimulatedBySoftware == true {
                 return
             }
