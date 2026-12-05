@@ -10,6 +10,7 @@ public final class HostRelayServer: @unchecked Sendable {
     private let token: String
     private let requestedPort: UInt16
     private let allowLAN: Bool
+    private let advertiseBonjour: Bool
     private let registry = ConnectionRegistry()
 
     private actor ConnectionRegistry {
@@ -28,11 +29,18 @@ public final class HostRelayServer: @unchecked Sendable {
         }
     }
 
-    public init(session: any SessionControlling, token: String, port: UInt16 = 0, allowLAN: Bool = false) {
+    public init(
+        session: any SessionControlling,
+        token: String,
+        port: UInt16 = 0,
+        allowLAN: Bool = false,
+        advertiseBonjour: Bool = false
+    ) {
         self.session = session
         self.token = token
         self.requestedPort = port
         self.allowLAN = allowLAN
+        self.advertiseBonjour = advertiseBonjour
     }
 
     public func start() async throws -> UInt16 {
@@ -48,6 +56,9 @@ public final class HostRelayServer: @unchecked Sendable {
             throw ContractError.invalidInput
         }
         let listener = try NWListener(using: parameters, on: endpointPort)
+        if advertiseBonjour {
+            listener.service = NWListener.Service(name: "LocationLab", type: "_locationlab._tcp")
+        }
         listener.newConnectionLimit = 8
         listener.newConnectionHandler = { [weak self] connection in
             guard let self else { connection.cancel(); return }

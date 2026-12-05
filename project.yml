@@ -29,7 +29,8 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: Use your current location only when you explicitly choose it as a route origin or hold pin.
-        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect only to the Mac host relay you explicitly configure for authorized location testing.
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to your Mac relay.
+        INFOPLIST_KEY_NSBonjourServices: [_locationlab._tcp]
     dependencies:
       - package: LocationLabPackages
         product: LocationContracts

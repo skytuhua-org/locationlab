@@ -6,7 +6,7 @@ import HostRelay
 /// Preview remains the default; the relay is active only after a validated operator connection.
 public actor SwitchableSessionController: SessionControlling {
     private let previewController: any SessionControlling
-    private let relayClient: HostRelayClient
+    private var relayClient: HostRelayClient
     private var relayActive = false
 
     public init(previewController: any SessionControlling, relayClient: HostRelayClient) {
@@ -18,6 +18,15 @@ public actor SwitchableSessionController: SessionControlling {
     public func connectRelay(host: String, port: UInt16, token: String) async throws -> SessionSnapshot {
         relayActive = false
         await relayClient.updateConfiguration(host: host, port: port, token: token)
+        let snapshot = try await relayClient.validateConnection()
+        relayActive = true
+        return snapshot
+    }
+
+    @discardableResult
+    public func connectRelay(client: HostRelayClient) async throws -> SessionSnapshot {
+        relayActive = false
+        relayClient = client
         let snapshot = try await relayClient.validateConnection()
         relayActive = true
         return snapshot

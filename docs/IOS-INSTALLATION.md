@@ -70,31 +70,9 @@ This validates ordinary installation, not real simulation.
 The current release composition uses PreviewBackend. Successful installation does not establish system-wide location control. A real device validation build requires the approved transport in [Launch A](launch/01-device-validation.md) and the gated app composition in [Launch C](launch/03-app-integration.md).
 
 
-### Host-controlled relay validation
+### Wireless host relay
 
-After the iPhone is paired/trusted and the host helper is built, the Mac can expose the already-reviewed device-control session to the iOS app through a token-authenticated local relay:
-
-```sh
-Scripts/build-location-helper.sh
-swift build -c release --product locationlab-host
-
-.build/release/locationlab-host serve usb   tools/location-helper/target/release/locationlab-location-helper
-
-# Or, after successful remote pairing:
-.build/release/locationlab-host serve rp   tools/location-helper/target/release/locationlab-location-helper   <device-ip> <pairing-file>
-```
-
-The command prints a port, candidate Mac IPv4 addresses and a one-time operator token. Keep the process running. In LocationLab on the iPhone, open Status & Diagnostics > Mac Host Relay, enter those values and connect. The app stores the settings locally and automatically reconnects once after later launches. Use a trusted network such as the iPhone hotspot. Relay messages are AES-GCM authenticated using the token, but the token still grants control of the host session while the process is running; do not share it or commit it.
-
-For automatic host startup after login, install a per-user launch agent instead:
-
-```sh
-Scripts/install-host-relay-agent.sh [port]
-```
-
-The installer keeps the relay alive with launchd, stores a locally generated token in the user's private Application Support directory, prints the port/token for the one-time app connection, and writes operational logs to the same local directory. The token and launch agent are host-local secrets/configuration; never commit them.
-
-This path is only a control channel. It does not bypass cable/pairing/Developer Mode/signing prerequisites and does not itself prove that the physical iPhone observed the requested location. Stop and clear before closing or uninstalling the host relay. Physical validation still requires the independent observations described below.
+With the iPhone on the same Wi-Fi, run `Scripts/setup-wireless.sh` once from the repository root. Use a cable only if `devicectl` cannot see the iPhone.
 
 ## 3. Validate on a physical iPhone
 

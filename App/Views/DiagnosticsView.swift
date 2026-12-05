@@ -6,59 +6,63 @@ struct DiagnosticsView: View {
     @Environment(\.dismiss) private var dismiss
 
     let model: LocationLabModel
+    var isSearchingHostRelay = false
     @State private var hostRelayHost = ""
     @State private var hostRelayPort = ""
     @State private var hostRelayToken = ""
+    @State private var isManualExpanded = false
 
     var body: some View {
         NavigationStack {
             List {
-                Section("Mac Host Relay") {
-                    LabeledContent("Status", value: model.state.hostRelayConnected ? "Connected" : "Off")
-                    TextField("Host address", text: $hostRelayHost)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("Port", text: $hostRelayPort)
-                        .keyboardType(.numberPad)
-                    SecureField("Token", text: $hostRelayToken)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    HStack(spacing: 12) {
-                        Button(model.state.hostRelayConnected ? "Reconnect" : "Connect") {
-                            let settings = HostRelaySettings(host: hostRelayHost, port: hostRelayPort, token: hostRelayToken)
-                            Task {
-                                if await model.connectHostRelay(host: settings.host, portText: settings.port, token: settings.token) {
-                                    HostRelaySettingsStore.save(settings)
+                Section("Mac") {
+                    LabeledContent("Status", value: relayStatus)
+                    DisclosureGroup("Manual", isExpanded: $isManualExpanded) {
+                        TextField("Host address", text: $hostRelayHost)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        TextField("Port", text: $hostRelayPort)
+                            .keyboardType(.numberPad)
+                        SecureField("Token", text: $hostRelayToken)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        HStack(spacing: 12) {
+                            Button(model.state.hostRelayConnected ? "Reconnect" : "Connect") {
+                                let settings = HostRelaySettings(host: hostRelayHost, port: hostRelayPort, token: hostRelayToken)
+                                Task {
+                                    if await model.connectHostRelay(host: settings.host, portText: settings.port, token: settings.token) {
+                                        HostRelaySettingsStore.save(settings)
+                                    }
                                 }
                             }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(model.state.isConfiguringHostRelay)
-
-                        if model.state.hostRelayConnected {
-                            Button("Disconnect", role: .destructive) {
-                                Task { _ = await model.disconnectHostRelay() }
-                            }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.borderedProminent)
                             .disabled(model.state.isConfiguringHostRelay)
-                        }
 
-                        if model.state.isConfiguringHostRelay {
-                            ProgressView()
-                            Text("Connecting…")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                            if model.state.hostRelayConnected {
+                                Button("Disconnect", role: .destructive) {
+                                    Task { _ = await model.disconnectHostRelay() }
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(model.state.isConfiguringHostRelay)
+                            }
+
+                            if model.state.isConfiguringHostRelay {
+                                ProgressView()
+                                Text("Connecting…")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
-                    }
-                    if let errorMessage = model.state.errorMessage {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                    } else if let noticeMessage = model.state.noticeMessage {
-                        Label(noticeMessage, systemImage: "checkmark.circle.fill")
-                            .font(.footnote)
-                            .foregroundStyle(.green)
+                        if let errorMessage = model.state.errorMessage {
+                            Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                        } else if let noticeMessage = model.state.noticeMessage {
+                            Label(noticeMessage, systemImage: "checkmark.circle.fill")
+                                .font(.footnote)
+                                .foregroundStyle(.green)
+                        }
                     }
                 }
 
@@ -118,5 +122,11 @@ struct DiagnosticsView: View {
         case .deviceValidation(let consented):
             return consented ? "Validation" : "Validation (consent required)"
         }
+    }
+
+    private var relayStatus: String {
+        if model.state.hostRelayConnected { return "Connected" }
+        if isSearchingHostRelay { return "Searching…" }
+        return "Not set up"
     }
 }

@@ -22,6 +22,7 @@ private enum HostValidationError: Error, CustomStringConvertible {
               locationlab-host drive usb <helper> <origin-latitude> <origin-longitude> <destination-latitude> <destination-longitude>
               locationlab-host drive rp <helper> <device-ip> <pairing-file> <origin-latitude> <origin-longitude> <destination-latitude> <destination-longitude>
               locationlab-host serve usb <helper> [token] [port]
+              locationlab-host serve wifi <helper> <pairing-file> <token> <port>
               locationlab-host serve rp <helper> <device-ip> <pairing-file> [token] [port]
             """
         case .invalidInput(let detail), .validationFailed(let detail):
@@ -32,12 +33,15 @@ private enum HostValidationError: Error, CustomStringConvertible {
 
 private enum ConnectionSpec {
     case usb(helper: String)
+    case wifi(helper: String, pairingFile: String)
     case remotePairing(helper: String, deviceIP: String, pairingFile: String)
 
     var runner: ProcessPersistentCommandRunner {
         switch self {
         case .usb(let helper):
             return .usb(executablePath: helper)
+        case .wifi(let helper, let pairingFile):
+            return .wifi(executablePath: helper, pairingFilePath: pairingFile)
         case .remotePairing(let helper, let deviceIP, let pairingFile):
             return .remotePairing(
                 executablePath: helper,
@@ -259,6 +263,10 @@ private struct LocationLabHostValidation {
             spec = .remotePairing(helper: arguments[2], deviceIP: arguments[3], pairingFile: arguments[4])
             token = arguments.count >= 6 ? arguments[5] : generatedToken()
             portText = arguments.count == 7 ? arguments[6] : nil
+        } else if arguments.count == 6, arguments[1] == "wifi" {
+            spec = .wifi(helper: arguments[2], pairingFile: arguments[3])
+            token = arguments[4]
+            portText = arguments[5]
         } else {
             throw HostValidationError.usage
         }
@@ -274,10 +282,26 @@ private struct LocationLabHostValidation {
         }
 
         let harness = try makeHarness(spec)
-        let server = HostRelayServer(session: harness.session, token: token, port: requestedPort, allowLAN: true)
+        let advertisesBonjour: Bool
+        if case .wifi = spec {
+            advertisesBonjour = true
+        } else {
+            advertisesBonjour = false
+        }
+        let server = HostRelayServer(
+            session: harness.session,
+            token: token,
+            port: requestedPort,
+            allowLAN: true,
+            advertiseBonjour: advertisesBonjour
+        )
         let port = try await server.start()
-        let addresses = localIPv4Addresses().joined(separator: ",")
-        print("host-relay port=\(port) addresses=\(addresses) token=\(token)")
+        if case .wifi = spec {
+            print("host-relay port=\(port)")
+        } else {
+            let addresses = localIPv4Addresses().joined(separator: ",")
+            print("host-relay port=\(port) addresses=\(addresses) token=\(token)")
+        }
         print("keep this process running while controlling the device from the iOS app")
         fflush(stdout)
         let shutdownSources = installShutdownHandlers(server: server, harness: harness)
@@ -362,7 +386,7 @@ private struct Harness {
 private extension ConnectionSpec {
     var helperPath: String {
         switch self {
-        case .usb(let helper), .remotePairing(let helper, _, _):
+        case .usb(let helper), .wifi(let helper, _), .remotePairing(let helper, _, _):
             return helper
         }
     }

@@ -46,6 +46,9 @@ async fn run() -> HelperResult<()> {
     if arguments.len() == 5 && arguments[1] == "serve" && arguments[2] == "tcp" {
         return serve_tcp(&arguments[3], &arguments[4]).await;
     }
+    if arguments.len() == 4 && arguments[1] == "serve" && arguments[2] == "wifi" {
+        return serve_wifi(&arguments[3]).await;
+    }
     if (arguments.len() == 5 || arguments.len() == 6)
         && arguments[1] == "serve"
         && arguments[2] == "rp"
@@ -64,8 +67,8 @@ async fn run() -> HelperResult<()> {
         return pair_host(&arguments[2]).await;
     }
     eprintln!(
-        "usage: {} serve usb | {} serve tcp <device-ip> <pairing-file> | {} serve rp <device-ip> <rp-pairing-file> [port] | {} pair <rp-pairing-output>",
-        arguments[0], arguments[0], arguments[0], arguments[0]
+        "usage: {} serve usb | {} serve tcp <device-ip> <pairing-file> | {} serve wifi <pairing-file> | {} serve rp <device-ip> <rp-pairing-file> [port] | {} pair <rp-pairing-output>",
+        arguments[0], arguments[0], arguments[0], arguments[0], arguments[0]
     );
     Err("invalid arguments".into())
 }
@@ -109,6 +112,71 @@ async fn serve_tcp(device_ip: &str, pairing_path: &str) -> HelperResult<()> {
         label: "LocationLabValidation".to_string(),
     };
     serve_with_provider(&provider).await
+}
+
+async fn serve_wifi(pairing_path: &str) -> HelperResult<()> {
+    let candidates = discover_wifi_candidates().await?;
+    if candidates.is_empty() {
+        return Err("iPhone not found on Wi-Fi".into());
+    }
+
+    for address in candidates {
+        let pairing_file = PairingFile::read_from_file(pairing_path)?;
+        let provider = TcpProvider {
+            addr: IpAddr::V4(address),
+            scope_id: None,
+            pairing_file,
+            label: "LocationLabValidation".to_string(),
+        };
+        let connection = timeout(Duration::from_secs(8), CoreDeviceProxy::connect(&provider)).await;
+        if let Ok(Ok(proxy)) = connection {
+            return serve_with_proxy(proxy).await;
+        }
+    }
+
+    Err("could not establish a Lockdown session with an iPhone on Wi-Fi".into())
+}
+
+async fn discover_wifi_candidates() -> HelperResult<Vec<Ipv4Addr>> {
+    let mdns = mdns_sd::ServiceDaemon::new().map_err(|_| "iPhone not found on Wi-Fi")?;
+    let service_type = "_remotepairing._tcp.local.";
+    let receiver = match mdns.browse(service_type) {
+        Ok(receiver) => receiver,
+        Err(_) => {
+            let _ = mdns.shutdown();
+            return Err("iPhone not found on Wi-Fi".into());
+        }
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut addresses = Vec::new();
+
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match timeout(remaining, receiver.recv_async()).await {
+            Ok(Ok(mdns_sd::ServiceEvent::ServiceResolved(service))) => {
+                let remaining = 256_usize.saturating_sub(addresses.len());
+                addresses.extend(service.get_addresses_v4().into_iter().take(remaining));
+            }
+            Ok(Ok(_)) => {}
+            _ => break,
+        }
+    }
+
+    let _ = mdns.stop_browse(service_type);
+    let _ = mdns.shutdown();
+    let mut candidates = ordered_wifi_candidates(addresses);
+    candidates.truncate(16);
+    Ok(candidates)
+}
+
+fn ordered_wifi_candidates(addresses: impl IntoIterator<Item = Ipv4Addr>) -> Vec<Ipv4Addr> {
+    let mut addresses: Vec<_> = addresses.into_iter().collect();
+    addresses.sort_unstable();
+    addresses.dedup();
+    addresses
 }
 
 async fn pair_host(output_path: &str) -> HelperResult<()> {
@@ -231,6 +299,10 @@ async fn serve_remote_pairing(
 
 async fn serve_with_provider(provider: &dyn IdeviceProvider) -> HelperResult<()> {
     let proxy = CoreDeviceProxy::connect(provider).await?;
+    serve_with_proxy(proxy).await
+}
+
+async fn serve_with_proxy(proxy: CoreDeviceProxy) -> HelperResult<()> {
     let rsd_port = proxy.tunnel_info().server_rsd_port;
     let adapter = proxy.create_software_tunnel()?;
     let handle = adapter.to_async_handle();
@@ -430,6 +502,25 @@ mod tests {
     fn single_usb_device_rejects_multiple_usb_devices() {
         let devices = vec![device(Connection::Usb, 7), device(Connection::Usb, 8)];
         assert!(single_usb_device(&devices).is_err());
+    }
+
+    #[test]
+    fn wifi_candidates_are_sorted_and_deduplicated() {
+        let candidates = ordered_wifi_candidates([
+            Ipv4Addr::new(10, 0, 0, 3),
+            Ipv4Addr::new(10, 0, 0, 1),
+            Ipv4Addr::new(10, 0, 0, 3),
+            Ipv4Addr::new(10, 0, 0, 2),
+        ]);
+
+        assert_eq!(
+            candidates,
+            vec![
+                Ipv4Addr::new(10, 0, 0, 1),
+                Ipv4Addr::new(10, 0, 0, 2),
+                Ipv4Addr::new(10, 0, 0, 3),
+            ]
+        );
     }
 
     #[tokio::test]

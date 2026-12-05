@@ -39,12 +39,7 @@ public struct IdevicePersistentTransport: DeveloperTransport {
 
     public func prepare() async throws -> DeviceTransportPreparation {
         if await state.current() == nil {
-            let session = try await runner.start()
-            let line = try await session.nextLine()
-            guard line == "ready" else {
-                await session.close()
-                throw RuntimeError.backendUnavailable
-            }
+            let session = try await startReadySessionWithBackoff()
             await state.store(session)
         }
         return DeviceTransportPreparation(authorizedDevice: true, locationServiceAvailable: true)
@@ -97,6 +92,31 @@ public struct IdevicePersistentTransport: DeveloperTransport {
         await session.close()
     }
 
+    private func startReadySessionWithBackoff() async throws -> any PersistentCommandSession {
+        var backoffNanoseconds: UInt64 = 250_000_000
+        while !Task.isCancelled {
+            do {
+                let session = try await runner.start()
+                do {
+                    guard try await session.nextLine() == "ready" else {
+                        throw RuntimeError.backendUnavailable
+                    }
+                    return session
+                } catch {
+                    await session.close()
+                    throw error
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                guard !Task.isCancelled else { throw CancellationError() }
+                try await Task.sleep(nanoseconds: backoffNanoseconds)
+                backoffNanoseconds = min(backoffNanoseconds * 2, 30_000_000_000)
+            }
+        }
+        throw CancellationError()
+    }
+
     private func preparedSession() async throws -> any PersistentCommandSession {
         guard let session = await state.current() else { throw RuntimeError.backendUnavailable }
         return session
@@ -113,6 +133,7 @@ public struct ProcessPersistentCommandRunner: PersistentCommandRunning {
     private enum Connection: Sendable {
         case usb
         case tcp(deviceIP: String, pairingFilePath: String)
+        case wifi(pairingFilePath: String)
         case remotePairing(deviceIP: String, pairingFilePath: String, port: UInt16)
     }
 
@@ -131,6 +152,16 @@ public struct ProcessPersistentCommandRunner: PersistentCommandRunning {
 
     public static func usb(executablePath: String) -> ProcessPersistentCommandRunner {
         ProcessPersistentCommandRunner(executablePath: executablePath, connection: .usb)
+    }
+
+    public static func wifi(
+        executablePath: String,
+        pairingFilePath: String
+    ) -> ProcessPersistentCommandRunner {
+        ProcessPersistentCommandRunner(
+            executablePath: executablePath,
+            connection: .wifi(pairingFilePath: pairingFilePath)
+        )
     }
 
     public static func remotePairing(
@@ -156,6 +187,9 @@ public struct ProcessPersistentCommandRunner: PersistentCommandRunning {
                 throw RuntimeError.backendUnavailable
             }
             arguments = ["serve", "tcp", deviceIP, pairingFilePath]
+        case let .wifi(pairingFilePath):
+            guard validPath(pairingFilePath) else { throw RuntimeError.backendUnavailable }
+            arguments = ["serve", "wifi", pairingFilePath]
         case let .remotePairing(deviceIP, pairingFilePath, port):
             guard validDeviceIP(deviceIP), validPath(pairingFilePath), port != 0 else {
                 throw RuntimeError.backendUnavailable

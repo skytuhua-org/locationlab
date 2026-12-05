@@ -1,4 +1,5 @@
 import XCTest
+@preconcurrency import Network
 @testable import HostRelay
 import LocationContracts
 
@@ -73,6 +74,23 @@ private actor FakeController: SessionControlling {
 }
 
 final class HostRelayTests: XCTestCase {
+    func testEndpointClientConnectsUsingNetworkEndpoint() async throws {
+        let server = HostRelayServer(session: FakeController(), token: "endpoint-token", port: 0)
+        let port = try await server.start()
+        let endpointPort = try XCTUnwrap(NWEndpoint.Port(rawValue: port))
+        let endpoint = NWEndpoint.hostPort(
+            host: NWEndpoint.Host("127.0.0.1"),
+            port: endpointPort
+        )
+        let client = HostRelayClient(endpoint: endpoint, token: "endpoint-token")
+        defer { Task { await server.cancel() } }
+
+        let snapshot = try await client.validateConnection()
+
+        XCTAssertEqual(snapshot.phase, .idle)
+        await client.disconnect()
+    }
+
     func testLoopbackRelayRoundTripsSessionContract() async throws {
         let controller = FakeController()
         let server = HostRelayServer(session: controller, token: "correct-token", port: 0)

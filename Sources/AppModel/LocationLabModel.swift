@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import LocationContracts
+import HostRelay
 
 @MainActor
 @Observable
@@ -77,9 +78,16 @@ public final class LocationLabModel {
     /// Connects the composed session controller to an operator-owned Mac host relay.
     /// Returns true only after the host answered a snapshot request with the supplied token.
     @discardableResult
-    public func connectHostRelay(host: String, portText: String, token: String) async -> Bool {
+    public func connectHostRelay(
+        host: String,
+        portText: String,
+        token: String,
+        reportConnectionFeedback: Bool = true
+    ) async -> Bool {
         guard let switchable = dependencies.session as? SwitchableSessionController else {
-            state.errorMessage = "This build does not include host-relay control."
+            if reportConnectionFeedback {
+                state.errorMessage = "This build does not include host-relay control."
+            }
             return false
         }
         let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -88,29 +96,83 @@ public final class LocationLabModel {
               portNumber != 0,
               token.count >= 16,
               !token.contains("\n"), !token.contains("\r") else {
-            state.errorMessage = "Enter the host address, port, and token shown by locationlab-host serve."
+            if reportConnectionFeedback {
+                state.errorMessage = "Enter the host address, port, and token shown by locationlab-host serve."
+            }
             return false
         }
         let reconnectingSameEndpoint = connectedHostRelayHost == trimmedHost && connectedHostRelayPort == portNumber
         guard reconnectingSameEndpoint || (state.activeSessionKind == .none && !state.isStarting && !state.isStopping),
               !state.isConfiguringHostRelay else {
-            state.errorMessage = "Stop the active session before changing the host relay."
+            if reportConnectionFeedback {
+                state.errorMessage = "Stop the active session before changing the host relay."
+            }
             return false
         }
 
         state.isConfiguringHostRelay = true
-        state.errorMessage = nil
-        state.noticeMessage = nil
+        if reportConnectionFeedback {
+            state.errorMessage = nil
+            state.noticeMessage = nil
+        }
         do {
             let snapshot = try await switchable.connectRelay(host: trimmedHost, port: portNumber, token: token)
             state.hostRelayConnected = true
             connectedHostRelayHost = trimmedHost
             connectedHostRelayPort = portNumber
             state.session = snapshot
-            state.noticeMessage = "Connected to the Mac host relay. Physical-device behavior remains host-controlled and is not independently verified by this app."
+            if reportConnectionFeedback {
+                state.noticeMessage = "Connected to the Mac host relay. Physical-device behavior remains host-controlled and is not independently verified by this app."
+            }
         } catch {
             state.hostRelayConnected = false
-            state.errorMessage = "Could not connect to the Mac host relay. Check the address, port, token, network, and running host process."
+            if reportConnectionFeedback {
+                state.errorMessage = "Could not connect to the Mac host relay. Check the address, port, token, network, and running host process."
+            }
+        }
+        state.isConfiguringHostRelay = false
+        return state.hostRelayConnected
+    }
+
+    @discardableResult
+    public func connectHostRelay(
+        client: HostRelayClient,
+        reportConnectionFeedback: Bool = true
+    ) async -> Bool {
+        guard let switchable = dependencies.session as? SwitchableSessionController else {
+            if reportConnectionFeedback {
+                state.errorMessage = "This build does not include host-relay control."
+            }
+            return false
+        }
+        guard (state.activeSessionKind == .none || state.hostRelayConnected),
+              !state.isStarting, !state.isStopping,
+              !state.isConfiguringHostRelay else {
+            if reportConnectionFeedback {
+                state.errorMessage = "Stop the active session before changing the host relay."
+            }
+            return false
+        }
+
+        state.isConfiguringHostRelay = true
+        if reportConnectionFeedback {
+            state.errorMessage = nil
+            state.noticeMessage = nil
+        }
+        do {
+            let snapshot = try await switchable.connectRelay(client: client)
+            state.hostRelayConnected = true
+            connectedHostRelayHost = nil
+            connectedHostRelayPort = nil
+            state.session = snapshot
+            if reportConnectionFeedback {
+                state.noticeMessage = "Connected to the Mac host relay. Physical-device behavior remains host-controlled and is not independently verified by this app."
+            }
+        } catch {
+            state.hostRelayConnected = false
+            if reportConnectionFeedback {
+                state.errorMessage = "Could not connect to the Mac host relay."
+            }
         }
         state.isConfiguringHostRelay = false
         return state.hostRelayConnected

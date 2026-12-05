@@ -1,6 +1,8 @@
+import Foundation
 import SwiftUI
 import LocationContracts
 import AppModel
+import HostRelay
 
 enum DrivePinTarget: Equatable {
     case origin
@@ -29,7 +31,8 @@ struct SetupView: View {
     @State private var recenterToken = 0
     @State private var showSettingsSheet = false
     @State private var isSheetCollapsed = false
-    @State private var attemptedAutomaticRelayConnect = false
+    @State private var relayDiscovery = HostRelayDiscovery()
+    @State private var isSearchingHostRelay = false
 
     private var isCompactHeight: Bool {
         verticalSizeClass == .compact
@@ -120,20 +123,28 @@ struct SetupView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showSettingsSheet) {
-            DiagnosticsView(model: model)
+            DiagnosticsView(model: model, isSearchingHostRelay: isSearchingHostRelay)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
         .onAppear {
             syncHoldFromModel()
             syncDriveFromModel()
-            connectSavedHostRelayIfNeeded()
         }
         .onChange(of: model.state.holdCoordinate) { _, _ in
             syncHoldFromModel()
         }
         .task(id: activeGPXTrackIdentity) {
             await loadSelectedGPXSegments()
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else {
+                relayDiscovery.cancel()
+                return
+            }
+            await model.sceneDidBecomeActive()
+            importHostRelayProvision()
+            await connectHostRelayWhileActive()
         }
         .task(id: sessionPollingID) {
             guard scenePhase == .active, PlaybackPanel.shouldDisplay(for: model.state) else { return }
@@ -145,10 +156,12 @@ struct SetupView: View {
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .active:
-                Task { await model.sceneDidBecomeActive() }
+                break
             case .inactive, .background:
+                relayDiscovery.cancel()
                 model.sceneDidBecomeInactive()
             @unknown default:
+                relayDiscovery.cancel()
                 model.sceneDidBecomeInactive()
             }
         }
@@ -590,15 +603,50 @@ struct SetupView: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tint.opacity(0.3), lineWidth: 1))
     }
 
-    private func connectSavedHostRelayIfNeeded() {
-        guard !attemptedAutomaticRelayConnect,
-              !model.state.hostRelayConnected,
+    private func importHostRelayProvision() {
+        guard let applicationSupport = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first else { return }
+        let directory = applicationSupport.appendingPathComponent("LocationLab", isDirectory: true)
+        _ = try? HostRelayProvisioning.consume(in: directory) { provision in
+            guard let port = UInt16(exactly: provision.port) else { return false }
+            return HostRelaySettingsStore.saveProvisioning(token: provision.token, port: port)
+        }
+    }
+
+    private func connectHostRelayWhileActive() async {
+        guard !model.state.hostRelayConnected,
               !model.state.isConfiguringHostRelay else { return }
-        attemptedAutomaticRelayConnect = true
         let settings = HostRelaySettingsStore.load()
-        guard !settings.host.isEmpty, !settings.port.isEmpty, !settings.token.isEmpty else { return }
-        Task {
-            _ = await model.connectHostRelay(host: settings.host, portText: settings.port, token: settings.token)
+        guard !settings.token.isEmpty else { return }
+        isSearchingHostRelay = true
+        defer { isSearchingHostRelay = false }
+
+        if !settings.host.isEmpty, !settings.port.isEmpty,
+           await model.connectHostRelay(
+                host: settings.host,
+                portText: settings.port,
+                token: settings.token,
+                reportConnectionFeedback: false
+           ) {
+            return
+        }
+
+        var backoffNanoseconds: UInt64 = 1_000_000_000
+        while !Task.isCancelled, scenePhase == .active, !model.state.hostRelayConnected {
+            if let endpoint = await relayDiscovery.firstEndpoint() {
+                let client = HostRelayClient(endpoint: endpoint, token: settings.token)
+                if await model.connectHostRelay(client: client, reportConnectionFeedback: false) {
+                    return
+                }
+            }
+            do {
+                try await Task.sleep(nanoseconds: backoffNanoseconds)
+            } catch {
+                return
+            }
+            backoffNanoseconds = min(backoffNanoseconds * 2, 30_000_000_000)
         }
     }
 

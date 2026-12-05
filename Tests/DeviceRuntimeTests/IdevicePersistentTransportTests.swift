@@ -30,6 +30,23 @@ private struct FakePersistentRunner: PersistentCommandRunning {
     func start() async throws -> any PersistentCommandSession { session }
 }
 
+private actor RetryableFakeRunner: PersistentCommandRunning {
+    private let session: any PersistentCommandSession
+    private var attempts = 0
+
+    init(session: any PersistentCommandSession) {
+        self.session = session
+    }
+
+    func start() async throws -> any PersistentCommandSession {
+        attempts += 1
+        if attempts == 1 { throw RuntimeError.backendUnavailable }
+        return session
+    }
+
+    func attemptCount() -> Int { attempts }
+}
+
 final class IdevicePersistentTransportTests: XCTestCase {
     func testPrepareConsumesReadyAndKeepsSessionOpen() async throws {
         let session = FakePersistentSession(incoming: ["ready"])
@@ -37,6 +54,17 @@ final class IdevicePersistentTransportTests: XCTestCase {
         let preparation = try await transport.prepare()
         XCTAssertTrue(preparation.authorizedDevice)
         XCTAssertTrue(preparation.locationServiceAvailable)
+    }
+
+    func testPrepareRetriesAfterHelperExitWithBackoff() async throws {
+        let session = FakePersistentSession(incoming: ["ready"])
+        let runner = RetryableFakeRunner(session: session)
+        let transport = IdevicePersistentTransport(runner: runner)
+
+        _ = try await transport.prepare()
+
+        let attempts = await runner.attemptCount()
+        XCTAssertEqual(attempts, 2)
     }
 
     func testSetAndClearUsePersistentSessionAndServiceAcknowledgement() async throws {
@@ -135,6 +163,36 @@ final class ProcessPersistentCommandSessionTests: XCTestCase {
         let preparation = try await transport.prepare()
         XCTAssertTrue(preparation.authorizedDevice)
         XCTAssertTrue(preparation.locationServiceAvailable)
+        await transport.close()
+    }
+
+    func testWifiRunnerUsesWifiHelperMode() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let helper = directory.appendingPathComponent("fake-wifi-helper.py")
+        let script = """
+        #!/usr/bin/env python3
+        import sys
+        if sys.argv[1:] != ['serve', 'wifi', 'pairing.plist']:
+            sys.exit(2)
+        print('ready', flush=True)
+        for raw in sys.stdin:
+            if raw.strip() == 'close':
+                print('closed', flush=True)
+                break
+        """
+        try script.write(to: helper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+
+        let transport = IdevicePersistentTransport(
+            runner: ProcessPersistentCommandRunner.wifi(
+                executablePath: helper.path,
+                pairingFilePath: "pairing.plist"
+            )
+        )
+        let preparation = try await transport.prepare()
+        XCTAssertTrue(preparation.authorizedDevice)
         await transport.close()
     }
 

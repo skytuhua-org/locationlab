@@ -8,6 +8,7 @@ public actor HostRelayClient: SessionControlling {
     private var host: String
     private var port: UInt16
     private var token: String
+    private var endpoint: NWEndpoint?
     private var connection: NWConnection?
     private var nextRequestID: UInt64 = 0
     private var performInFlight = false
@@ -17,12 +18,29 @@ public actor HostRelayClient: SessionControlling {
         self.host = host
         self.port = port
         self.token = token
+        self.endpoint = nil
+    }
+
+    public init(endpoint: NWEndpoint, token: String) {
+        self.host = ""
+        self.port = 0
+        self.token = token
+        self.endpoint = endpoint
     }
 
     public func updateConfiguration(host: String, port: UInt16, token: String) {
         self.host = host
         self.port = port
         self.token = token
+        self.endpoint = nil
+        resetConnection()
+    }
+
+    public func updateConfiguration(endpoint: NWEndpoint, token: String) {
+        self.host = ""
+        self.port = 0
+        self.token = token
+        self.endpoint = endpoint
         resetConnection()
     }
 
@@ -100,9 +118,9 @@ public actor HostRelayClient: SessionControlling {
     private func perform(_ template: HostRelayRequest) async throws -> HostRelayResponse {
         await acquirePerformTurn()
         defer { releasePerformTurn() }
-        guard !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !token.isEmpty,
-              port != 0 else { throw ContractError.unavailable }
+        let hasConfiguredEndpoint = endpoint != nil
+            || (!host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && port != 0)
+        guard hasConfiguredEndpoint, !token.isEmpty else { throw ContractError.unavailable }
         nextRequestID &+= 1
         var request = template
         request.id = nextRequestID
@@ -154,8 +172,13 @@ public actor HostRelayClient: SessionControlling {
 
     private func ensureConnection() async throws -> NWConnection {
         if let connection { return connection }
-        guard let endpointPort = NWEndpoint.Port(rawValue: port) else { throw ContractError.invalidInput }
-        let connection = NWConnection(host: NWEndpoint.Host(host), port: endpointPort, using: .tcp)
+        let connection: NWConnection
+        if let endpoint {
+            connection = NWConnection(to: endpoint, using: .tcp)
+        } else {
+            guard let endpointPort = NWEndpoint.Port(rawValue: port) else { throw ContractError.invalidInput }
+            connection = NWConnection(host: NWEndpoint.Host(host), port: endpointPort, using: .tcp)
+        }
         try await connection.startAndWait(timeoutSeconds: 3)
         self.connection = connection
         return connection

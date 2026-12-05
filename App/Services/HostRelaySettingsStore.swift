@@ -25,7 +25,14 @@ enum HostRelaySettingsStore {
     static func save(_ settings: HostRelaySettings) {
         UserDefaults.standard.set(settings.host, forKey: hostKey)
         UserDefaults.standard.set(settings.port, forKey: portKey)
-        saveToken(settings.token)
+        _ = saveToken(settings.token)
+    }
+
+    static func saveProvisioning(token: String, port: UInt16) -> Bool {
+        guard port != 0, saveToken(token) else { return false }
+        UserDefaults.standard.set("", forKey: hostKey)
+        UserDefaults.standard.set(String(port), forKey: portKey)
+        return true
     }
 
     private static var baseQuery: [String: Any] {
@@ -36,13 +43,19 @@ enum HostRelaySettingsStore {
         ]
     }
 
-    private static func saveToken(_ token: String) {
+    @discardableResult
+    private static func saveToken(_ token: String) -> Bool {
         let data = Data(token.utf8)
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary)
+        guard updateStatus == errSecItemNotFound else { return updateStatus == errSecSuccess }
         var query = baseQuery
-        SecItemDelete(query as CFDictionary)
         query[kSecValueData as String] = data
         query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(query as CFDictionary, nil)
+        return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
     }
 
     private static func loadToken() -> String? {
