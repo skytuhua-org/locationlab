@@ -158,9 +158,9 @@ except Exception:
 PY
 chmod 600 "$pairing_file"
 
-MODE=wifi Scripts/install-host-relay-agent.sh "$port"
+MODE=wifi Scripts/install-host-relay-agent.sh "$port" >/dev/null
 token="$(<"$token_file")"
-if ! [[ "$token" =~ ^[[:alnum:]-]{16,256}$ ]]; then
+if ! [[ "$token" =~ ^[[:alnum:]-]{16,255}$ ]]; then
   echo 'The relay token file is invalid.' >&2
   exit 1
 fi
