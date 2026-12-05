@@ -74,6 +74,8 @@ The current release composition uses PreviewBackend. Successful installation doe
 
 With the iPhone on the same Wi-Fi, run `Scripts/setup-wireless.sh` once from the repository root. Use a cable only if `devicectl` cannot see the iPhone.
 
+On first use, click Allow when macOS asks to let LocationLab Relay find devices on the local network.
+
 ## 3. Validate on a physical iPhone
 
 Follow [device matrix](device-matrix.md) and [physical test report](evidence/device-report-template.md). Record independently observed coordinates, timestamps, accuracy and source information locally; only publish redacted statistics. Begin with hold/clear and known synthetic locations. Do not run movement or leave a session active until clear/recovery is established. A service receipt alone is not proof of observed location. Stop on uncertainty, explain state accurately and follow a validated recovery procedure.

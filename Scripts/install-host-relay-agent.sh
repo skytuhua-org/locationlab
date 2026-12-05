@@ -41,6 +41,15 @@ if [[ ! -x "$host_binary" || ! -x "$helper_binary" ]]; then
   exit 1
 fi
 
+launch_host_binary="$host_binary"
+launch_helper_binary="$helper_binary"
+if [[ "$mode" == wifi ]]; then
+  Scripts/build-locationlab-relay-app.sh "$config_dir" "$host_binary" "$helper_binary"
+  relay_bundle="$config_dir/LocationLab Relay.app/Contents/MacOS"
+  launch_host_binary="$relay_bundle/locationlab-host"
+  launch_helper_binary="$relay_bundle/locationlab-location-helper"
+fi
+
 token_file="$config_dir/host-relay-token"
 if [[ ! -s "$token_file" ]]; then
   python3 - <<'PY' > "$token_file"
@@ -60,7 +69,7 @@ for _ in {1..50}; do
   launchctl print "$domain/$label" >/dev/null 2>&1 || break
   sleep 0.2
 done
-HOST_BINARY="$host_binary" HELPER_BINARY="$helper_binary" TOKEN="$token" RELAY_PORT="$port" MODE="$mode" PAIRING_FILE="$pairing_file" python3 - <<'PY' > "$plist"
+HOST_BINARY="$launch_host_binary" HELPER_BINARY="$launch_helper_binary" TOKEN="$token" RELAY_PORT="$port" MODE="$mode" PAIRING_FILE="$pairing_file" python3 - <<'PY' > "$plist"
 import os
 import plistlib
 import sys
@@ -77,7 +86,7 @@ else:
         os.environ['TOKEN'], os.environ['RELAY_PORT'],
     ]
 
-plistlib.dump({
+job = {
     'Label': 'org.skytuhua.locationlab.hostrelay',
     'ProgramArguments': arguments,
     'RunAtLoad': True,
@@ -85,7 +94,11 @@ plistlib.dump({
     'ProcessType': 'Background',
     'StandardOutPath': os.path.expanduser('~/Library/Application Support/LocationLab/host-relay.log'),
     'StandardErrorPath': os.path.expanduser('~/Library/Application Support/LocationLab/host-relay.log'),
-}, sys.stdout.buffer)
+}
+if mode == 'wifi':
+    job['AssociatedBundleIdentifiers'] = ['org.skytuhua.locationlab.relay']
+
+plistlib.dump(job, sys.stdout.buffer)
 PY
 chmod 600 "$plist"
 
