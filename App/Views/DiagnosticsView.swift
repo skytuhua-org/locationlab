@@ -39,14 +39,30 @@ struct DiagnosticsView: View {
                                 }
                             }
                         }
+                        .buttonStyle(.borderedProminent)
                         .disabled(model.state.isConfiguringHostRelay)
                         if model.state.hostRelayConnected {
                             Button("Disconnect") {
                                 Task { _ = await model.disconnectHostRelay() }
                             }
+                            .buttonStyle(.bordered)
                             .disabled(model.state.isConfiguringHostRelay)
                         }
-                        if model.state.isConfiguringHostRelay { ProgressView() }
+                        if model.state.isConfiguringHostRelay {
+                            ProgressView()
+                            Text("Connecting…")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if let errorMessage = model.state.errorMessage {
+                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    } else if let noticeMessage = model.state.noticeMessage {
+                        Label(noticeMessage, systemImage: "checkmark.circle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.green)
                     }
                     Text("Use only on a trusted network. The Mac host terminal shows the current address, port, and token.")
                         .font(.footnote)
