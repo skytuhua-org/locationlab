@@ -40,6 +40,7 @@ echo "Selected emulator: $SERIAL"
 
 adb -s "$SERIAL" shell getprop ro.build.fingerprint | tr -d '\r' | tee "$OUTPUT_DIR/image-fingerprint.txt"
 adb -s "$SERIAL" shell getprop ro.build.version.sdk | tr -d '\r' | tee "$OUTPUT_DIR/api-level.txt"
+find /tmp /run "$HOME" -maxdepth 4 -name 'pid_*.ini' 2>/dev/null | tee "$OUTPUT_DIR/pid-ini-paths.txt" || true
 
 echo "=== 2. Building and installing Controller & Observer APKs ==="
 ./gradlew :controller-app:assembleDebug :observer-app:assembleDebug

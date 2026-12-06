@@ -132,8 +132,27 @@ class AvdDiscovery(
             env["XDG_RUNTIME_DIR"]?.takeIf { it.isNotBlank() }?.let {
                 add(Paths.get(it).resolve("avd/running"))
             }
-            add(Paths.get("/tmp/android-${env["USER"] ?: "user"}/avd/running"))
+            env["XDG_CACHE_HOME"]?.takeIf { it.isNotBlank() }?.let {
+                add(Paths.get(it).resolve("avd/running"))
+            }
+            add(userHome.resolve(".cache/avd/running"))
+            env["ANDROID_AVD_HOME"]?.takeIf { it.isNotBlank() }?.let {
+                add(Paths.get(it).resolve("running"))
+            }
+            val userName = env["USER"]?.takeIf { it.isNotBlank() } ?: System.getProperty("user.name", "user")
+            add(Paths.get("/tmp/android-$userName/avd/running"))
             add(userHome.resolve(".android/avd/running"))
+            val runUser = Paths.get("/run/user")
+            if (Files.isDirectory(runUser)) {
+                runCatching {
+                    Files.list(runUser).use { stream ->
+                        stream.filter { Files.isDirectory(it) }.forEach { uidDir ->
+                            val candidate = uidDir.resolve("avd/running")
+                            if (Files.isDirectory(candidate)) add(candidate)
+                        }
+                    }
+                }
+            }
         }
     }.distinct()
 
@@ -214,6 +233,28 @@ class AvdDiscovery(
                 adbDevice = adbEntry,
                 grpcToken = record.grpcToken,
                 grpcJwksDir = record.grpcJwksDir,
+            )
+        }
+
+        val matchedSerials = results.mapTo(mutableSetOf()) { it.identity.serial }
+        for (adbEntry in adbDevices) {
+            if (!adbEntry.isEmulator || !adbEntry.isOnline) continue
+            if (adbEntry.serial in matchedSerials) continue
+            val avdName = adbEntry.device?.takeIf { it.isNotBlank() } ?: adbEntry.serial
+            val identity = EmulatorIdentity(
+                avdName = avdName,
+                serial = adbEntry.serial,
+                pid = 1L,
+                bootEpochMillis = 0L,
+                grpcPort = null,
+                grpcHost = "127.0.0.1",
+            )
+            results += DiscoveredEmulator(
+                identity = identity,
+                discoveryRecord = null,
+                adbDevice = adbEntry,
+                grpcToken = null,
+                grpcJwksDir = null,
             )
         }
 
