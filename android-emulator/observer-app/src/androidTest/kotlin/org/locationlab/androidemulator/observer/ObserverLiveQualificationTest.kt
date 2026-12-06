@@ -39,7 +39,7 @@ class ObserverLiveQualificationTest {
 
             for (sensorType in requiredTypes) {
                 val meta = metadata.firstOrNull { it.sensorType == sensorType }
-                val samples = sensorCollector.snapshot(sensorType)
+                val samples = sensorCollector.snapshotFor(sensorType)
                 Log.i(
                     TAG,
                     "Required raw sensor type=$sensorType available=${meta?.available} " +
@@ -67,7 +67,7 @@ class ObserverLiveQualificationTest {
             )
             for (sensorType in optionalTypes) {
                 val meta = metadata.firstOrNull { it.sensorType == sensorType }
-                val samples = sensorCollector.snapshot(sensorType)
+                val samples = sensorCollector.snapshotFor(sensorType)
                 Log.i(
                     TAG,
                     "Optional virtual sensor type=$sensorType available=${meta?.available} " +

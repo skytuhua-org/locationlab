@@ -355,7 +355,7 @@ fun main(args: Array<String>) {
                 val rotStatus = grpcTransport.setPhysicalModel(
                     PhysicalModelParameter(PhysicalModelTarget.ROTATION, listOf(0.0, 90.0, 0.0)),
                 )
-                delay(250L)
+                delay(600L)
                 val afterRot = grpcTransport.readBack(setOf(SensorChannel.ACCELEROMETER)).firstOrNull()?.values
                 // Restore rotation back to baseline [0, 0, 0]
                 grpcTransport.setPhysicalModel(
