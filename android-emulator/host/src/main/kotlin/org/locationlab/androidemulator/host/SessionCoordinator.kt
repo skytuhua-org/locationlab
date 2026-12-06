@@ -1,7 +1,11 @@
 package org.locationlab.androidemulator.host
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.locationlab.androidemulator.bridge.BaselineCapture
@@ -81,6 +85,7 @@ class SessionCoordinator(
     private val clock: HostClock = HostClock.SYSTEM,
     private val developerBaselineFallback: GeoCoordinate? = null,
     private val onSnapshotUpdated: (SessionSnapshot) -> Unit = {},
+    private val autoSchedule: Boolean = false,
 ) {
     private val mutex = Mutex()
     private val readbackTracker = ChannelReadbackTracker(clock)
@@ -193,7 +198,7 @@ class SessionCoordinator(
      * Exposed so both the periodic scheduler and deterministic unit tests can drive frames.
      */
     suspend fun stepSimulationFrame(dtSeconds: Double): Boolean {
-        val (bundle, arrivedDriveBack) = mutex.withLock {
+        val (bundle, arrivedDriveBack, snapshotToEmit) = mutex.withLock {
             if (state != SessionState.RUNNING && state != SessionState.HOLDING && state != SessionState.DRIVING_BACK) {
                 return false
             }
@@ -225,10 +230,12 @@ class SessionCoordinator(
             val totalDur = timeline.totalDurationSeconds
             val reachedEnd = totalDur != null && executionTimeSeconds >= totalDur
             var shouldAutoRestore = false
+            var stateChanged = false
 
             if (reachedEnd) {
                 if (state == SessionState.RUNNING) {
                     transitionToLocked(SessionState.HOLDING)
+                    stateChanged = true
                 } else if (state == SessionState.DRIVING_BACK) {
                     shouldAutoRestore = true
                 }
@@ -252,10 +259,16 @@ class SessionCoordinator(
             } else {
                 null
             }
-            SensorBundle(frame = frameId, gps = gpsFix, raw = raw) to shouldAutoRestore
+            val snap = if (autoSchedule && (seq == 0L || stateChanged || seq % 5L == 0L)) {
+                buildSnapshotLocked()
+            } else {
+                null
+            }
+            Triple(SensorBundle(frame = frameId, gps = gpsFix, raw = raw), shouldAutoRestore, snap)
         }
 
         frameDispatcher.submit(bundle)
+        snapshotToEmit?.let(onSnapshotUpdated)
 
         if (arrivedDriveBack) {
             // Drive Back alone automatically restores and releases control on arrival
@@ -497,6 +510,7 @@ class SessionCoordinator(
 
         val targetState = if (timeline.isHoldOnly) SessionState.HOLDING else SessionState.RUNNING
         transitionToLocked(targetState)
+        startSchedulerLocked()
 
         return CommandResult(
             requestId = requestId,
@@ -516,6 +530,7 @@ class SessionCoordinator(
             )
         }
         transitionToLocked(SessionState.PAUSED)
+        stopSchedulerLocked()
         return CommandResult(requestId = requestId, status = ResultStatus.OK, snapshot = buildSnapshotLocked())
     }
 
@@ -530,6 +545,7 @@ class SessionCoordinator(
             )
         }
         transitionToLocked(SessionState.RUNNING)
+        startSchedulerLocked()
         return CommandResult(requestId = requestId, status = ResultStatus.OK, snapshot = buildSnapshotLocked())
     }
 
@@ -667,6 +683,7 @@ class SessionCoordinator(
         currentIdentity = currentIdentity?.nextRevision()
         currentIdentity?.let { journal.updateActiveSession(it) }
         transitionToLocked(SessionState.DRIVING_BACK)
+        startSchedulerLocked()
         return CommandResult(requestId = requestId, status = ResultStatus.OK, snapshot = buildSnapshotLocked())
     }
 
@@ -824,6 +841,24 @@ class SessionCoordinator(
             if (state == SessionState.RUNNING || state == SessionState.DRIVING_BACK) {
                 transitionToLocked(SessionState.PAUSED)
                 onSnapshotUpdated(buildSnapshotLocked())
+            }
+        }
+    }
+
+    private fun startSchedulerLocked() {
+        if (!autoSchedule) return
+        stopSchedulerLocked()
+        schedulerJob = scope.launch(Dispatchers.Default) {
+            // Dispatch frame 0 immediately so Hold/Drive GPS lands right away.
+            if (!stepSimulationFrame(0.0)) return@launch
+            var lastNanos = clock.nanoTime()
+            while (isActive) {
+                delay(50L)
+                val nowNanos = clock.nanoTime()
+                val dt = ((nowNanos - lastNanos).coerceAtLeast(1_000_000L) / 1_000_000_000.0)
+                    .coerceIn(0.005, 0.25)
+                lastNanos = nowNanos
+                if (!stepSimulationFrame(dt)) break
             }
         }
     }

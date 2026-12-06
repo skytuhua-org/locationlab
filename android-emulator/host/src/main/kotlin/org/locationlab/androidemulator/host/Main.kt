@@ -202,6 +202,7 @@ fun main(args: Array<String>) {
                     timelineCompiler = SimulationCoreTimelineCompiler(routingProvider = routingProvider),
                     routingGateway = RoutingHostGateway(routingProvider = routingProvider, searchProvider = searchProvider),
                     onSnapshotUpdated = { snap -> eventBus.tryEmit(SnapshotUpdated(snap)) },
+                    autoSchedule = true,
                 )
                 val snapshot = coordinator.connect(target.identity)
                 val controlServer = ControlServer(
