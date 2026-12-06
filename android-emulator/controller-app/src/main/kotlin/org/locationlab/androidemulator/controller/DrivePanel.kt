@@ -1,23 +1,32 @@
 package org.locationlab.androidemulator.controller
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.locationlab.androidemulator.domain.GeoCoordinate
 import org.locationlab.androidemulator.protocol.PlaceResult
 import java.util.Locale
 
@@ -39,98 +48,240 @@ fun DrivePanel(
             .testTag("drive_panel"),
     ) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("Origin", style = MaterialTheme.typography.labelMedium)
-            FilterChip(
-                selected = uiState.driveUseCurrentLocation,
-                onClick = { onOriginModeChange(true) },
-                enabled = !locked,
-                label = { Text("Current Location") },
-                modifier = Modifier
-                    .sizeIn(minHeight = 48.dp)
-                    .testTag("drive_origin_current"),
+            Text(
+                text = "Drive Route",
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    color = LabColors.InkPrimary,
+                ),
             )
-            FilterChip(
-                selected = !uiState.driveUseCurrentLocation,
-                onClick = { onOriginModeChange(false) },
-                enabled = !locked,
-                label = { Text("Selected Pin") },
-                modifier = Modifier
-                    .sizeIn(minHeight = 48.dp)
-                    .testTag("drive_origin_pin"),
-            )
-        }
-
-        if (!uiState.driveUseCurrentLocation) {
-            val originText = uiState.driveOriginPin?.let { pin ->
-                String.format(Locale.US, "Origin pin: %.5f, %.5f", pin.latitudeDegrees, pin.longitudeDegrees)
-            } ?: "Tap map to set origin pin"
-            Text(originText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            OutlinedTextField(
-                value = uiState.driveDestinationQuery,
-                onValueChange = onDestinationQueryChange,
-                enabled = !locked,
-                singleLine = true,
-                label = { Text("Destination search or tap map") },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("drive_destination_input"),
-            )
-            Button(
-                onClick = onSearchDestination,
-                enabled = !locked && uiState.driveDestinationQuery.isNotBlank(),
-                modifier = Modifier
-                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                    .testTag("drive_search_button"),
-            ) {
-                Text("Find")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CompactOriginChip(
+                    label = "Current",
+                    selected = uiState.driveUseCurrentLocation,
+                    enabled = !locked,
+                    tag = "drive_origin_current",
+                    onClick = { onOriginModeChange(true) },
+                )
+                CompactOriginChip(
+                    label = "Pin A",
+                    selected = !uiState.driveUseCurrentLocation,
+                    enabled = !locked,
+                    tag = "drive_origin_pin",
+                    onClick = { onOriginModeChange(false) },
+                )
             }
         }
 
-        uiState.driveDestinationResults.take(4).forEach { result ->
-            Surface(
-                tonalElevation = 1.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .sizeIn(minHeight = 48.dp)
-                    .clickable(enabled = !locked) { onSelectDestination(result) },
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    Text(result.name, style = MaterialTheme.typography.bodyMedium)
-                    result.address?.let { addr ->
-                        Text(addr, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LabSearchBar(
+            query = uiState.driveDestinationQuery,
+            placeholder = "Search destination",
+            enabled = !locked,
+            inputTag = "drive_destination_input",
+            buttonTag = "drive_search_button",
+            onQueryChange = onDestinationQueryChange,
+            onSearch = onSearchDestination,
+        )
+
+        if (uiState.driveDestinationResults.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                uiState.driveDestinationResults.take(4).forEach { result ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(LabRadii.Tile))
+                            .background(LabColors.ControlFill)
+                            .clickable(enabled = !locked) { onSelectDestination(result) }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = result.name,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    color = LabColors.InkPrimary,
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = result.address ?: String.format(
+                                    Locale.US,
+                                    "%.5f, %.5f",
+                                    result.coordinate.latitudeDegrees,
+                                    result.coordinate.longitudeDegrees,
+                                ),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    color = LabColors.InkSecondary,
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
         }
 
-        val destText = uiState.driveDestinationPin?.let { pin ->
-            String.format(Locale.US, "Destination: %.5f, %.5f", pin.latitudeDegrees, pin.longitudeDegrees)
-        } ?: "Tap map to choose destination"
-        Text(destText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // Side-by-side Origin A & Destination B cards matching iOS DrivingView.endpointSlot
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            EndpointSlotCard(
+                badge = "A",
+                title = "Origin",
+                badgeColor = LabColors.Green,
+                isTargeted = !uiState.driveUseCurrentLocation && uiState.driveOriginPin == null,
+                subtitle = if (uiState.driveUseCurrentLocation) {
+                    uiState.observedTelemetry.gps?.coordinate?.let { formatCoord(it) } ?: "Current GPS"
+                } else {
+                    uiState.driveOriginPin?.let { formatCoord(it) } ?: "Tap map"
+                },
+                onClick = { if (!locked) onOriginModeChange(false) },
+                modifier = Modifier.weight(1f),
+            )
+            EndpointSlotCard(
+                badge = "B",
+                title = "Destination",
+                badgeColor = LabColors.Red,
+                isTargeted = uiState.driveUseCurrentLocation || uiState.driveOriginPin != null,
+                subtitle = uiState.driveDestinationPin?.let { formatCoord(it) } ?: "Tap map",
+                onClick = { if (!locked) onOriginModeChange(true) },
+                modifier = Modifier.weight(1f),
+            )
+        }
 
         uiState.routePreview?.let { preview ->
             val km = preview.distanceMeters / 1000.0
+            Surface(
+                shape = RoundedCornerShape(LabRadii.Tile),
+                color = LabColors.Blue.copy(alpha = 0.09f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        text = "Route ready",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            color = LabColors.Blue,
+                        ),
+                    )
+                    Text(
+                        text = String.format(
+                            Locale.US,
+                            "%.2f km · %s",
+                            km,
+                            SpeedFormatting.formatDurationSeconds(preview.durationSeconds),
+                        ),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            color = LabColors.InkSecondary,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactOriginChip(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = if (selected) LabColors.Blue.copy(alpha = 0.14f) else LabColors.ControlFill,
+        border = if (selected) BorderStroke(1.dp, LabColors.Blue.copy(alpha = 0.45f)) else null,
+        modifier = Modifier.testTag(tag),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.SemiBold,
+                color = if (selected) LabColors.Blue else LabColors.InkSecondary,
+            ),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        )
+    }
+}
+
+@Composable
+private fun EndpointSlotCard(
+    badge: String,
+    title: String,
+    badgeColor: Color,
+    isTargeted: Boolean,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(LabRadii.Tile),
+        color = LabColors.ControlFill,
+        border = if (isTargeted) BorderStroke(1.dp, badgeColor.copy(alpha = 0.65f)) else null,
+        modifier = modifier,
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(badgeColor),
+                ) {
+                    Text(
+                        text = badge,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        color = LabColors.InkPrimary,
+                    ),
+                    maxLines = 1,
+                )
+            }
             Text(
-                text = String.format(
-                    Locale.US,
-                    "Route: %.2f km · %s",
-                    km,
-                    SpeedFormatting.formatDurationSeconds(preview.durationSeconds),
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    color = LabColors.InkSecondary,
                 ),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
 }
+
+private fun formatCoord(coord: GeoCoordinate): String =
+    String.format(Locale.US, "%.4f, %.4f", coord.latitudeDegrees, coord.longitudeDegrees)

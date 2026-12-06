@@ -1,5 +1,6 @@
 package org.locationlab.androidemulator.host
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.locationlab.androidemulator.bridge.AdbConsoleAdapter
 import org.locationlab.androidemulator.bridge.AvdDiscovery
@@ -8,7 +9,19 @@ import org.locationlab.androidemulator.bridge.EmulatorAuthMode
 import org.locationlab.androidemulator.bridge.EmulatorAuthentication
 import org.locationlab.androidemulator.bridge.EmulatorEndpoint
 import org.locationlab.androidemulator.bridge.EmulatorTransport
+import org.locationlab.androidemulator.bridge.SubprocessRunner
+import org.locationlab.androidemulator.protocol.ControlProtocolJson
+import org.locationlab.androidemulator.routing.NominatimSearchProvider
+import org.locationlab.androidemulator.routing.NormalizedRoute
 import org.locationlab.androidemulator.routing.OfflineFixtureRoutingProvider
+import org.locationlab.androidemulator.routing.OsrmRoutingProvider
+import org.locationlab.androidemulator.routing.PlaceResult as RoutingPlaceResult
+import org.locationlab.androidemulator.routing.PlaceSearchProvider
+import org.locationlab.androidemulator.routing.PlaceSearchRequest
+import org.locationlab.androidemulator.routing.ProviderPolicy
+import org.locationlab.androidemulator.routing.RouteRequest
+import org.locationlab.androidemulator.routing.RoutingProvider
+import org.locationlab.androidemulator.routing.RoutingResult
 import java.io.Closeable
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
@@ -114,6 +127,9 @@ fun main(args: Array<String>) {
             println("Connect to running emulator ${record.emulatorIdentity.serial} to execute restore transaction.")
         }
         "start" -> {
+            val oneShot = args.any { it.equals("--once", ignoreCase = true) }
+            val sdk = discovery.discoverSdk()
+            val adbExe = sdk?.adbPath?.toString() ?: "adb"
             val running = discovery.discoverRunningEmulators()
             if (running.isEmpty()) {
                 println("No running Android Emulator AVDs discovered. Start an AVD first.")
@@ -125,15 +141,38 @@ fun main(args: Array<String>) {
                 println("Another LocationLab host already owns AVD '${target.identity.avdName}'.")
                 return
             }
+            val shutdownSignal = CompletableDeferred<Unit>()
             val shutdownHook = Thread {
+                shutdownSignal.complete(Unit)
                 runCatching { ownerLock.close() }
             }
             Runtime.getRuntime().addShutdownHook(shutdownHook)
             runBlocking {
                 val journal = RecoveryJournal(dataDir.resolve("recovery-journal.json"))
                 val gpxRepo = GpxLibraryRepository(dataDir.resolve("gpx-library"))
-                val bootstrap = ControllerBootstrap()
-                val routingProvider = OfflineFixtureRoutingProvider(allowSyntheticGridFallback = true)
+                val bootstrap = ControllerBootstrap(adbExecutable = adbExe)
+                val fallbackRouting = OfflineFixtureRoutingProvider(allowSyntheticGridFallback = true)
+                val livePolicy = ProviderPolicy(
+                    routingBaseUrl = System.getenv("LOCATIONLAB_ROUTING_URL") ?: "https://router.project-osrm.org",
+                    searchBaseUrl = System.getenv("LOCATIONLAB_SEARCH_URL") ?: "https://nominatim.openstreetmap.org",
+                    blockedPublicDemoHosts = emptySet(),
+                )
+                val liveRouting = OsrmRoutingProvider(livePolicy)
+                val liveSearch = NominatimSearchProvider(livePolicy)
+                val routingProvider = object : RoutingProvider {
+                    override suspend fun route(request: RouteRequest): RoutingResult<NormalizedRoute> {
+                        val online = runCatching { liveRouting.route(request) }.getOrNull()
+                        if (online is RoutingResult.Success) return online
+                        return fallbackRouting.route(request)
+                    }
+                }
+                val searchProvider = object : PlaceSearchProvider {
+                    override suspend fun search(request: PlaceSearchRequest): RoutingResult<List<RoutingPlaceResult>> {
+                        val online = runCatching { liveSearch.search(request) }.getOrNull()
+                        if (online is RoutingResult.Success && online.value.isNotEmpty()) return online
+                        return fallbackRouting.search(request)
+                    }
+                }
                 val grpcPort = target.identity.grpcPort
                 val transport: EmulatorTransport = if (grpcPort != null && !target.grpcToken.isNullOrBlank()) {
                     val endpoint = EmulatorEndpoint("127.0.0.1", grpcPort)
@@ -144,7 +183,7 @@ fun main(args: Array<String>) {
                     )
                     ControllerGrpcAdapter(endpoint, auth)
                 } else {
-                    AdbConsoleAdapter(serial = target.identity.serial)
+                    AdbConsoleAdapter(serial = target.identity.serial, adbExecutable = adbExe)
                 }
                 val coordinator = SessionCoordinator(
                     scope = this,
@@ -152,22 +191,50 @@ fun main(args: Array<String>) {
                     journal = journal,
                     gpxRepository = gpxRepo,
                     timelineCompiler = SimulationCoreTimelineCompiler(routingProvider = routingProvider),
-                    routingGateway = RoutingHostGateway(routingProvider = routingProvider, searchProvider = routingProvider),
+                    routingGateway = RoutingHostGateway(routingProvider = routingProvider, searchProvider = searchProvider),
                 )
+                val snapshot = coordinator.connect(target.identity)
                 val controlServer = ControlServer(
                     scope = this,
                     coordinator = coordinator,
                     bootstrap = bootstrap,
                 )
                 val port = controlServer.start()
+                val reversed = bootstrap.setupAdbReverse(
+                    serial = target.identity.serial,
+                    guestPort = port,
+                    hostPort = port,
+                )
+                val avdEpoch = "${target.identity.avdName}:${target.identity.pid}:${target.identity.bootEpochMillis}"
+                val ticket = bootstrap.issueTicket(avdEpoch = avdEpoch, guestPort = port)
+                val ticketJson = ControlProtocolJson.encode(ticket)
+                if (reversed) {
+                    val singleQuoted = "'" + ticketJson.replace("'", "'\"'\"'") + "'"
+                    SubprocessRunner.DEFAULT.run(
+                        listOf(
+                            adbExe,
+                            "-s",
+                            target.identity.serial,
+                            "shell",
+                            "am start -W -n org.locationlab.androidemulator.controller/.MainActivity " +
+                                "--es org.locationlab.androidemulator.EXTRA_BOOTSTRAP_TICKET $singleQuoted",
+                        ),
+                        timeoutMs = 15_000L,
+                    )
+                }
                 println(
                     EmulatorAuthentication.redactSecrets(
-                        "LocationLab host lock acquired for AVD=${target.identity.avdName} " +
-                            "serial=${target.identity.serial} controlPort=$port " +
+                        "LocationLab host active for AVD=${target.identity.avdName} " +
+                            "serial=${target.identity.serial} state=${snapshot.state} " +
+                            "controlPort=$port adbReverse=$reversed " +
                             "unresolved=${journal.hasUnresolvedRestore()} " +
                             "fingerprint=${bootstrap.helperCertificateSha256.take(12)}...",
                     ),
                 )
+                if (!oneShot) {
+                    shutdownSignal.await()
+                }
+                runCatching { bootstrap.removeAdbReverse(target.identity.serial, port) }
                 controlServer.close()
                 transport.close()
                 gpxRepo.close()

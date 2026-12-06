@@ -94,6 +94,15 @@ class LoopbackControlClient(
                     bufferedWriter.flush()
                 }
 
+                // Read authentication response frame from ControlServer before starting event loop.
+                newSocket.soTimeout = connectTimeoutMillis
+                val authRespLine = bufferedReader.readLine()
+                if (authRespLine.isNullOrBlank() || !authRespLine.contains("\"authenticated\":true")) {
+                    runCatching { newSocket.close() }
+                    return@withContext Result.failure(IllegalStateException("Host rejected bootstrap authentication."))
+                }
+                newSocket.soTimeout = 0
+
                 socket = newSocket
                 writer = bufferedWriter
 

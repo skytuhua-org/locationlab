@@ -58,9 +58,9 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 enum class MapStyleOption(val label: String, val styleUrl: String?) {
+    STREETS("Streets", "https://tiles.openfreemap.org/styles/liberty"),
+    SATELLITE("Light", "https://tiles.openfreemap.org/styles/positron"),
     OFFLINE_GRID("Grid", null),
-    STREETS("Streets", null),
-    SATELLITE("Terrain", null),
 }
 
 data class ControllerUiState(
@@ -107,7 +107,7 @@ data class ControllerUiState(
     // Sheet & map UI state
     val sheetExpanded: Boolean = true,
     val showDiagnostics: Boolean = false,
-    val mapStyle: MapStyleOption = MapStyleOption.OFFLINE_GRID,
+    val mapStyle: MapStyleOption = MapStyleOption.STREETS,
     val manualPanActive: Boolean = false,
 ) {
     val sessionState: SessionState

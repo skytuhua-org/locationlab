@@ -9,6 +9,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.locationlab.androidemulator.bridge.EmulatorAuthentication
+import org.locationlab.androidemulator.protocol.CommandCompleted
+import org.locationlab.androidemulator.protocol.ControlEvent
 import org.locationlab.androidemulator.protocol.ControlProtocolJson
 import org.locationlab.androidemulator.protocol.ProtocolDecodeException
 import org.locationlab.androidemulator.protocol.ProtocolError
@@ -113,18 +115,37 @@ class ControlServer(
                 return
             }
 
-            // Authenticated command loop
-            while (true) {
-                val line = reader.readLine() ?: break
-                if (line.isBlank()) continue
-                val responseLine = try {
-                    val envelope = ControlProtocolJson.decodeCommandEnvelope(line)
-                    val result = coordinator.handleCommand(envelope)
-                    ControlProtocolJson.encode(result)
-                } catch (e: ProtocolDecodeException) {
-                    ControlProtocolJson.encode(ProtocolError("PROTOCOL_DECODE_ERROR", e.message ?: "Invalid frame"))
+            // Authenticated session stays open across idle periods; stream coordinator events concurrently.
+            sock.soTimeout = 0
+            val writeLock = Any()
+            val eventForwarder = scope.launch(Dispatchers.IO) {
+                coordinator.events.collect { event ->
+                    val encoded = ControlProtocolJson.encode(event)
+                    synchronized(writeLock) {
+                        runCatching { writeLine(writer, encoded) }
+                    }
                 }
-                writeLine(writer, responseLine)
+            }
+
+            try {
+                // Authenticated command loop
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isBlank()) continue
+                    val responseEvent: ControlEvent = try {
+                        val envelope = ControlProtocolJson.decodeCommandEnvelope(line)
+                        val result = coordinator.handleCommand(envelope)
+                        CommandCompleted(result)
+                    } catch (e: ProtocolDecodeException) {
+                        ProtocolError("PROTOCOL_DECODE_ERROR", e.message ?: "Invalid frame")
+                    }
+                    val responseLine = ControlProtocolJson.encode(responseEvent)
+                    synchronized(writeLock) {
+                        writeLine(writer, responseLine)
+                    }
+                }
+            } finally {
+                eventForwarder.cancel()
             }
         }
     }
