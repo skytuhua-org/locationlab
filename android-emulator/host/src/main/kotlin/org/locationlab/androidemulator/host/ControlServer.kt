@@ -118,8 +118,8 @@ class ControlServer(
                 return
             }
 
-            // Authenticated session stays open across idle periods; stream coordinator events concurrently.
-            sock.soTimeout = 0
+            val streamingEvents = events != null
+            sock.soTimeout = if (streamingEvents) 0 else 15_000
             val writeLock = Any()
             val eventForwarder = events?.let { flow ->
                 scope.launch(Dispatchers.IO) {
@@ -133,24 +133,36 @@ class ControlServer(
             }
 
             try {
-                // Immediately push current snapshot so newly connected controller renders live state.
-                val initialSnap = ControlProtocolJson.encode(SnapshotUpdated(coordinator.currentSnapshot()) as ControlEvent)
-                synchronized(writeLock) {
-                    runCatching { writeLine(writer, initialSnap) }
+                if (streamingEvents) {
+                    // Push current snapshot so newly connected controller renders live state immediately.
+                    val initialSnap = ControlProtocolJson.encode(SnapshotUpdated(coordinator.currentSnapshot()) as ControlEvent)
+                    synchronized(writeLock) {
+                        runCatching { writeLine(writer, initialSnap) }
+                    }
                 }
 
                 // Authenticated command loop
                 while (true) {
                     val line = reader.readLine() ?: break
                     if (line.isBlank()) continue
-                    val responseEvent: ControlEvent = try {
-                        val envelope = ControlProtocolJson.decodeCommandEnvelope(line)
-                        val result = coordinator.handleCommand(envelope)
-                        CommandCompleted(result)
-                    } catch (e: ProtocolDecodeException) {
-                        ProtocolError("PROTOCOL_DECODE_ERROR", e.message ?: "Invalid frame")
+                    val responseLine = if (streamingEvents) {
+                        val responseEvent: ControlEvent = try {
+                            val envelope = ControlProtocolJson.decodeCommandEnvelope(line)
+                            val result = coordinator.handleCommand(envelope)
+                            CommandCompleted(result)
+                        } catch (e: ProtocolDecodeException) {
+                            ProtocolError("PROTOCOL_DECODE_ERROR", e.message ?: "Invalid frame")
+                        }
+                        ControlProtocolJson.encode(responseEvent)
+                    } else {
+                        try {
+                            val envelope = ControlProtocolJson.decodeCommandEnvelope(line)
+                            val result = coordinator.handleCommand(envelope)
+                            ControlProtocolJson.encode(result)
+                        } catch (e: ProtocolDecodeException) {
+                            ControlProtocolJson.encode(ProtocolError("PROTOCOL_DECODE_ERROR", e.message ?: "Invalid frame") as ControlEvent)
+                        }
                     }
-                    val responseLine = ControlProtocolJson.encode(responseEvent)
                     synchronized(writeLock) {
                         writeLine(writer, responseLine)
                     }
