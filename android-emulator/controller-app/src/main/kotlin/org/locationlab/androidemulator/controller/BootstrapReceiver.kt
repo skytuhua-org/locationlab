@@ -23,8 +23,20 @@ class BootstrapReceiver(
         if (rawTicketJson.isNullOrBlank()) {
             return BootstrapOutcome.Rejected("Missing bootstrap ticket.")
         }
+        val decodedJson = if (rawTicketJson.startsWith("b64:")) {
+            try {
+                String(
+                    java.util.Base64.getUrlDecoder().decode(rawTicketJson.removePrefix("b64:")),
+                    Charsets.UTF_8,
+                )
+            } catch (_: IllegalArgumentException) {
+                return BootstrapOutcome.Rejected("Malformed bootstrap ticket.")
+            }
+        } else {
+            rawTicketJson
+        }
         val ticket = try {
-            ControlProtocolJson.decodeBootstrapTicket(rawTicketJson)
+            ControlProtocolJson.decodeBootstrapTicket(decodedJson)
         } catch (_: ProtocolDecodeException) {
             return BootstrapOutcome.Rejected("Malformed bootstrap ticket.")
         } catch (_: IllegalArgumentException) {

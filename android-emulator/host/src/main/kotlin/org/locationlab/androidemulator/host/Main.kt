@@ -220,15 +220,23 @@ fun main(args: Array<String>) {
                 val ticket = bootstrap.issueTicket(avdEpoch = avdEpoch, guestPort = port)
                 val ticketJson = ControlProtocolJson.encode(ticket)
                 if (reversed) {
-                    val singleQuoted = "'" + ticketJson.replace("'", "'\"'\"'") + "'"
+                    val ticketB64 = "b64:" + java.util.Base64.getUrlEncoder()
+                        .withoutPadding()
+                        .encodeToString(ticketJson.toByteArray(Charsets.UTF_8))
                     SubprocessRunner.DEFAULT.run(
                         listOf(
                             adbExe,
                             "-s",
                             target.identity.serial,
                             "shell",
-                            "am start -W -n org.locationlab.androidemulator.controller/.MainActivity " +
-                                "--es org.locationlab.androidemulator.EXTRA_BOOTSTRAP_TICKET $singleQuoted",
+                            "am",
+                            "start",
+                            "-W",
+                            "-n",
+                            "org.locationlab.androidemulator.controller/.MainActivity",
+                            "--es",
+                            "org.locationlab.androidemulator.EXTRA_BOOTSTRAP_TICKET",
+                            ticketB64,
                         ),
                         timeoutMs = 15_000L,
                     )
