@@ -159,6 +159,7 @@ fun main(args: Array<String>) {
                 val livePolicy = ProviderPolicy(
                     routingBaseUrl = System.getenv("LOCATIONLAB_ROUTING_URL") ?: "https://router.project-osrm.org",
                     searchBaseUrl = System.getenv("LOCATIONLAB_SEARCH_URL") ?: "https://nominatim.openstreetmap.org",
+                    maxSnapOffsetMeters = 150.0,
                     blockedPublicDemoHosts = emptySet(),
                 )
                 val liveRouting = OsrmRoutingProvider(livePolicy)
@@ -167,6 +168,7 @@ fun main(args: Array<String>) {
                     override suspend fun route(request: RouteRequest): RoutingResult<NormalizedRoute> {
                         val online = runCatching { liveRouting.route(request) }.getOrNull()
                         if (online is RoutingResult.Success) return online
+                        System.err.println("OSRM live route fallback triggered: ${online?.errorOrNull()?.message ?: "exception"}")
                         return fallbackRouting.route(request)
                     }
                 }

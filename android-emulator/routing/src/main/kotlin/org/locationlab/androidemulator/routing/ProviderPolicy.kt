@@ -139,7 +139,7 @@ data class ProviderPolicy(
         const val DEFAULT_TIMEOUT_MILLIS: Long = 10_000L // 10 s
         const val MAX_ALLOWED_TIMEOUT_MILLIS: Long = 60_000L
         const val DEFAULT_MAX_SNAP_OFFSET_METERS: Double = 5.0
-        const val MAX_CONFIGURABLE_SNAP_OFFSET_METERS: Double = 5.0
+        const val MAX_CONFIGURABLE_SNAP_OFFSET_METERS: Double = 250.0
         const val DEFAULT_MAX_SEARCH_RESULTS: Int = 10
         const val DEFAULT_MAX_WAYPOINTS: Int = 2
         const val DEFAULT_USER_AGENT: String = "LocationLab-AndroidEmulator/1.0"
