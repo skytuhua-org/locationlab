@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -149,6 +150,8 @@ private fun MapLibreNativeSurface(
     val lifecycleOwner = LocalLifecycleOwner.current
     val density = LocalDensity.current
     val bottomPaddingPx = with(density) { bottomPadding.roundToPx() }
+    val latestOnMapTap by rememberUpdatedState(onMapTap)
+    val latestOnUserPan by rememberUpdatedState(onUserPan)
     var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleReadyVersion by remember { mutableStateOf(0) }
 
@@ -280,7 +283,7 @@ private fun MapLibreNativeSurface(
                 map.addOnMoveListener(
                     object : MapLibreMap.OnMoveListener {
                         override fun onMoveBegin(detector: org.maplibre.android.gestures.MoveGestureDetector) {
-                            onUserPan()
+                            latestOnUserPan()
                         }
 
                         override fun onMove(detector: org.maplibre.android.gestures.MoveGestureDetector) = Unit
@@ -292,7 +295,7 @@ private fun MapLibreNativeSurface(
                         latitudeDegrees = point.latitude,
                         longitudeDegrees = point.longitude,
                         provenance = CoordinateProvenance.USER_SELECTED,
-                    )?.let(onMapTap)
+                    )?.let(latestOnMapTap)
                     true
                 }
                 mapRef = map

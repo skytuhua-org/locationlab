@@ -34,6 +34,8 @@ import java.util.Locale
 fun DrivePanel(
     uiState: ControllerUiState,
     onOriginModeChange: (Boolean) -> Unit,
+    onTargetOrigin: () -> Unit = { onOriginModeChange(false) },
+    onTargetDestination: () -> Unit = {},
     onDestinationQueryChange: (String) -> Unit,
     onSearchDestination: () -> Unit,
     onSelectDestination: (PlaceResult) -> Unit,
@@ -130,6 +132,8 @@ fun DrivePanel(
         }
 
         // Side-by-side Origin A & Destination B cards matching iOS DrivingView.endpointSlot
+        val originTargeted = !uiState.driveUseCurrentLocation &&
+            (uiState.driveTapTarget == DriveTapTarget.ORIGIN || uiState.driveOriginPin == null)
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth(),
@@ -138,23 +142,29 @@ fun DrivePanel(
                 badge = "A",
                 title = "Origin",
                 badgeColor = LabColors.Green,
-                isTargeted = !uiState.driveUseCurrentLocation && uiState.driveOriginPin == null,
+                isTargeted = originTargeted,
+                enabled = !locked,
                 subtitle = if (uiState.driveUseCurrentLocation) {
                     uiState.observedTelemetry.gps?.coordinate?.let { formatCoord(it) } ?: "Current GPS"
                 } else {
                     uiState.driveOriginPin?.let { formatCoord(it) } ?: "Tap map"
                 },
-                onClick = { if (!locked) onOriginModeChange(false) },
-                modifier = Modifier.weight(1f),
+                onClick = onTargetOrigin,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("drive_origin_card"),
             )
             EndpointSlotCard(
                 badge = "B",
                 title = "Destination",
                 badgeColor = LabColors.Red,
-                isTargeted = uiState.driveUseCurrentLocation || uiState.driveOriginPin != null,
+                isTargeted = !originTargeted,
+                enabled = !locked,
                 subtitle = uiState.driveDestinationPin?.let { formatCoord(it) } ?: "Tap map",
-                onClick = { if (!locked) onOriginModeChange(true) },
-                modifier = Modifier.weight(1f),
+                onClick = onTargetDestination,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("drive_destination_card"),
             )
         }
 
@@ -228,12 +238,14 @@ private fun EndpointSlotCard(
     title: String,
     badgeColor: Color,
     isTargeted: Boolean,
+    enabled: Boolean,
     subtitle: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
         onClick = onClick,
+        enabled = enabled,
         shape = RoundedCornerShape(LabRadii.Tile),
         color = LabColors.ControlFill,
         border = if (isTargeted) BorderStroke(1.dp, badgeColor.copy(alpha = 0.65f)) else null,

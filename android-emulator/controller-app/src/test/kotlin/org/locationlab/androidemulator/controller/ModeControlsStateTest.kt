@@ -23,12 +23,16 @@ import org.locationlab.androidemulator.domain.GpxLibraryItem
 import org.locationlab.androidemulator.domain.GpxTimingMode
 import org.locationlab.androidemulator.domain.KinematicFrame
 import org.locationlab.androidemulator.domain.Quaternion
+import org.locationlab.androidemulator.domain.SensorChannel
 import org.locationlab.androidemulator.domain.SessionIdentity
 import org.locationlab.androidemulator.domain.SessionSnapshot
 import org.locationlab.androidemulator.domain.SessionState
 import org.locationlab.androidemulator.domain.SimulationMode
 import org.locationlab.androidemulator.domain.Speed
 import org.locationlab.androidemulator.domain.Vec3
+import org.locationlab.androidemulator.protocol.RoutePreviewResult
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -165,5 +169,133 @@ class ModeControlsStateTest {
         composeRule.onNodeWithTag("diagnostics_panel").assertIsDisplayed()
         composeRule.onNodeWithTag("diag_planned_value").performScrollTo().assertTextContains("37.77500", substring = true)
         composeRule.onNodeWithTag("diag_observed_gps").performScrollTo().assertTextContains("awaiting Android LocationManager callback", substring = true)
+    }
+
+    @Test
+    fun driveSheetKeepsStartDrivingStickyAndDestinationTapPreservesPinAMode() {
+        val origin = GeoCoordinate(37.7749, -122.4194, provenance = CoordinateProvenance.USER_SELECTED)
+        val dest = GeoCoordinate(37.7849, -122.4094, provenance = CoordinateProvenance.USER_SELECTED)
+        var state by mutableStateOf(
+            ControllerUiState(
+                selectedMode = SimulationMode.DRIVE,
+                driveUseCurrentLocation = false,
+                driveOriginPin = origin,
+                driveDestinationPin = dest,
+                driveTapTarget = DriveTapTarget.ORIGIN,
+                routePreview = RoutePreviewResult(
+                    geometry = listOf(origin, dest),
+                    distanceMeters = 1850.0,
+                    durationSeconds = 240.0,
+                    attribution = "test",
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                ControlSheet(
+                    uiState = state,
+                    maxSheetHeight = 360.dp,
+                    onSelectMode = { state = state.copy(selectedMode = it) },
+                    onToggleSheetExpanded = { state = state.copy(sheetExpanded = !state.sheetExpanded) },
+                    onSetShowDiagnostics = { state = state.copy(showDiagnostics = it) },
+                    onHoldQueryChange = {},
+                    onSearchHold = {},
+                    onSelectHoldPlace = {},
+                    onDriveOriginModeChange = { useCurrent ->
+                        state = state.copy(
+                            driveUseCurrentLocation = useCurrent,
+                            driveOriginPin = if (useCurrent) null else state.driveOriginPin,
+                            driveTapTarget = if (useCurrent) DriveTapTarget.DESTINATION else DriveTapTarget.ORIGIN,
+                        )
+                    },
+                    onDriveTargetOrigin = {
+                        state = state.copy(driveUseCurrentLocation = false, driveTapTarget = DriveTapTarget.ORIGIN)
+                    },
+                    onDriveTargetDestination = {
+                        state = state.copy(driveTapTarget = DriveTapTarget.DESTINATION)
+                    },
+                    onDriveDestinationQueryChange = {},
+                    onSearchDriveDestination = {},
+                    onSelectDriveDestination = {},
+                    onImportGpxClick = {},
+                    onSelectGpx = {},
+                    onRequestDeleteGpx = {},
+                    onCancelDeleteGpx = {},
+                    onConfirmDeleteGpx = {},
+                    onGpxTimingModeChange = {},
+                    onDynamicMaxSpeedChange = {},
+                    onGpxToStartChange = {},
+                    onGpxReturnEnabledChange = {},
+                    onGpxReturnTargetChange = {},
+                    onSelectProfile = {},
+                    onSelectMount = {},
+                    onSensorsEnabledChange = {},
+                    onNoiseProfileChange = {},
+                    onPlaybackRateStepChange = {},
+                    onStart = {},
+                    onTogglePauseResume = {},
+                    onDriveBack = {},
+                    onRestoreLocation = {},
+                )
+            }
+        }
+
+        // Start Driving CTA must be pinned and immediately visible WITHOUT scrolling
+        composeRule.onNodeWithTag("playback_action_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("start_button").assertIsDisplayed()
+        composeRule.onNodeWithText("Start Driving").assertIsDisplayed()
+
+        // Tapping Destination card must NOT clobber Pin A origin mode
+        composeRule.onNodeWithTag("drive_destination_card").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle {
+            assertFalse(state.driveUseCurrentLocation)
+            assertEquals(origin, state.driveOriginPin)
+            assertEquals(DriveTapTarget.DESTINATION, state.driveTapTarget)
+        }
+    }
+
+    @Test
+    fun diagnosticsPanelDisplaysLiveObservedImuMagnitudes() {
+        val observed = ControllerObservedTelemetry(
+            isCollecting = true,
+            sensors = mapOf(
+                SensorChannel.ACCELEROMETER to ObservedSensorSample(
+                    channel = SensorChannel.ACCELEROMETER,
+                    values = listOf(0.0, 0.0, 9.81),
+                    guestElapsedRealtimeNanos = 1_000L,
+                    accuracy = 3,
+                ),
+                SensorChannel.GYROSCOPE to ObservedSensorSample(
+                    channel = SensorChannel.GYROSCOPE,
+                    values = listOf(0.30, 0.40, 0.0),
+                    guestElapsedRealtimeNanos = 1_000L,
+                    accuracy = 3,
+                ),
+                SensorChannel.MAGNETOMETER to ObservedSensorSample(
+                    channel = SensorChannel.MAGNETOMETER,
+                    values = listOf(30.0, 40.0, 0.0),
+                    guestElapsedRealtimeNanos = 1_000L,
+                    accuracy = 3,
+                ),
+            ),
+        )
+        val state = ControllerUiState(
+            showDiagnostics = true,
+            observedTelemetry = observed,
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                DiagnosticsPanel(
+                    uiState = state,
+                    onSelectMount = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("diag_observed_accel_mag").assertTextContains("9.81 m/s²", substring = true)
+        composeRule.onNodeWithTag("diag_observed_gyro_mag").assertTextContains("0.50 rad/s", substring = true)
+        composeRule.onNodeWithTag("diag_observed_mag_mag").assertTextContains("50.0 µT", substring = true)
     }
 }

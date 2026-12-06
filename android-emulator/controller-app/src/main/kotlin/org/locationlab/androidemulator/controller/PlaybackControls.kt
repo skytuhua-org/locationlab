@@ -53,13 +53,45 @@ fun PlaybackControls(
     onRestoreLocation: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("playback_controls"),
+    ) {
+        PlaybackSettingsControls(
+            uiState = uiState,
+            onSelectProfile = onSelectProfile,
+            onSensorsEnabledChange = onSensorsEnabledChange,
+            onNoiseProfileChange = onNoiseProfileChange,
+            onPlaybackRateStepChange = onPlaybackRateStepChange,
+        )
+        PlaybackActionBar(
+            uiState = uiState,
+            onStart = onStart,
+            onTogglePauseResume = onTogglePauseResume,
+            onDriveBack = onDriveBack,
+            onRestoreLocation = onRestoreLocation,
+        )
+    }
+}
+
+@Composable
+fun PlaybackSettingsControls(
+    uiState: ControllerUiState,
+    onSelectProfile: (MotionProfile) -> Unit,
+    onSensorsEnabledChange: (Boolean) -> Unit,
+    onNoiseProfileChange: (NoiseProfile) -> Unit,
+    onPlaybackRateStepChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val accent = if (uiState.selectedMode == SimulationMode.GPX) LabColors.Orange else LabColors.Blue
 
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier
             .fillMaxWidth()
-            .testTag("playback_controls"),
+            .testTag("playback_settings_controls"),
     ) {
         // Clean 4-up segmented control for Car | Bike | Walking | Running (single neat row)
         Row(
@@ -117,6 +149,8 @@ fun PlaybackControls(
                 Text(
                     text = "Sensors",
                     style = MaterialTheme.typography.labelMedium.copy(color = LabColors.InkPrimary),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Switch(
                     checked = uiState.syntheticSensorsEnabled,
@@ -132,6 +166,8 @@ fun PlaybackControls(
                 Text(
                     text = "Realistic Noise",
                     style = MaterialTheme.typography.labelMedium.copy(color = LabColors.InkPrimary),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Switch(
                     checked = uiState.noiseProfile == NoiseProfile.REALISTIC_NOISE,
@@ -235,7 +271,26 @@ fun PlaybackControls(
                 )
             }
         }
+    }
+}
 
+@Composable
+fun PlaybackActionBar(
+    uiState: ControllerUiState,
+    onStart: () -> Unit,
+    onTogglePauseResume: () -> Unit,
+    onDriveBack: () -> Unit,
+    onRestoreLocation: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accent = if (uiState.selectedMode == SimulationMode.GPX) LabColors.Orange else LabColors.Blue
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("playback_action_bar"),
+    ) {
         // Primary execution actions matching iOS LabPrimaryActionButton
         if (!uiState.isSessionActive) {
             val startLabel = when (uiState.selectedMode) {
@@ -259,7 +314,13 @@ fun PlaybackControls(
                         .heightIn(min = 46.dp)
                         .testTag("restore_location_button"),
                 ) {
-                    Text("Restore Location", fontWeight = FontWeight.SemiBold, color = LabColors.Red)
+                    Text(
+                        text = "Restore Location",
+                        fontWeight = FontWeight.SemiBold,
+                        color = LabColors.Red,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         } else {
@@ -284,13 +345,18 @@ fun PlaybackControls(
                     onClick = onDriveBack,
                     enabled = uiState.canDriveBack,
                     shape = RoundedCornerShape(LabRadii.Card),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("drive_back_button"),
                 ) {
-                    Text("Drive Back", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(
+                        text = "Drive Back",
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 Button(
                     onClick = onRestoreLocation,
@@ -300,13 +366,18 @@ fun PlaybackControls(
                         containerColor = LabColors.Red,
                         contentColor = Color.White,
                     ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("restore_location_button"),
                 ) {
-                    Text("Restore Location", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(
+                        text = "Restore Location",
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

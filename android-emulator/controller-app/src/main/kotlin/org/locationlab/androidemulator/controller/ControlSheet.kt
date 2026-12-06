@@ -56,7 +56,7 @@ import org.locationlab.androidemulator.domain.SessionState
 import org.locationlab.androidemulator.domain.SimulationMode
 import org.locationlab.androidemulator.protocol.PlaceResult
 
-const val MAX_SHEET_VIEWPORT_FRACTION = 0.45f
+const val MAX_SHEET_VIEWPORT_FRACTION = 0.50f
 val MIN_MAP_STRIP_ON_IME_DP: Dp = 120.dp
 val COLLAPSED_SHEET_HEIGHT_DP: Dp = 52.dp
 
@@ -74,6 +74,8 @@ fun ControllerScreen(
     onSearchHold: () -> Unit,
     onSelectHoldPlace: (PlaceResult) -> Unit,
     onDriveOriginModeChange: (Boolean) -> Unit,
+    onDriveTargetOrigin: () -> Unit = { onDriveOriginModeChange(false) },
+    onDriveTargetDestination: () -> Unit = {},
     onDriveDestinationQueryChange: (String) -> Unit,
     onSearchDriveDestination: () -> Unit,
     onSelectDriveDestination: (PlaceResult) -> Unit,
@@ -202,6 +204,8 @@ fun ControllerScreen(
                 onSearchHold = onSearchHold,
                 onSelectHoldPlace = onSelectHoldPlace,
                 onDriveOriginModeChange = onDriveOriginModeChange,
+                onDriveTargetOrigin = onDriveTargetOrigin,
+                onDriveTargetDestination = onDriveTargetDestination,
                 onDriveDestinationQueryChange = onDriveDestinationQueryChange,
                 onSearchDriveDestination = onSearchDriveDestination,
                 onSelectDriveDestination = onSelectDriveDestination,
@@ -360,6 +364,8 @@ fun ControlSheet(
     onSearchHold: () -> Unit,
     onSelectHoldPlace: (PlaceResult) -> Unit,
     onDriveOriginModeChange: (Boolean) -> Unit,
+    onDriveTargetOrigin: () -> Unit = { onDriveOriginModeChange(false) },
+    onDriveTargetDestination: () -> Unit = {},
     onDriveDestinationQueryChange: (String) -> Unit,
     onSearchDriveDestination: () -> Unit,
     onSelectDriveDestination: (PlaceResult) -> Unit,
@@ -492,9 +498,10 @@ fun ControlSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 14.dp)
-                        .padding(top = 4.dp, bottom = 14.dp)
+                        .padding(top = 4.dp, bottom = if (uiState.showDiagnostics) 14.dp else 10.dp)
                         .testTag("control_sheet_body"),
                 ) {
                     if (showInlineHeader) {
@@ -524,6 +531,8 @@ fun ControlSheet(
                             SimulationMode.DRIVE -> DrivePanel(
                                 uiState = uiState,
                                 onOriginModeChange = onDriveOriginModeChange,
+                                onTargetOrigin = onDriveTargetOrigin,
+                                onTargetDestination = onDriveTargetDestination,
                                 onDestinationQueryChange = onDriveDestinationQueryChange,
                                 onSearchDestination = onSearchDriveDestination,
                                 onSelectDestination = onSelectDriveDestination,
@@ -544,18 +553,28 @@ fun ControlSheet(
                         }
                         HorizontalDivider(color = LabColors.HairlineBorder)
 
-                        PlaybackControls(
+                        PlaybackSettingsControls(
                             uiState = uiState,
                             onSelectProfile = onSelectProfile,
                             onSensorsEnabledChange = onSensorsEnabledChange,
                             onNoiseProfileChange = onNoiseProfileChange,
                             onPlaybackRateStepChange = onPlaybackRateStepChange,
-                            onStart = onStart,
-                            onTogglePauseResume = onTogglePauseResume,
-                            onDriveBack = onDriveBack,
-                            onRestoreLocation = onRestoreLocation,
                         )
                     }
+                }
+
+                if (!uiState.showDiagnostics) {
+                    HorizontalDivider(color = LabColors.HairlineBorder)
+                    PlaybackActionBar(
+                        uiState = uiState,
+                        onStart = onStart,
+                        onTogglePauseResume = onTogglePauseResume,
+                        onDriveBack = onDriveBack,
+                        onRestoreLocation = onRestoreLocation,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
                 }
             }
         }

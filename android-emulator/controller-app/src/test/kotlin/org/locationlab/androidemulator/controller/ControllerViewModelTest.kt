@@ -26,6 +26,7 @@ import org.locationlab.androidemulator.domain.GpxLibraryItem
 import org.locationlab.androidemulator.domain.GpxTimingMode
 import org.locationlab.androidemulator.domain.KinematicFrame
 import org.locationlab.androidemulator.domain.MotionProfile
+import org.locationlab.androidemulator.domain.NoiseProfile
 import org.locationlab.androidemulator.domain.PlaybackRate
 import org.locationlab.androidemulator.domain.Quaternion
 import org.locationlab.androidemulator.domain.SessionIdentity
@@ -46,8 +47,10 @@ import org.locationlab.androidemulator.protocol.GetDiagnostics
 import org.locationlab.androidemulator.protocol.GetSnapshot
 import org.locationlab.androidemulator.protocol.GpxLibrary
 import org.locationlab.androidemulator.protocol.ListGpxLibrary
+import org.locationlab.androidemulator.protocol.PreviewRoute
 import org.locationlab.androidemulator.protocol.ProtocolVersion
 import org.locationlab.androidemulator.protocol.ResultStatus
+import org.locationlab.androidemulator.protocol.RoutePreviewResult
 import org.locationlab.androidemulator.protocol.StartGpx
 import java.util.Locale
 
@@ -226,6 +229,80 @@ class ControllerViewModelTest {
         assertNotNull(vm.uiState.value.disabledActionExplanation)
     }
 
+    @Test
+    fun `realistic noise is enabled by default`() = runTest {
+        val vm = ControllerViewModel(
+            client = fakeClient,
+            observedTelemetrySource = fakeObserved,
+            localeProvider = { Locale.US },
+        )
+        assertEquals(NoiseProfile.REALISTIC_NOISE, vm.uiState.value.noiseProfile)
+    }
+
+    @Test
+    fun `switching profile in Drive mode with destination selected re-previews route`() = runTest {
+        fakeClient.connected = true
+        val vm = ControllerViewModel(
+            client = fakeClient,
+            observedTelemetrySource = fakeObserved,
+            localeProvider = { Locale.US },
+        )
+        vm.selectMode(SimulationMode.DRIVE)
+        val dest = GeoCoordinate(37.7850, -122.4090, provenance = CoordinateProvenance.USER_SELECTED)
+        vm.onMapTap(dest)
+        advanceUntilIdle()
+
+        assertEquals(1, fakeClient.sentCommands.filterIsInstance<PreviewRoute>().size)
+        assertEquals(MotionProfile.CAR, fakeClient.sentCommands.filterIsInstance<PreviewRoute>().last().profile)
+
+        vm.selectMotionProfile(MotionProfile.BIKE)
+        advanceUntilIdle()
+        val bikePreviews = fakeClient.sentCommands.filterIsInstance<PreviewRoute>()
+        assertEquals(2, bikePreviews.size)
+        assertEquals(MotionProfile.BIKE, bikePreviews.last().profile)
+        assertEquals(600.0, vm.uiState.value.routePreview?.durationSeconds)
+
+        vm.selectMotionProfile(MotionProfile.WALKING)
+        advanceUntilIdle()
+        val walkPreviews = fakeClient.sentCommands.filterIsInstance<PreviewRoute>()
+        assertEquals(3, walkPreviews.size)
+        assertEquals(MotionProfile.WALKING, walkPreviews.last().profile)
+        assertEquals(1800.0, vm.uiState.value.routePreview?.durationSeconds)
+    }
+
+    @Test
+    fun `targeting destination in Drive mode preserves Pin A origin choice`() = runTest {
+        fakeClient.connected = true
+        val vm = ControllerViewModel(
+            client = fakeClient,
+            observedTelemetrySource = fakeObserved,
+            localeProvider = { Locale.US },
+        )
+        vm.selectMode(SimulationMode.DRIVE)
+        vm.setDriveUseCurrentLocation(false)
+        assertFalse(vm.uiState.value.driveUseCurrentLocation)
+        assertEquals(DriveTapTarget.ORIGIN, vm.uiState.value.driveTapTarget)
+
+        val originPin = GeoCoordinate(37.7700, -122.4200, provenance = CoordinateProvenance.USER_SELECTED)
+        vm.onMapTap(originPin)
+        assertEquals(originPin, vm.uiState.value.driveOriginPin)
+        assertEquals(DriveTapTarget.DESTINATION, vm.uiState.value.driveTapTarget)
+
+        // Targeting destination card must NOT clobber Pin A mode or origin pin
+        vm.targetDriveDestination()
+        assertFalse(vm.uiState.value.driveUseCurrentLocation)
+        assertEquals(originPin, vm.uiState.value.driveOriginPin)
+        assertEquals(DriveTapTarget.DESTINATION, vm.uiState.value.driveTapTarget)
+
+        // Next map tap sets destination while keeping Pin A origin intact
+        val destPin = GeoCoordinate(37.7900, -122.4000, provenance = CoordinateProvenance.USER_SELECTED)
+        vm.onMapTap(destPin)
+        advanceUntilIdle()
+        assertEquals(originPin, vm.uiState.value.driveOriginPin)
+        assertEquals(destPin, vm.uiState.value.driveDestinationPin)
+        assertFalse(vm.uiState.value.driveUseCurrentLocation)
+    }
+
     private fun sampleGpxItem(id: String, name: String) = GpxLibraryItem(
         libraryId = id,
         displayName = name,
@@ -296,6 +373,25 @@ class ControllerViewModelTest {
                     status = ResultStatus.OK,
                     payload = DiagnosticsReport(),
                 )
+                is PreviewRoute -> {
+                    val duration = when (cmd.profile) {
+                        MotionProfile.CAR -> 300.0
+                        MotionProfile.BIKE -> 600.0
+                        MotionProfile.WALKING -> 1800.0
+                        MotionProfile.RUNNING -> 900.0
+                        MotionProfile.STATIONARY -> 0.0
+                    }
+                    CommandResult(
+                        requestId = envelope.requestId,
+                        status = ResultStatus.OK,
+                        payload = RoutePreviewResult(
+                            geometry = listOf(cmd.origin, cmd.destination),
+                            distanceMeters = 2500.0,
+                            durationSeconds = duration,
+                            attribution = "test",
+                        ),
+                    )
+                }
                 is DeleteGpx -> {
                     libraryItems.removeAll { it.libraryId == cmd.libraryId }
                     CommandResult(requestId = envelope.requestId, status = ResultStatus.OK)
