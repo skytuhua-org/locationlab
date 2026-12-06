@@ -210,6 +210,193 @@ class CompiledTimeline internal constructor(
         return EtaEstimate(status = status, remainingSeconds = remaining, includesModeledStops = trafficStops.isNotEmpty())
     }
 
+    /**
+     * Produces a new immutable [CompiledTimeline] with [newRate] applied at [atExecutionTimeSeconds].
+     * - For Recorded GPX phases, applies a smooth C¹ cubic Hermite slew via [RecordedTimeWarp.withRateChange]
+     *   with zero position jump and updated ETA.
+     * - For Dynamic phases, updates effective pacing within the hard motion/speed limits (e.g. 58 km/h cap).
+     */
+    fun withPlaybackRate(atExecutionTimeSeconds: Double, newRate: PlaybackRate): CompiledTimeline {
+        require(atExecutionTimeSeconds.isFinite() && atExecutionTimeSeconds >= 0.0)
+        val nextId = identity.nextRevision()
+        val activeSampler = findSampler(atExecutionTimeSeconds)
+
+        if (activeSampler is HoldPhaseSampler) {
+            return CompiledTimeline(
+                identity = nextId,
+                mode = mode,
+                motion = motion,
+                seed = seed,
+                requestedRate = newRate,
+                effectiveRateMultiplier = newRate.multiplier,
+                rateLimited = false,
+                terminalPolicy = terminalPolicy,
+                phases = phases,
+                discontinuities = discontinuities,
+                trafficStops = trafficStops,
+                totalTravelDurationSeconds = totalTravelDurationSeconds,
+                sensorsSupported = sensorsSupported,
+                sourceVertices = sourceVertices,
+                samplers = samplers,
+            )
+        }
+
+        if (activeSampler is RecordedPhaseSampler) {
+            val localT = (atExecutionTimeSeconds - activeSampler.phase.startExecutionSeconds).coerceAtLeast(0.0)
+            val newWarp = activeSampler.warp.withRateChange(localT, newRate)
+            val remainingRecorded = newWarp.remainingExecutionSeconds(localT) ?: 0.0
+            val newPhaseEnd = activeSampler.phase.startExecutionSeconds + localT + remainingRecorded
+            val deltaT = newPhaseEnd - (activeSampler.phase.endExecutionSeconds ?: newPhaseEnd)
+
+            val updatedPhases = mutableListOf<CompiledPhase>()
+            val updatedSamplers = mutableListOf<PhaseSampler>()
+            for (s in samplers) {
+                when {
+                    s.phase.index < activeSampler.phase.index -> {
+                        updatedPhases.add(s.phase)
+                        updatedSamplers.add(s)
+                    }
+                    s.phase.index == activeSampler.phase.index -> {
+                        val updatedPhase = s.phase.copy(endExecutionSeconds = newPhaseEnd)
+                        updatedPhases.add(updatedPhase)
+                        updatedSamplers.add(RecordedPhaseSampler(updatedPhase, activeSampler.fit, newWarp))
+                    }
+                    else -> {
+                        val shiftedPhase = s.phase.copy(
+                            startExecutionSeconds = (s.phase.startExecutionSeconds + deltaT).coerceAtLeast(0.0),
+                            endExecutionSeconds = s.phase.endExecutionSeconds?.let { (it + deltaT).coerceAtLeast(0.0) },
+                        )
+                        updatedPhases.add(shiftedPhase)
+                        updatedSamplers.add(
+                            when (s) {
+                                is HoldPhaseSampler -> HoldPhaseSampler(shiftedPhase, s.coordinate, s.courseRadians)
+                                is DynamicPhaseSampler -> DynamicPhaseSampler(shiftedPhase, s.profile)
+                                is RecordedPhaseSampler -> RecordedPhaseSampler(shiftedPhase, s.fit, s.warp)
+                            },
+                        )
+                    }
+                }
+            }
+            val newTotal = (totalTravelDurationSeconds + deltaT).coerceAtLeast(atExecutionTimeSeconds)
+            val rateValidation = RecordedTimeWarp.validateForSensorRange(activeSampler.fit, newRate)
+            return CompiledTimeline(
+                identity = nextId,
+                mode = mode,
+                motion = motion,
+                seed = seed,
+                requestedRate = newRate,
+                effectiveRateMultiplier = newRate.multiplier,
+                rateLimited = false,
+                terminalPolicy = terminalPolicy,
+                phases = updatedPhases,
+                discontinuities = discontinuities,
+                trafficStops = trafficStops,
+                totalTravelDurationSeconds = newTotal,
+                sensorsSupported = sensorsSupported && rateValidation is RateChangeValidation.Accepted,
+                sourceVertices = sourceVertices,
+                samplers = updatedSamplers,
+            )
+        }
+
+        // Dynamic phase: replan with requested rate while strictly enforcing hard speed/motion caps.
+        val dynSampler = activeSampler as DynamicPhaseSampler
+        val localT = (atExecutionTimeSeconds - dynSampler.phase.startExecutionSeconds)
+            .coerceIn(0.0, dynSampler.profile.totalDurationSeconds)
+        val currentMotion = dynSampler.profile.sampleAtTime(localT)
+        val remainingDist = (dynSampler.profile.path.totalLengthMeters - currentMotion.distanceMeters).coerceAtLeast(0.0)
+        if (remainingDist <= 1e-3) {
+            return CompiledTimeline(
+                identity = nextId,
+                mode = mode,
+                motion = motion,
+                seed = seed,
+                requestedRate = newRate,
+                effectiveRateMultiplier = effectiveRateMultiplier,
+                rateLimited = rateLimited,
+                terminalPolicy = terminalPolicy,
+                phases = phases,
+                discontinuities = discontinuities,
+                trafficStops = trafficStops,
+                totalTravelDurationSeconds = totalTravelDurationSeconds,
+                sensorsSupported = sensorsSupported,
+                sourceVertices = sourceVertices,
+                samplers = samplers,
+            )
+        }
+        val maxSpeed = Speed(dynSampler.profile.maxSpeedMps)
+        val replanned = DynamicPacePlanner.plan(
+            path = dynSampler.profile.path,
+            motionProfile = dynSampler.phase.motionProfile,
+            maxSpeed = maxSpeed,
+            seed = seed,
+            phaseIndex = dynSampler.phase.index,
+            requestedRate = newRate,
+        )
+        // Find execution time on replanned profile corresponding to current distance for continuity
+        var lo = 0.0
+        var hi = replanned.totalDurationSeconds
+        repeat(32) {
+            val mid = 0.5 * (lo + hi)
+            if (replanned.sampleAtTime(mid).distanceMeters < currentMotion.distanceMeters) lo = mid else hi = mid
+        }
+        val replannedAtDistT = 0.5 * (lo + hi)
+        val remainingDur = (replanned.totalDurationSeconds - replannedAtDistT).coerceAtLeast(0.0)
+        val newPhaseEnd = atExecutionTimeSeconds + remainingDur
+        val deltaT = newPhaseEnd - (dynSampler.phase.endExecutionSeconds ?: newPhaseEnd)
+        val shiftedStart = atExecutionTimeSeconds - replannedAtDistT
+
+        val updatedPhases = mutableListOf<CompiledPhase>()
+        val updatedSamplers = mutableListOf<PhaseSampler>()
+        for (s in samplers) {
+            when {
+                s.phase.index < dynSampler.phase.index -> {
+                    updatedPhases.add(s.phase)
+                    updatedSamplers.add(s)
+                }
+                s.phase.index == dynSampler.phase.index -> {
+                    val updatedPhase = s.phase.copy(
+                        startExecutionSeconds = shiftedStart.coerceAtLeast(0.0),
+                        endExecutionSeconds = newPhaseEnd,
+                    )
+                    updatedPhases.add(updatedPhase)
+                    updatedSamplers.add(DynamicPhaseSampler(updatedPhase, replanned))
+                }
+                else -> {
+                    val shiftedPhase = s.phase.copy(
+                        startExecutionSeconds = (s.phase.startExecutionSeconds + deltaT).coerceAtLeast(0.0),
+                        endExecutionSeconds = s.phase.endExecutionSeconds?.let { (it + deltaT).coerceAtLeast(0.0) },
+                    )
+                    updatedPhases.add(shiftedPhase)
+                    updatedSamplers.add(
+                        when (s) {
+                            is HoldPhaseSampler -> HoldPhaseSampler(shiftedPhase, s.coordinate, s.courseRadians)
+                            is DynamicPhaseSampler -> DynamicPhaseSampler(shiftedPhase, s.profile)
+                            is RecordedPhaseSampler -> RecordedPhaseSampler(shiftedPhase, s.fit, s.warp)
+                        },
+                    )
+                }
+            }
+        }
+        val newTotal = (totalTravelDurationSeconds + deltaT).coerceAtLeast(atExecutionTimeSeconds)
+        return CompiledTimeline(
+            identity = nextId,
+            mode = mode,
+            motion = motion,
+            seed = seed,
+            requestedRate = newRate,
+            effectiveRateMultiplier = replanned.effectiveRateMultiplier,
+            rateLimited = replanned.rateLimited,
+            terminalPolicy = terminalPolicy,
+            phases = updatedPhases,
+            discontinuities = discontinuities,
+            trafficStops = trafficStops,
+            totalTravelDurationSeconds = newTotal,
+            sensorsSupported = sensorsSupported,
+            sourceVertices = sourceVertices,
+            samplers = updatedSamplers,
+        )
+    }
+
     private fun findSampler(t: Double): PhaseSampler {
         for (sampler in samplers) {
             val end = sampler.phase.endExecutionSeconds

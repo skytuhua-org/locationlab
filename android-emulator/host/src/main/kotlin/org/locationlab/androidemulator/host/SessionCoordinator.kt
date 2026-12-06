@@ -74,8 +74,8 @@ class SessionCoordinator(
     private val transport: EmulatorTransport,
     private val journal: RecoveryJournal,
     private val gpxRepository: GpxLibraryRepository,
-    private val timelineCompiler: HostTimelineCompiler = DefaultHostTimelineCompiler,
-    private val routingGateway: HostRoutingGateway = DefaultHostRoutingGateway,
+    private val timelineCompiler: HostTimelineCompiler = SimulationCoreTimelineCompiler(),
+    private val routingGateway: HostRoutingGateway = RoutingHostGateway(),
     private val restoreStrategy: SensorRestoreStrategy = PhysicalModelRestoreStrategy(),
     private val restoreCoordinator: RestoreCoordinator = RestoreCoordinator(transport, journal, restoreStrategy),
     private val clock: HostClock = HostClock.SYSTEM,
@@ -211,7 +211,12 @@ class SessionCoordinator(
             val motion = activeMotion ?: return false
 
             if (state == SessionState.RUNNING || state == SessionState.DRIVING_BACK) {
-                executionTimeSeconds += dtSeconds.coerceAtLeast(0.0) * requestedRate.multiplier
+                val advance = if (timeline.managesPlaybackRateInternally) {
+                    dtSeconds.coerceAtLeast(0.0)
+                } else {
+                    dtSeconds.coerceAtLeast(0.0) * requestedRate.multiplier
+                }
+                executionTimeSeconds += advance
             }
 
             val frame = timeline.sample(executionTimeSeconds)
@@ -235,11 +240,12 @@ class SessionCoordinator(
                 sequence = seq,
                 plannedHostTimeNanos = clock.nanoTime().coerceAtLeast(0L),
             )
-            val gpsFix = GpsFix(
-                coordinate = frame.position,
-                speed = if (state == SessionState.HOLDING) Speed.ZERO else frame.speed,
-                bearingDegrees = Math.toDegrees(frame.courseRadians).let { if (it >= 360.0 || it < 0.0) 0.0 else it },
-                satellites = 8,
+            val remainingSeconds = totalDur?.let { (it - executionTimeSeconds).coerceAtLeast(0.0) }
+            val gpsFix = timeline.observeGps(
+                frame = frame,
+                motion = motion,
+                isHolding = state == SessionState.HOLDING,
+                remainingSeconds = remainingSeconds,
             )
             val raw = if (motion.syntheticSensorsEnabled) {
                 timeline.synthesizeSensors(frame, motion)
@@ -538,6 +544,7 @@ class SessionCoordinator(
             )
         }
         requestedRate = rate
+        activeTimeline = activeTimeline?.withPlaybackRate(executionTimeSeconds, rate)
         currentIdentity = currentIdentity?.nextRevision()
         currentIdentity?.let { journal.updateActiveSession(it) }
         return CommandResult(requestId = requestId, status = ResultStatus.OK, snapshot = buildSnapshotLocked())
@@ -611,7 +618,7 @@ class SessionCoordinator(
         return CommandResult(requestId = requestId, status = ResultStatus.OK, snapshot = buildSnapshotLocked())
     }
 
-    private fun handleDriveBackLocked(requestId: String): CommandResult {
+    private suspend fun handleDriveBackLocked(requestId: String): CommandResult {
         if (state !in setOf(SessionState.RUNNING, SessionState.PAUSED, SessionState.HOLDING)) {
             return CommandResult(
                 requestId = requestId,
@@ -636,15 +643,27 @@ class SessionCoordinator(
             message = "No active motion configuration.",
         )
         val fromPos = lastPlannedFrame?.position ?: baseline.coordinate
-        val driveBackTimeline = timelineCompiler.compileDriveBack(
-            fromPosition = fromPos,
-            toBaseline = baseline,
-            motion = motion,
-            maxSpeed = motion.profile.defaults.defaultMaxSpeed.takeIf { it.metersPerSecond > 0.0 }
-                ?: Speed.fromKilometersPerHour(58.0),
-        )
+        val driveBackTimeline = try {
+            timelineCompiler.compileDriveBack(
+                fromPosition = fromPos,
+                toBaseline = baseline,
+                motion = motion,
+                maxSpeed = motion.profile.defaults.defaultMaxSpeed.takeIf { it.metersPerSecond > 0.0 }
+                    ?: Speed.fromKilometersPerHour(58.0),
+                currentTimeline = activeTimeline,
+                currentExecutionTimeSeconds = executionTimeSeconds,
+            )
+        } catch (e: Exception) {
+            return CommandResult(
+                requestId = requestId,
+                status = ResultStatus.FAILED,
+                snapshot = buildSnapshotLocked(),
+                errorCode = "DRIVE_BACK_COMPILE_FAILED",
+                message = e.message ?: "Failed to compile Drive Back timeline.",
+            )
+        }
         activeTimeline = driveBackTimeline
-        executionTimeSeconds = 0.0
+        executionTimeSeconds = driveBackTimeline.initialExecutionTimeSeconds
         currentIdentity = currentIdentity?.nextRevision()
         currentIdentity?.let { journal.updateActiveSession(it) }
         transitionToLocked(SessionState.DRIVING_BACK)
@@ -823,23 +842,15 @@ class SessionCoordinator(
 
     private fun buildSnapshotLocked(): SessionSnapshot {
         val now = clock.nanoTime().coerceAtLeast(0L)
-        val totalDur = activeTimeline?.totalDurationSeconds
+        val timeline = activeTimeline
         val eta = when (state) {
             SessionState.RUNNING, SessionState.DRIVING_BACK -> {
-                if (totalDur != null) {
-                    val rem = ((totalDur - executionTimeSeconds).coerceAtLeast(0.0)) / requestedRate.multiplier
-                    EtaEstimate(EtaStatus.TRAVELING, rem)
-                } else {
-                    EtaEstimate(EtaStatus.NOT_APPLICABLE, null)
-                }
+                timeline?.etaAt(executionTimeSeconds, isPaused = false, fallbackRate = requestedRate)
+                    ?: EtaEstimate(EtaStatus.NOT_APPLICABLE, null)
             }
             SessionState.PAUSED -> {
-                if (totalDur != null) {
-                    val rem = ((totalDur - executionTimeSeconds).coerceAtLeast(0.0)) / requestedRate.multiplier
-                    EtaEstimate(EtaStatus.PAUSED, rem)
-                } else {
-                    EtaEstimate(EtaStatus.NOT_APPLICABLE, null)
-                }
+                timeline?.etaAt(executionTimeSeconds, isPaused = true, fallbackRate = requestedRate)
+                    ?: EtaEstimate(EtaStatus.NOT_APPLICABLE, null)
             }
             SessionState.HOLDING -> EtaEstimate(EtaStatus.ARRIVED, null)
             else -> EtaEstimate(EtaStatus.NOT_APPLICABLE, null)
@@ -852,8 +863,12 @@ class SessionCoordinator(
             mode = activeMode,
             motion = activeMotion,
             requestedRate = if (state.isActiveSimulation) requestedRate else null,
-            effectiveRateMultiplier = if (state.isActiveSimulation) requestedRate.multiplier else null,
-            rateLimited = false,
+            effectiveRateMultiplier = if (state.isActiveSimulation) {
+                timeline?.effectiveRateMultiplier ?: requestedRate.multiplier
+            } else {
+                null
+            },
+            rateLimited = if (state.isActiveSimulation) (timeline?.rateLimited == true) else false,
             plannedFrame = lastPlannedFrame,
             latestReceipts = readbackTracker.latestReceipts(),
             readbacks = readbackTracker.latestReadbacks(),

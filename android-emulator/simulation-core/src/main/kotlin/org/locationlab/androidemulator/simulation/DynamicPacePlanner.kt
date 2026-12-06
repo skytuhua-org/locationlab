@@ -358,6 +358,8 @@ object DynamicPacePlanner {
                 a = min(aMax, jMax * dt)
                 vNext = a * dt
                 stepDs = 0.5 * vNext * dt
+            } else if (v == 0.0 && vNext == 0.0 && abs(a) <= 1e-4 && vDesired <= 1e-4 && distToTarget > 0.0) {
+                stepDs = distToTarget
             }
 
             if (stepDs >= distToTarget) {

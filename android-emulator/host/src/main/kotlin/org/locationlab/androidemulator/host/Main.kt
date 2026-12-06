@@ -1,8 +1,14 @@
 package org.locationlab.androidemulator.host
 
 import kotlinx.coroutines.runBlocking
+import org.locationlab.androidemulator.bridge.AdbConsoleAdapter
 import org.locationlab.androidemulator.bridge.AvdDiscovery
+import org.locationlab.androidemulator.bridge.ControllerGrpcAdapter
+import org.locationlab.androidemulator.bridge.EmulatorAuthMode
 import org.locationlab.androidemulator.bridge.EmulatorAuthentication
+import org.locationlab.androidemulator.bridge.EmulatorEndpoint
+import org.locationlab.androidemulator.bridge.EmulatorTransport
+import org.locationlab.androidemulator.routing.OfflineFixtureRoutingProvider
 import java.io.Closeable
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
@@ -125,14 +131,46 @@ fun main(args: Array<String>) {
             Runtime.getRuntime().addShutdownHook(shutdownHook)
             runBlocking {
                 val journal = RecoveryJournal(dataDir.resolve("recovery-journal.json"))
+                val gpxRepo = GpxLibraryRepository(dataDir.resolve("gpx-library"))
                 val bootstrap = ControllerBootstrap()
+                val routingProvider = OfflineFixtureRoutingProvider(allowSyntheticGridFallback = true)
+                val grpcPort = target.identity.grpcPort
+                val transport: EmulatorTransport = if (grpcPort != null && !target.grpcToken.isNullOrBlank()) {
+                    val endpoint = EmulatorEndpoint("127.0.0.1", grpcPort)
+                    val auth = EmulatorAuthentication(
+                        endpoint = endpoint,
+                        mode = EmulatorAuthMode.STATIC_BEARER_TOKEN,
+                        staticBearerToken = target.grpcToken,
+                    )
+                    ControllerGrpcAdapter(endpoint, auth)
+                } else {
+                    AdbConsoleAdapter(serial = target.identity.serial)
+                }
+                val coordinator = SessionCoordinator(
+                    scope = this,
+                    transport = transport,
+                    journal = journal,
+                    gpxRepository = gpxRepo,
+                    timelineCompiler = SimulationCoreTimelineCompiler(routingProvider = routingProvider),
+                    routingGateway = RoutingHostGateway(routingProvider = routingProvider, searchProvider = routingProvider),
+                )
+                val controlServer = ControlServer(
+                    scope = this,
+                    coordinator = coordinator,
+                    bootstrap = bootstrap,
+                )
+                val port = controlServer.start()
                 println(
                     EmulatorAuthentication.redactSecrets(
                         "LocationLab host lock acquired for AVD=${target.identity.avdName} " +
-                            "serial=${target.identity.serial} unresolved=${journal.hasUnresolvedRestore()} " +
+                            "serial=${target.identity.serial} controlPort=$port " +
+                            "unresolved=${journal.hasUnresolvedRestore()} " +
                             "fingerprint=${bootstrap.helperCertificateSha256.take(12)}...",
                     ),
                 )
+                controlServer.close()
+                transport.close()
+                gpxRepo.close()
             }
             ownerLock.close()
         }

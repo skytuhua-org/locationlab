@@ -2,8 +2,10 @@ package org.locationlab.androidemulator.host
 
 import org.locationlab.androidemulator.domain.GpxLibraryItem
 import org.locationlab.androidemulator.domain.GpxTimingMode
-import org.w3c.dom.Element
-import java.io.ByteArrayInputStream
+import org.locationlab.androidemulator.gpx.BoundedGpxParser
+import org.locationlab.androidemulator.gpx.GpxParseException
+import org.locationlab.androidemulator.gpx.RecordedTimingResult
+import org.locationlab.androidemulator.gpx.RecordedTimingValidator
 import java.io.Closeable
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -14,10 +16,7 @@ import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.sql.Connection
 import java.sql.DriverManager
-import java.time.Instant
 import java.util.UUID
-import javax.xml.XMLConstants
-import javax.xml.parsers.DocumentBuilderFactory
 
 class GpxValidationException(message: String, cause: Throwable? = null) : IllegalArgumentException(message, cause)
 
@@ -32,104 +31,34 @@ data class ParsedGpxSummary(
 )
 
 /**
- * Plug-in interface for GPX metadata extraction and validation so Stage 3
- * can wire in `:gpx-core`'s `BoundedGpxParser` directly.
+ * Plug-in interface for GPX metadata extraction and validation backed by `:gpx-core`'s [BoundedGpxParser].
  */
 fun interface GpxMetadataExtractor {
     fun inspect(bytes: ByteArray): ParsedGpxSummary
 
     companion object {
+        private val parser = BoundedGpxParser()
+
         /**
-         * Safe default bounded XML inspector rejecting XXE/DOCTYPE, oversized counts,
-         * and malformed timestamps.
+         * Bounded streaming XML inspector backed by `:gpx-core` [BoundedGpxParser] and
+         * [RecordedTimingValidator], rejecting XXE/DOCTYPE, oversized counts, and malformed input.
          */
         val DEFAULT = GpxMetadataExtractor { bytes ->
-            if (bytes.isEmpty() || bytes.size.toLong() > GpxLibraryItem.MAX_FILE_BYTES) {
-                throw GpxValidationException("GPX size out of bounds: ${bytes.size} bytes.")
-            }
-            val factory = DocumentBuilderFactory.newInstance().apply {
-                isNamespaceAware = true
-                setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
-                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-                setFeature("http://xml.org/sax/features/external-general-entities", false)
-                setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-                setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
-                isXIncludeAware = false
-                isExpandEntityReferences = false
-            }
             val doc = try {
-                factory.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
-            } catch (e: Exception) {
-                throw GpxValidationException("Invalid or unsafe GPX XML: ${e.message}", e)
+                parser.parse(bytes)
+            } catch (e: GpxParseException) {
+                throw GpxValidationException("Invalid or unsafe GPX XML (${e.code}): ${e.message}", e)
             }
-
-            val root = doc.documentElement
-            if (root == null || root.localName != "gpx") {
-                throw GpxValidationException("Root element must be <gpx>.")
-            }
-
-            val trks = root.getElementsByTagNameNS("*", "trk")
-            val trksegs = root.getElementsByTagNameNS("*", "trkseg")
-            val trkpts = root.getElementsByTagNameNS("*", "trkpt")
-
-            val segmentCount = trksegs.length
-            val pointCount = trkpts.length
-            if (segmentCount > GpxLibraryItem.MAX_SEGMENTS) {
-                throw GpxValidationException("GPX segment count $segmentCount exceeds limit ${GpxLibraryItem.MAX_SEGMENTS}.")
-            }
-            if (pointCount > GpxLibraryItem.MAX_POINTS) {
-                throw GpxValidationException("GPX point count $pointCount exceeds limit ${GpxLibraryItem.MAX_POINTS}.")
-            }
-
-            var hasAllTimestamps = pointCount > 0
-            var firstTimeMillis: Long? = null
-            var lastTimeMillis: Long? = null
-            var prevTimeMillis: Long? = null
-
-            for (i in 0 until pointCount) {
-                val pt = trkpts.item(i) as? Element ?: continue
-                val lat = pt.getAttribute("lat").toDoubleOrNull()
-                val lon = pt.getAttribute("lon").toDoubleOrNull()
-                if (lat == null || lon == null || !lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) {
-                    throw GpxValidationException("Invalid trackpoint coordinates at index $i.")
-                }
-                val timeNodes = pt.getElementsByTagNameNS("*", "time")
-                if (timeNodes.length == 0) {
-                    hasAllTimestamps = false
-                } else {
-                    val timeText = timeNodes.item(0).textContent?.trim() ?: ""
-                    val instant = try {
-                        Instant.parse(timeText)
-                    } catch (_: Exception) {
-                        hasAllTimestamps = false
-                        null
-                    }
-                    if (instant != null) {
-                        val ms = instant.toEpochMilli()
-                        if (prevTimeMillis != null && ms < prevTimeMillis) {
-                            hasAllTimestamps = false
-                        }
-                        if (firstTimeMillis == null) firstTimeMillis = ms
-                        lastTimeMillis = ms
-                        prevTimeMillis = ms
-                    }
-                }
-            }
-
-            val durationSec = if (hasAllTimestamps && firstTimeMillis != null && lastTimeMillis != null) {
-                ((lastTimeMillis - firstTimeMillis).coerceAtLeast(0L)) / 1000.0
-            } else {
-                null
-            }
-            if (durationSec != null && durationSec > GpxLibraryItem.MAX_RECORDED_DURATION_SECONDS) {
-                throw GpxValidationException("GPX recorded duration ${durationSec}s exceeds maximum 48h.")
-            }
-
+            val primarySegment = doc.selectSegment(0, 0)
+            val timingResult = primarySegment?.let { RecordedTimingValidator.validate(it) }
+            val validTiming = timingResult as? RecordedTimingResult.Valid
+            val hasCompleteTimestamps = validTiming != null
+            val durationSec = validTiming?.durationSeconds
             ParsedGpxSummary(
-                trackCount = trks.length,
-                segmentCount = segmentCount,
-                pointCount = pointCount,
-                hasCompleteTimestamps = hasAllTimestamps,
+                trackCount = doc.tracks.size.coerceAtLeast(if (doc.routes.isNotEmpty()) 1 else 0),
+                segmentCount = doc.totalSegmentCount,
+                pointCount = doc.totalPointCount,
+                hasCompleteTimestamps = hasCompleteTimestamps,
                 recordedDurationSeconds = durationSec,
             )
         }
