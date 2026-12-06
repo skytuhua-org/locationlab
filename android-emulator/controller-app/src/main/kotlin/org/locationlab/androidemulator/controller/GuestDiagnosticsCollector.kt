@@ -125,6 +125,9 @@ class GuestDiagnosticsCollector(
         var missingPermission = false
         try {
             if (locationManager != null && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { last ->
+                    locationListener.onLocationChanged(last)
+                }
                 locationManager.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
                     500L,

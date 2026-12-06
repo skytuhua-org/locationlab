@@ -1,7 +1,9 @@
 package org.locationlab.androidemulator.controller
 
+import android.Manifest
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -12,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import org.locationlab.androidemulator.domain.GpxLibraryItem
@@ -20,6 +23,14 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var diagnosticsCollector: GuestDiagnosticsCollector
     private lateinit var viewModel: ControllerViewModel
+
+    private val locationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { granted ->
+        if (granted.values.any { it }) {
+            diagnosticsCollector.startForegroundCollection()
+        }
+    }
 
     private val openGpxDocumentLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -60,6 +71,7 @@ class MainActivity : ComponentActivity() {
             viewModel.handleBootstrapIntent(raw)
         }
         viewModel.rehydrateFromHost()
+        requestLocationPermissionIfNeeded()
 
         setContent {
             LabTheme {
@@ -124,6 +136,21 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         diagnosticsCollector.stopForegroundCollection()
         super.onPause()
+    }
+
+    private fun requestLocationPermissionIfNeeded() {
+        val hasFine = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine) {
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                ),
+            )
+        }
     }
 
     private fun readAndImportGpx(uri: Uri) {

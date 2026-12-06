@@ -200,6 +200,7 @@ class ControllerViewModel(
     val uiState: StateFlow<ControllerUiState> = _uiState.asStateFlow()
 
     private val requestCounter = AtomicLong(0L)
+    private var userPickedHoldPin = false
 
     init {
         viewModelScope.launch {
@@ -217,7 +218,17 @@ class ControllerViewModel(
             viewModelScope.launch {
                 source.telemetry.collect { observed ->
                     // Strictly controller-observed telemetry; never derived from host planned frames.
-                    _uiState.update { it.copy(observedTelemetry = observed) }
+                    _uiState.update { state ->
+                        val seededPin = if (!userPickedHoldPin && !state.isSessionActive && observed.gps != null) {
+                            observed.gps.coordinate
+                        } else {
+                            state.selectedHoldPin
+                        }
+                        state.copy(
+                            observedTelemetry = observed,
+                            selectedHoldPin = seededPin,
+                        )
+                    }
                 }
             }
         }
@@ -318,7 +329,10 @@ class ControllerViewModel(
         val current = _uiState.value
         if (current.arePreparationInputsLocked) return
         when (current.selectedMode) {
-            SimulationMode.HOLD -> _uiState.update { it.copy(selectedHoldPin = coordinate, errorMessage = null) }
+            SimulationMode.HOLD -> {
+                userPickedHoldPin = true
+                _uiState.update { it.copy(selectedHoldPin = coordinate, errorMessage = null) }
+            }
             SimulationMode.DRIVE -> {
                 if (!current.driveUseCurrentLocation && current.driveOriginPin == null) {
                     _uiState.update { it.copy(driveOriginPin = coordinate, errorMessage = null) }
