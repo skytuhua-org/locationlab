@@ -12,6 +12,9 @@ android {
         applicationId = "org.locationlab.androidemulator.controller"
         minSdk = 29
         targetSdk = 35
+        versionCode = 1
+        versionName = "0.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     compileOptions {
@@ -26,6 +29,12 @@ android {
     buildFeatures {
         compose = true
     }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 dependencies {
@@ -38,10 +47,18 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.maplibre.android)
     implementation(libs.kotlinx.coroutines.android)
+
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+
     testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
     testImplementation(libs.junit4)
     testImplementation(libs.robolectric)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
     testRuntimeOnly(libs.junit.vintage.engine)
+
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.ext.junit)
