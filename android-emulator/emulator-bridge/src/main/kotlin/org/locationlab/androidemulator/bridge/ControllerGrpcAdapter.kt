@@ -13,6 +13,9 @@ import io.grpc.StatusRuntimeException
 import io.grpc.stub.ClientCalls
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.locationlab.androidemulator.domain.ChannelReadback
 import org.locationlab.androidemulator.domain.ChannelReceipt
@@ -192,36 +195,38 @@ class ControllerGrpcAdapter internal constructor(
             ),
         )
 
-        return ordered.map { wireValue ->
-            val channel = wireValue.target.channel!!
-            val submittedAt = clock.nanoTime().coerceAtLeast(0L)
-            try {
-                withContext(Dispatchers.IO) {
-                    rpcClient.setSensor(wireValue, deadlineMs)
+        return coroutineScope {
+            ordered.map { wireValue ->
+                async(Dispatchers.IO) {
+                    val channel = wireValue.target.channel!!
+                    val submittedAt = clock.nanoTime().coerceAtLeast(0L)
+                    try {
+                        rpcClient.setSensor(wireValue, deadlineMs)
+                        val completedAt = clock.nanoTime().coerceAtLeast(submittedAt)
+                        ChannelReceipt(
+                            channel = channel,
+                            frame = frame,
+                            outcome = SubmissionOutcome.ACCEPTED,
+                            submittedAtHostNanos = submittedAt,
+                            completedAtHostNanos = completedAt,
+                        )
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (e: StatusRuntimeException) {
+                        receiptFromGrpcStatus(channel, frame, submittedAt, e.status)
+                    } catch (e: Exception) {
+                        val completedAt = clock.nanoTime().coerceAtLeast(submittedAt)
+                        ChannelReceipt(
+                            channel = channel,
+                            frame = frame,
+                            outcome = SubmissionOutcome.REJECTED,
+                            submittedAtHostNanos = submittedAt,
+                            completedAtHostNanos = completedAt,
+                            errorCode = "GRPC_ERROR_${e.javaClass.simpleName}",
+                        )
+                    }
                 }
-                val completedAt = clock.nanoTime().coerceAtLeast(submittedAt)
-                ChannelReceipt(
-                    channel = channel,
-                    frame = frame,
-                    outcome = SubmissionOutcome.ACCEPTED,
-                    submittedAtHostNanos = submittedAt,
-                    completedAtHostNanos = completedAt,
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: StatusRuntimeException) {
-                receiptFromGrpcStatus(channel, frame, submittedAt, e.status)
-            } catch (e: Exception) {
-                val completedAt = clock.nanoTime().coerceAtLeast(submittedAt)
-                ChannelReceipt(
-                    channel = channel,
-                    frame = frame,
-                    outcome = SubmissionOutcome.REJECTED,
-                    submittedAtHostNanos = submittedAt,
-                    completedAtHostNanos = completedAt,
-                    errorCode = "GRPC_ERROR_${e.javaClass.simpleName}",
-                )
-            }
+            }.awaitAll()
         }
     }
 

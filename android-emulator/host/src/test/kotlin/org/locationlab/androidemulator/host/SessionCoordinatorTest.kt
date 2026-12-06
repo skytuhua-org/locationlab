@@ -304,4 +304,108 @@ class SessionCoordinatorTest {
 
         gpxRepo.close()
     }
+
+    @Test
+    fun `gates GPS to 1 Hz while emitting IMU every 50 Hz tick and immediately on frame 0 and state transitions`(@TempDir tempDir: Path) = runTest {
+        val gpsSeqs = java.util.concurrent.CopyOnWriteArrayList<Long>()
+        val imuSeqs = java.util.concurrent.CopyOnWriteArrayList<Long>()
+
+        val transport = object : EmulatorTransport {
+            private val delegate = InMemoryTransport()
+            override suspend fun probe(identity: EmulatorIdentity): EmulatorCapabilities = delegate.probe(identity)
+            override suspend fun applyGps(frame: FrameIdentity, fix: GpsFix, deadlineMs: Long): ChannelReceipt {
+                gpsSeqs += frame.sequence
+                return delegate.applyGps(frame, fix, deadlineMs)
+            }
+            override suspend fun applySensors(frame: FrameIdentity, sensors: RawSensorFrame, deadlineMs: Long): List<ChannelReceipt> {
+                imuSeqs += frame.sequence
+                return delegate.applySensors(frame, sensors, deadlineMs)
+            }
+            override suspend fun readBack(channels: Set<SensorChannel>, deadlineMs: Long): List<ChannelReadback> =
+                delegate.readBack(channels, deadlineMs)
+            override suspend fun getPhysicalModel(target: PhysicalModelTarget, deadlineMs: Long): PhysicalModelParameter =
+                delegate.getPhysicalModel(target, deadlineMs)
+            override suspend fun setPhysicalModel(parameter: PhysicalModelParameter, deadlineMs: Long): PhysicalModelStatus =
+                delegate.setPhysicalModel(parameter, deadlineMs)
+            override fun close() = delegate.close()
+        }
+
+        val journal = RecoveryJournal(tempDir.resolve("journal.json"))
+        val gpxRepo = GpxLibraryRepository(tempDir.resolve("gpx"))
+        val strategy = PhysicalModelRestoreStrategy(barrierDelayMs = 0L)
+        val coordinator = SessionCoordinator(
+            scope = this,
+            transport = transport,
+            journal = journal,
+            gpxRepository = gpxRepo,
+            restoreStrategy = strategy,
+            restoreCoordinator = RestoreCoordinator(transport, journal, strategy),
+        )
+        coordinator.connect(emulator)
+
+        val driveRes = coordinator.handleCommand(
+            CommandEnvelope(
+                requestId = "req-50hz-drive",
+                command = StartDrive(
+                    destination = GeoCoordinate(37.450, -122.084),
+                    motion = MotionConfiguration(MotionProfile.CAR, DeviceMount.FLAT),
+                    maxSpeed = Speed.fromKilometersPerHour(58.0),
+                    seed = 99L,
+                ),
+            ),
+        )
+        assertEquals(ResultStatus.OK, driveRes.status)
+
+        // Frame 0 + 100 ticks at 50 Hz (20 ms each) = 2.0 seconds
+        coordinator.stepSimulationFrame(0.0)
+        testScheduler.advanceUntilIdle()
+        repeat(100) {
+            coordinator.stepSimulationFrame(0.02)
+            testScheduler.advanceUntilIdle()
+        }
+
+        // Every tick emits IMU; GPS emits on frame 0, frame 50 (1.0 s), and frame 100 (2.0 s).
+        assertEquals(101, imuSeqs.size)
+        assertEquals(listOf(0L, 50L, 100L), gpsSeqs.toList())
+
+        // State transition (DriveBack) must emit GPS immediately on the next 20 ms tick
+        val driveBackRes = coordinator.handleCommand(CommandEnvelope(requestId = "req-50hz-db", command = DriveBack))
+        assertEquals(ResultStatus.OK, driveBackRes.status)
+        coordinator.stepSimulationFrame(0.02)
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(102, imuSeqs.size)
+        assertEquals(listOf(0L, 50L, 100L, 101L), gpsSeqs.toList())
+
+        gpxRepo.close()
+    }
+
+    @Test
+    fun `updates activeMotion when SetMotionProfile is called before starting a session`(@TempDir tempDir: Path) = runTest {
+        val transport = InMemoryTransport()
+        val journal = RecoveryJournal(tempDir.resolve("journal.json"))
+        val gpxRepo = GpxLibraryRepository(tempDir.resolve("gpx"))
+        val strategy = PhysicalModelRestoreStrategy(barrierDelayMs = 0L)
+        val coordinator = SessionCoordinator(
+            scope = this,
+            transport = transport,
+            journal = journal,
+            gpxRepository = gpxRepo,
+            restoreStrategy = strategy,
+            restoreCoordinator = RestoreCoordinator(transport, journal, strategy),
+        )
+        coordinator.connect(emulator)
+
+        val preStart = coordinator.handleCommand(
+            CommandEnvelope(
+                requestId = "req-pre-profile",
+                command = SetMotionProfile(MotionProfile.WALKING, DeviceMount.HANDHELD),
+            ),
+        )
+        assertEquals(ResultStatus.OK, preStart.status)
+        assertEquals(MotionProfile.WALKING, coordinator.currentSnapshot().motion?.profile)
+        assertEquals(DeviceMount.HANDHELD, coordinator.currentSnapshot().motion?.mount)
+
+        gpxRepo.close()
+    }
 }

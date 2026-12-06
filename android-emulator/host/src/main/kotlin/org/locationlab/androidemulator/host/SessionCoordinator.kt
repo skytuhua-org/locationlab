@@ -3,7 +3,6 @@ package org.locationlab.androidemulator.host
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -105,6 +104,9 @@ class SessionCoordinator(
     private var frameSequence: Long = 0L
     private var lastPlannedFrame: KinematicFrame? = null
     private var lastRestoreOutcome: RestoreOutcome? = null
+    private var elapsedSinceLastGpsSeconds: Double = 0.0
+    private var forceNextGpsEmit: Boolean = true
+    private var lastSnapshotEmittedNanos: Long = Long.MIN_VALUE
 
     private var schedulerJob: Job? = null
     private val frameDispatcher: FrameDispatcher = FrameDispatcher(
@@ -215,14 +217,16 @@ class SessionCoordinator(
             val effectiveIdentity = currentIdentity ?: return false
             val motion = activeMotion ?: return false
 
+            val clampedStepDt = dtSeconds.coerceAtLeast(0.0)
             if (state == SessionState.RUNNING || state == SessionState.DRIVING_BACK) {
                 val advance = if (timeline.managesPlaybackRateInternally) {
-                    dtSeconds.coerceAtLeast(0.0)
+                    clampedStepDt
                 } else {
-                    dtSeconds.coerceAtLeast(0.0) * requestedRate.multiplier
+                    clampedStepDt * requestedRate.multiplier
                 }
                 executionTimeSeconds += advance
             }
+            elapsedSinceLastGpsSeconds += clampedStepDt
 
             val frame = timeline.sample(executionTimeSeconds)
             lastPlannedFrame = frame
@@ -242,32 +246,55 @@ class SessionCoordinator(
             }
 
             val seq = frameSequence++
+            val nowNanos = clock.nanoTime().coerceAtLeast(0L)
             val frameId = FrameIdentity(
                 session = effectiveIdentity,
                 sequence = seq,
-                plannedHostTimeNanos = clock.nanoTime().coerceAtLeast(0L),
+                plannedHostTimeNanos = nowNanos,
             )
             val remainingSeconds = totalDur?.let { (it - executionTimeSeconds).coerceAtLeast(0.0) }
-            val gpsFix = timeline.observeGps(
-                frame = frame,
-                motion = motion,
-                isHolding = state == SessionState.HOLDING,
-                remainingSeconds = remainingSeconds,
-            )
+            val shouldEmitGps = seq == 0L ||
+                forceNextGpsEmit ||
+                shouldAutoRestore ||
+                elapsedSinceLastGpsSeconds >= (GPS_EMISSION_INTERVAL_SECONDS - GPS_EMISSION_EPSILON_SECONDS)
+            val gpsFix = if (shouldEmitGps) {
+                elapsedSinceLastGpsSeconds = 0.0
+                forceNextGpsEmit = false
+                timeline.observeGps(
+                    frame = frame,
+                    motion = motion,
+                    isHolding = state == SessionState.HOLDING,
+                    remainingSeconds = remainingSeconds,
+                )
+            } else {
+                null
+            }
             val raw = if (motion.syntheticSensorsEnabled) {
                 timeline.synthesizeSensors(frame, motion)
             } else {
                 null
             }
-            val snap = if (autoSchedule && (seq == 0L || stateChanged || seq % 5L == 0L)) {
+            val bundle = if (gpsFix != null || raw != null) {
+                SensorBundle(frame = frameId, gps = gpsFix, raw = raw)
+            } else {
+                null
+            }
+            val shouldEmitSnapshot = autoSchedule && (
+                seq == 0L ||
+                    stateChanged ||
+                    lastSnapshotEmittedNanos == Long.MIN_VALUE ||
+                    (nowNanos - lastSnapshotEmittedNanos) >= SNAPSHOT_THROTTLE_INTERVAL_NANOS
+                )
+            val snap = if (shouldEmitSnapshot) {
+                lastSnapshotEmittedNanos = nowNanos
                 buildSnapshotLocked()
             } else {
                 null
             }
-            Triple(SensorBundle(frame = frameId, gps = gpsFix, raw = raw), shouldAutoRestore, snap)
+            Triple(bundle, shouldAutoRestore, snap)
         }
 
-        frameDispatcher.submit(bundle)
+        bundle?.let { frameDispatcher.submit(it) }
         snapshotToEmit?.let(onSnapshotUpdated)
 
         if (arrivedDriveBack) {
@@ -506,6 +533,9 @@ class SessionCoordinator(
         executionTimeSeconds = 0.0
         frameSequence = 0L
         lastRestoreOutcome = null
+        elapsedSinceLastGpsSeconds = 0.0
+        forceNextGpsEmit = true
+        lastSnapshotEmittedNanos = Long.MIN_VALUE
         frameDispatcher.setAccepting(true)
 
         val targetState = if (timeline.isHoldOnly) SessionState.HOLDING else SessionState.RUNNING
@@ -567,16 +597,6 @@ class SessionCoordinator(
     }
 
     private fun handleSetMotionProfileLocked(requestId: String, cmd: SetMotionProfile): CommandResult {
-        val currentMotion = activeMotion
-        if (!state.isActiveSimulation || currentMotion == null) {
-            return CommandResult(
-                requestId = requestId,
-                status = ResultStatus.REJECTED,
-                snapshot = buildSnapshotLocked(),
-                errorCode = "NO_ACTIVE_SESSION",
-                message = "Motion profile can only be changed during an active session.",
-            )
-        }
         val mount = cmd.mount ?: cmd.profile.defaults.defaultMount
         if (!cmd.profile.supports(mount)) {
             return CommandResult(
@@ -587,9 +607,24 @@ class SessionCoordinator(
                 message = "Profile ${cmd.profile} does not support mount $mount.",
             )
         }
-        // Queue for frame-boundary application
-        pendingMotionUpdate = currentMotion.copy(profile = cmd.profile, mount = mount)
-        return CommandResult(requestId = requestId, status = ResultStatus.OK, snapshot = buildSnapshotLocked())
+        val currentMotion = activeMotion
+        if (state.isActiveSimulation && currentMotion != null) {
+            // Queue for frame-boundary application
+            pendingMotionUpdate = currentMotion.copy(profile = cmd.profile, mount = mount)
+            return CommandResult(requestId = requestId, status = ResultStatus.OK, snapshot = buildSnapshotLocked())
+        }
+        if (state == SessionState.READY || state == SessionState.RESTORED) {
+            activeMotion = (currentMotion ?: MotionConfiguration(profile = cmd.profile, mount = mount))
+                .copy(profile = cmd.profile, mount = mount)
+            return CommandResult(requestId = requestId, status = ResultStatus.OK, snapshot = buildSnapshotLocked())
+        }
+        return CommandResult(
+            requestId = requestId,
+            status = ResultStatus.REJECTED,
+            snapshot = buildSnapshotLocked(),
+            errorCode = "NO_ACTIVE_SESSION",
+            message = "Motion profile can only be changed when ready or during an active session.",
+        )
     }
 
     private fun handleSetSensorsEnabledLocked(requestId: String, enabled: Boolean): CommandResult {
@@ -852,13 +887,26 @@ class SessionCoordinator(
         schedulerJob = scope.launch(Dispatchers.Default) {
             // Dispatch frame 0 immediately so Hold/Drive GPS lands right away.
             if (!stepSimulationFrame(0.0)) return@launch
-            var lastNanos = clock.nanoTime()
+            var lastTickNanos = clock.nanoTime()
+            var nextTickNanos = lastTickNanos + SCHEDULER_PERIOD_NANOS
             while (isActive) {
-                delay(50L)
-                val nowNanos = clock.nanoTime()
-                val dt = ((nowNanos - lastNanos).coerceAtLeast(1_000_000L) / 1_000_000_000.0)
-                    .coerceIn(0.005, 0.25)
-                lastNanos = nowNanos
+                val nowBeforeDelay = clock.nanoTime()
+                val waitNanos = nextTickNanos - nowBeforeDelay
+                if (waitNanos > 0L) {
+                    clock.delayNanos(waitNanos)
+                }
+                val tickNanos = clock.nanoTime()
+                val dt = ((tickNanos - lastTickNanos).coerceAtLeast(1_000_000L) / 1_000_000_000.0)
+                    .coerceIn(MIN_SCHEDULER_DT_SECONDS, MAX_SCHEDULER_DT_SECONDS)
+                lastTickNanos = tickNanos
+
+                // Drift-compensated next boundary; coalesce missed ticks instead of burst catch-up.
+                nextTickNanos += SCHEDULER_PERIOD_NANOS
+                if (nextTickNanos <= tickNanos) {
+                    val skipped = (tickNanos - nextTickNanos) / SCHEDULER_PERIOD_NANOS + 1L
+                    nextTickNanos += skipped * SCHEDULER_PERIOD_NANOS
+                }
+
                 if (!stepSimulationFrame(dt)) break
             }
         }
@@ -874,6 +922,10 @@ class SessionCoordinator(
             "Illegal SessionState transition: $state -> $next"
         }
         state = next
+        if (next == SessionState.RUNNING || next == SessionState.HOLDING || next == SessionState.DRIVING_BACK) {
+            forceNextGpsEmit = true
+            elapsedSinceLastGpsSeconds = 0.0
+        }
     }
 
     private fun buildSnapshotLocked(): SessionSnapshot {
@@ -913,5 +965,15 @@ class SessionCoordinator(
             eta = eta,
             restoreOutcome = lastRestoreOutcome,
         )
+    }
+
+    companion object {
+        const val SCHEDULER_RATE_HZ: Double = 50.0
+        const val SCHEDULER_PERIOD_NANOS: Long = 20_000_000L
+        const val MIN_SCHEDULER_DT_SECONDS: Double = 0.005
+        const val MAX_SCHEDULER_DT_SECONDS: Double = 0.1
+        const val GPS_EMISSION_INTERVAL_SECONDS: Double = 1.0
+        private const val GPS_EMISSION_EPSILON_SECONDS: Double = 1e-6
+        const val SNAPSHOT_THROTTLE_INTERVAL_NANOS: Long = 200_000_000L
     }
 }
