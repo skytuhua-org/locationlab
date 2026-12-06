@@ -99,8 +99,8 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -camera-back none -camera-front none
           disable-animations: true
           script: |
-            chmod +x scripts/qualify-emulator.sh
-            ./scripts/qualify-emulator.sh --matrix reference --output ./build/evidence
+            chmod +x android-emulator/scripts/qualify-emulator.sh
+            android-emulator/scripts/qualify-emulator.sh --matrix reference --output "$PWD/android-emulator/build/evidence"
 
       - name: Upload live emulator qualification evidence
         if: always()
