@@ -291,7 +291,6 @@ fun main(args: Array<String>) {
             for ((profile, speedMps, courseRate) in profilesToProbe) {
                 val cfg = MotionConfiguration(
                     profile = profile,
-                    mount = DeviceMount.FLAT,
                     noise = NoiseProfile.DETERMINISTIC,
                 )
                 var prevQ: Quaternion? = null
