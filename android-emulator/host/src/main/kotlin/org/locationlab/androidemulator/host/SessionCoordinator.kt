@@ -770,6 +770,7 @@ class SessionCoordinator(
         activeTimeline = null
         activeSourceLibraryId = null
         pendingMotionUpdate = null
+        lastPlannedFrame = null
 
         transitionToLocked(outcome.resultingState)
         return outcome

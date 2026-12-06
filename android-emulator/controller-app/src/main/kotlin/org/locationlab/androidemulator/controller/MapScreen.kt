@@ -79,7 +79,7 @@ fun MapScreen(
         SimulationMode.GPX -> null
     }
     val secondaryPin = if (uiState.selectedMode == SimulationMode.DRIVE) uiState.driveDestinationPin else null
-    val plannedPos = uiState.snapshot?.plannedFrame?.position
+    val plannedPos = if (uiState.isSessionActive) uiState.snapshot?.plannedFrame?.position else null
     val observedPos = uiState.observedTelemetry.gps?.coordinate
     val polyline = uiState.routePreview?.geometry ?: emptyList()
 
