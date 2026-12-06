@@ -496,37 +496,35 @@ fun ControlSheet(
                             onSelectMount = onSelectMount,
                         )
                     } else {
-                        if (!uiState.isSessionActive) {
-                            when (uiState.selectedMode) {
-                                SimulationMode.HOLD -> HoldPanel(
-                                    uiState = uiState,
-                                    onQueryChange = onHoldQueryChange,
-                                    onSearch = onSearchHold,
-                                    onSelectPlace = onSelectHoldPlace,
-                                )
-                                SimulationMode.DRIVE -> DrivePanel(
-                                    uiState = uiState,
-                                    onOriginModeChange = onDriveOriginModeChange,
-                                    onDestinationQueryChange = onDriveDestinationQueryChange,
-                                    onSearchDestination = onSearchDriveDestination,
-                                    onSelectDestination = onSelectDriveDestination,
-                                )
-                                SimulationMode.GPX -> GpxPanel(
-                                    uiState = uiState,
-                                    onImportClick = onImportGpxClick,
-                                    onSelectGpx = onSelectGpx,
-                                    onRequestDeleteGpx = onRequestDeleteGpx,
-                                    onCancelDeleteGpx = onCancelDeleteGpx,
-                                    onConfirmDeleteGpx = onConfirmDeleteGpx,
-                                    onTimingModeChange = onGpxTimingModeChange,
-                                    onDynamicMaxSpeedChange = onDynamicMaxSpeedChange,
-                                    onToStartChange = onGpxToStartChange,
-                                    onReturnEnabledChange = onGpxReturnEnabledChange,
-                                    onReturnTargetChange = onGpxReturnTargetChange,
-                                )
-                            }
-                            HorizontalDivider(color = LabColors.HairlineBorder)
+                        when (uiState.selectedMode) {
+                            SimulationMode.HOLD -> HoldPanel(
+                                uiState = uiState,
+                                onQueryChange = onHoldQueryChange,
+                                onSearch = onSearchHold,
+                                onSelectPlace = onSelectHoldPlace,
+                            )
+                            SimulationMode.DRIVE -> DrivePanel(
+                                uiState = uiState,
+                                onOriginModeChange = onDriveOriginModeChange,
+                                onDestinationQueryChange = onDriveDestinationQueryChange,
+                                onSearchDestination = onSearchDriveDestination,
+                                onSelectDestination = onSelectDriveDestination,
+                            )
+                            SimulationMode.GPX -> GpxPanel(
+                                uiState = uiState,
+                                onImportClick = onImportGpxClick,
+                                onSelectGpx = onSelectGpx,
+                                onRequestDeleteGpx = onRequestDeleteGpx,
+                                onCancelDeleteGpx = onCancelDeleteGpx,
+                                onConfirmDeleteGpx = onConfirmDeleteGpx,
+                                onTimingModeChange = onGpxTimingModeChange,
+                                onDynamicMaxSpeedChange = onDynamicMaxSpeedChange,
+                                onToStartChange = onGpxToStartChange,
+                                onReturnEnabledChange = onGpxReturnEnabledChange,
+                                onReturnTargetChange = onGpxReturnTargetChange,
+                            )
                         }
+                        HorizontalDivider(color = LabColors.HairlineBorder)
 
                         PlaybackControls(
                             uiState = uiState,
