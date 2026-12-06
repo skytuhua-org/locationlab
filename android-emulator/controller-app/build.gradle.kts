@@ -37,6 +37,13 @@ android {
     }
 }
 
+androidComponents {
+    beforeVariants(selector().withBuildType("release")) { variantBuilder ->
+        // Compose UI tests require debugImplementation(ui-test-manifest) for ComponentActivity.
+        variantBuilder.enableUnitTest = false
+    }
+}
+
 dependencies {
     implementation(project(":domain"))
     implementation(project(":control-protocol"))

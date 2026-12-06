@@ -16,6 +16,7 @@ data class RecordedTransportSample(
     val plannedHostTimeNanos: Long,
     val submittedAtHostNanos: Long,
     val acknowledgedAtHostNanos: Long,
+    val gpsUpdated: Boolean = true,
 )
 
 data class TraceComparisonReport(
@@ -65,6 +66,7 @@ object TraceComparator {
         val violations = mutableListOf<String>()
         var maxPosErr = 0.0
         var sumSqPosErr = 0.0
+        var gpsSampleCount = 0
         var maxSpeedErr = 0.0
         var maxGravErr = 0.0
         var maxGyroNorm = 0.0
@@ -72,12 +74,15 @@ object TraceComparator {
         var minAccelNorm = Double.POSITIVE_INFINITY
 
         for (s in samples) {
-            val posErr = Geodesy.distanceMeters(s.plannedFrame.position, s.gpsFix.coordinate)
-            if (posErr > maxPosErr) maxPosErr = posErr
-            sumSqPosErr += posErr * posErr
+            if (s.gpsUpdated) {
+                val posErr = Geodesy.distanceMeters(s.plannedFrame.position, s.gpsFix.coordinate)
+                if (posErr > maxPosErr) maxPosErr = posErr
+                sumSqPosErr += posErr * posErr
+                gpsSampleCount++
 
-            val speedErr = abs(s.plannedFrame.speed.metersPerSecond - s.gpsFix.speed.metersPerSecond)
-            if (speedErr > maxSpeedErr) maxSpeedErr = speedErr
+                val speedErr = abs(s.plannedFrame.speed.metersPerSecond - s.gpsFix.speed.metersPerSecond)
+                if (speedErr > maxSpeedErr) maxSpeedErr = speedErr
+            }
 
             val raw = s.rawSensors
             if (raw != null) {
@@ -93,7 +98,7 @@ object TraceComparator {
         }
 
         if (minAccelNorm == Double.POSITIVE_INFINITY) minAccelNorm = 0.0
-        val rmsPosErr = sqrt(sumSqPosErr / samples.size)
+        val rmsPosErr = if (gpsSampleCount > 0) sqrt(sumSqPosErr / gpsSampleCount) else 0.0
         val cadenceHz = estimateVerticalCadenceHz(samples)
 
         if (maxPosErr > maxAllowedPositionErrorMeters) {

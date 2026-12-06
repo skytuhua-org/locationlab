@@ -29,3 +29,17 @@ tasks.register<JavaExec>("runLiveQualification") {
     val outDir = providers.gradleProperty("qualificationOutputDir").orElse("${rootProject.layout.buildDirectory.get().asFile}/evidence")
     args("--output", outDir.get())
 }
+
+tasks.register<JavaExec>("exportMotionTraces") {
+    group = "verification"
+    description = "Export 20s 50 Hz REALISTIC_NOISE CSV traces for all 5 MotionProfiles for external HAR validation."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("org.locationlab.androidemulator.verification.MotionTraceExportMainKt")
+    val outDir = providers.gradleProperty("harTraceOutputDir").orElse("${layout.buildDirectory.get().asFile}/har-traces")
+    val seedProp = providers.gradleProperty("harTraceSeed")
+    if (seedProp.isPresent) {
+        args("--output", outDir.get(), "--seed", seedProp.get())
+    } else {
+        args("--output", outDir.get())
+    }
+}

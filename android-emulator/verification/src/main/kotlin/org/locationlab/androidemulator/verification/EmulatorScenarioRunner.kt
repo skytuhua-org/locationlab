@@ -289,26 +289,31 @@ object EmulatorScenarioRunner {
         for (i in 1..steps) {
             harness.clock.advanceNanos(dtNanos)
             val prevGpsCount = harness.transport.submittedGps.size
+            val prevSensorCount = harness.transport.submittedSensors.size
             val stepped = harness.coordinator.stepSimulationFrame(dtSeconds)
             if (!stepped) break
             yield()
 
             val snap = harness.coordinator.currentSnapshot()
             val frame = snap.plannedFrame
+            val gpsUpdated = harness.transport.submittedGps.size > prevGpsCount
+            val sensorsUpdated = harness.transport.submittedSensors.size > prevSensorCount
             val gpsEntry = harness.transport.submittedGps.lastOrNull()
             val rawEntry = harness.transport.submittedSensors.lastOrNull()
 
-            if (frame != null && gpsEntry != null && harness.transport.submittedGps.size > prevGpsCount) {
-                val receipt = harness.transport.receipts.lastOrNull { it.frame == gpsEntry.first }
+            if (frame != null && gpsEntry != null && (gpsUpdated || sensorsUpdated)) {
+                val activeFrameId = if (sensorsUpdated && rawEntry != null) rawEntry.first else gpsEntry.first
+                val receipt = harness.transport.receipts.lastOrNull { it.frame == activeFrameId }
                 samples.add(
                     RecordedTransportSample(
                         executionTimeSeconds = frame.executionTimeSeconds,
                         plannedFrame = frame,
                         gpsFix = gpsEntry.second,
-                        rawSensors = rawEntry?.takeIf { it.first == gpsEntry.first }?.second,
-                        plannedHostTimeNanos = gpsEntry.first.plannedHostTimeNanos,
+                        rawSensors = rawEntry?.takeIf { it.first == activeFrameId }?.second,
+                        plannedHostTimeNanos = activeFrameId.plannedHostTimeNanos,
                         submittedAtHostNanos = receipt?.submittedAtHostNanos ?: harness.clock.nanoTime(),
                         acknowledgedAtHostNanos = receipt?.completedAtHostNanos ?: harness.clock.nanoTime(),
+                        gpsUpdated = gpsUpdated,
                     ),
                 )
             }
