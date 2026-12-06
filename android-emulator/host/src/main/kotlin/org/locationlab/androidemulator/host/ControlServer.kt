@@ -3,6 +3,7 @@ package org.locationlab.androidemulator.host
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -14,6 +15,7 @@ import org.locationlab.androidemulator.protocol.ControlEvent
 import org.locationlab.androidemulator.protocol.ControlProtocolJson
 import org.locationlab.androidemulator.protocol.ProtocolDecodeException
 import org.locationlab.androidemulator.protocol.ProtocolError
+import org.locationlab.androidemulator.protocol.SnapshotUpdated
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.Closeable
@@ -54,6 +56,7 @@ class ControlServer(
     private val bootstrap: ControllerBootstrap,
     private val bindHost: String = "127.0.0.1",
     private val requestedPort: Int = 0,
+    private val events: SharedFlow<ControlEvent>? = null,
 ) : Closeable {
 
     private val authJson = Json { ignoreUnknownKeys = true; explicitNulls = false }
@@ -118,16 +121,24 @@ class ControlServer(
             // Authenticated session stays open across idle periods; stream coordinator events concurrently.
             sock.soTimeout = 0
             val writeLock = Any()
-            val eventForwarder = scope.launch(Dispatchers.IO) {
-                coordinator.events.collect { event ->
-                    val encoded = ControlProtocolJson.encode(event)
-                    synchronized(writeLock) {
-                        runCatching { writeLine(writer, encoded) }
+            val eventForwarder = events?.let { flow ->
+                scope.launch(Dispatchers.IO) {
+                    flow.collect { event ->
+                        val encoded = ControlProtocolJson.encode(event)
+                        synchronized(writeLock) {
+                            runCatching { writeLine(writer, encoded) }
+                        }
                     }
                 }
             }
 
             try {
+                // Immediately push current snapshot so newly connected controller renders live state.
+                val initialSnap = ControlProtocolJson.encode(SnapshotUpdated(coordinator.currentSnapshot()) as ControlEvent)
+                synchronized(writeLock) {
+                    runCatching { writeLine(writer, initialSnap) }
+                }
+
                 // Authenticated command loop
                 while (true) {
                     val line = reader.readLine() ?: break
@@ -145,7 +156,7 @@ class ControlServer(
                     }
                 }
             } finally {
-                eventForwarder.cancel()
+                eventForwarder?.cancel()
             }
         }
     }

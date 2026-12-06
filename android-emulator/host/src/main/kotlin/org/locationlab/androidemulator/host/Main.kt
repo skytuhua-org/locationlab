@@ -1,6 +1,8 @@
 package org.locationlab.androidemulator.host
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runBlocking
 import org.locationlab.androidemulator.bridge.AdbConsoleAdapter
 import org.locationlab.androidemulator.bridge.AvdDiscovery
@@ -10,7 +12,9 @@ import org.locationlab.androidemulator.bridge.EmulatorAuthentication
 import org.locationlab.androidemulator.bridge.EmulatorEndpoint
 import org.locationlab.androidemulator.bridge.EmulatorTransport
 import org.locationlab.androidemulator.bridge.SubprocessRunner
+import org.locationlab.androidemulator.protocol.ControlEvent
 import org.locationlab.androidemulator.protocol.ControlProtocolJson
+import org.locationlab.androidemulator.protocol.SnapshotUpdated
 import org.locationlab.androidemulator.routing.NominatimSearchProvider
 import org.locationlab.androidemulator.routing.NormalizedRoute
 import org.locationlab.androidemulator.routing.OfflineFixtureRoutingProvider
@@ -129,7 +133,7 @@ fun main(args: Array<String>) {
         "start" -> {
             val oneShot = args.any { it.equals("--once", ignoreCase = true) }
             val sdk = discovery.discoverSdk()
-            val adbExe = sdk?.adbPath?.toString() ?: "adb"
+            val adbExe = sdk?.adbExecutable?.toString() ?: "adb"
             val running = discovery.discoverRunningEmulators()
             if (running.isEmpty()) {
                 println("No running Android Emulator AVDs discovered. Start an AVD first.")
@@ -185,6 +189,11 @@ fun main(args: Array<String>) {
                 } else {
                     AdbConsoleAdapter(serial = target.identity.serial, adbExecutable = adbExe)
                 }
+                val eventBus = MutableSharedFlow<ControlEvent>(
+                    replay = 0,
+                    extraBufferCapacity = 64,
+                    onBufferOverflow = BufferOverflow.DROP_OLDEST,
+                )
                 val coordinator = SessionCoordinator(
                     scope = this,
                     transport = transport,
@@ -192,12 +201,14 @@ fun main(args: Array<String>) {
                     gpxRepository = gpxRepo,
                     timelineCompiler = SimulationCoreTimelineCompiler(routingProvider = routingProvider),
                     routingGateway = RoutingHostGateway(routingProvider = routingProvider, searchProvider = searchProvider),
+                    onSnapshotUpdated = { snap -> eventBus.tryEmit(SnapshotUpdated(snap)) },
                 )
                 val snapshot = coordinator.connect(target.identity)
                 val controlServer = ControlServer(
                     scope = this,
                     coordinator = coordinator,
                     bootstrap = bootstrap,
+                    events = eventBus,
                 )
                 val port = controlServer.start()
                 val reversed = bootstrap.setupAdbReverse(

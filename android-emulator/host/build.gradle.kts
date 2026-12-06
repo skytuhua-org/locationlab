@@ -20,6 +20,7 @@ dependencies {
     implementation(project(":routing"))
     implementation(project(":emulator-bridge"))
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.okhttp)
     implementation(libs.sqlite.jdbc)
     implementation(libs.kotlinx.serialization.json)
     testImplementation(platform(libs.junit.bom))
