@@ -13,7 +13,9 @@ import org.locationlab.androidemulator.domain.Vec3
 import kotlin.math.PI
 import kotlin.math.atan
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 data class SynthesizedSensors(
     val raw: RawSensorFrame,
@@ -39,7 +41,9 @@ object SensorSynthesizer {
     val GRAVITY_WORLD_ENU_MPS2 = Vec3(0.0, 0.0, -GRAVITY_MPS2)
 
     private const val MAX_BIKE_LEAN_RADIANS = 0.7853981633974483 // 45 deg
-    private const val ATTITUDE_DT_SECONDS = 0.01
+    private const val CAR_BODY_ROLL_RAD_PER_G = 0.06
+    private const val MAX_CAR_LAT_G = 0.8
+    private const val ATTITUDE_DT_SECONDS = 0.002
 
     fun synthesize(
         frame: KinematicFrame,
@@ -63,8 +67,19 @@ object SensorSynthesizer {
         } else {
             0.0
         }
+        val carBodyRollRad = if (effectiveProfile == MotionProfile.CAR) {
+            val lateralG = ((speed * psiDot) / GRAVITY_MPS2).coerceIn(-MAX_CAR_LAT_G, MAX_CAR_LAT_G)
+            -CAR_BODY_ROLL_RAD_PER_G * lateralG
+        } else {
+            0.0
+        }
 
-        fun computeAttitudeAt(sampleTime: Double, sampleCourse: Double, sampleBikeLean: Double): Quaternion {
+        fun computeAttitudeAt(
+            sampleTime: Double,
+            sampleCourse: Double,
+            sampleBikeLean: Double,
+            sampleCarBodyRoll: Double,
+        ): Quaternion {
             val qYaw = Quaternion.fromCourseClockwiseFromNorth(sampleCourse)
             val (extraRoll, extraPitch, extraYaw) = modalAttitudeAngles(
                 profile = effectiveProfile,
@@ -73,6 +88,7 @@ object SensorSynthesizer {
                 timeSeconds = sampleTime,
                 speedMps = speed,
                 bikeLeanRollRad = sampleBikeLean,
+                carBodyRollRad = sampleCarBodyRoll,
             )
             // Apply yaw perturbation, then roll about vehicle +Y (forward), then pitch about vehicle +X (right),
             // and finally the fixed device mount pitch about body +X.
@@ -83,7 +99,7 @@ object SensorSynthesizer {
             return (qYaw * qPerturb * qMount).normalized()
         }
 
-        val qNowRaw = computeAttitudeAt(t, psi, bikeLeanRad)
+        val qNowRaw = computeAttitudeAt(t, psi, bikeLeanRad, carBodyRollRad)
         val qNow = if (previousAttitude != null) qNowRaw.alignedWith(previousAttitude) else qNowRaw
 
         // Compute coherent body angular velocity from the attitude trajectory via shortest-arc quaternion log.
@@ -91,11 +107,13 @@ object SensorSynthesizer {
             sampleTime = t - ATTITUDE_DT_SECONDS,
             sampleCourse = psi - psiDot * ATTITUDE_DT_SECONDS,
             sampleBikeLean = bikeLeanRad,
+            sampleCarBodyRoll = carBodyRollRad,
         )
         val qPlus = computeAttitudeAt(
             sampleTime = t + ATTITUDE_DT_SECONDS,
             sampleCourse = psi + psiDot * ATTITUDE_DT_SECONDS,
             sampleBikeLean = bikeLeanRad,
+            sampleCarBodyRoll = carBodyRollRad,
         )
         val omegaPhysicalB = angularVelocityFromQuaternionPair(qMinus, qPlus, 2.0 * ATTITUDE_DT_SECONDS)
 
@@ -106,32 +124,57 @@ object SensorSynthesizer {
         val linearAccelKinematicB = rBw.rotate(frame.accelerationEnuMps2)
         val gravitySensorB = rBw.rotate(-GRAVITY_WORLD_ENU_MPS2)
 
-        // 3. Add coherent multi-modal kinematic acceleration signatures (pedal cadence, walking gait, running stride)
-        //    in vehicle frame, rotated into device body frame via mount inverse.
-        val modalAccelVehicle = modalBodyAcceleration(effectiveProfile, t, speed)
+        // 3. Add coherent multi-modal kinematic acceleration signatures (car suspension heave,
+        //    bike pedal cadence, walking gait, running stride) in vehicle frame, rotated into
+        //    device body frame via mount inverse.
+        val modalAccelVehicle = modalBodyAcceleration(
+            profile = effectiveProfile,
+            noise = motion.noise,
+            seed = seed,
+            timeSeconds = t,
+            speedMps = speed,
+        )
         val modalAccelB = motion.mount.attitudeInVehicleFrame().conjugate().rotate(modalAccelVehicle)
         val linearAccelB = linearAccelKinematicB + modalAccelB
 
         // 4. Add measurement-level vibration and sensor noise when REALISTIC_NOISE is active.
         val defaults = effectiveProfile.defaults
         val (accelNoiseB, gyroNoiseB, magNoiseB) = if (motion.noise == NoiseProfile.REALISTIC_NOISE) {
-            val vibRms = if (effectiveProfile == MotionProfile.STATIONARY) {
-                defaults.stationaryVibrationRmsMps2
-            } else {
-                defaults.vibrationRmsMps2
+            val isCarEngineIdle = effectiveProfile == MotionProfile.STATIONARY && motion.profile == MotionProfile.CAR
+            val vibRms = when {
+                isCarEngineIdle -> MotionProfile.CAR.defaults.stationaryVibrationRmsMps2
+                effectiveProfile == MotionProfile.STATIONARY -> defaults.stationaryVibrationRmsMps2
+                effectiveProfile == MotionProfile.CAR -> {
+                    val speedFactor = (speed / defaults.defaultMaxSpeed.metersPerSecond).coerceIn(0.0, 1.5)
+                    defaults.vibrationRmsMps2 * (0.35 + 0.65 * sqrt(speedFactor))
+                }
+                effectiveProfile == MotionProfile.BIKE -> {
+                    val speedFactor = (speed / defaults.defaultMaxSpeed.metersPerSecond).coerceIn(0.0, 1.5)
+                    defaults.vibrationRmsMps2 * (0.30 + 0.70 * sqrt(speedFactor))
+                }
+                else -> defaults.vibrationRmsMps2
             }
-            val vibLow = if (effectiveProfile == MotionProfile.STATIONARY) 1.0 else defaults.vibrationBandLowHz
-            val vibHigh = if (effectiveProfile == MotionProfile.STATIONARY) 8.0 else defaults.vibrationBandHighHz
+            val vibLow = when {
+                isCarEngineIdle -> 8.0
+                effectiveProfile == MotionProfile.STATIONARY -> 1.0
+                else -> defaults.vibrationBandLowHz
+            }
+            val vibHigh = when {
+                isCarEngineIdle -> 20.0
+                effectiveProfile == MotionProfile.STATIONARY -> 12.0
+                else -> defaults.vibrationBandHighHz
+            }
+            val gyroRms = if (isCarEngineIdle) 0.008 else defaults.gyroNoiseRmsRadPerSec
 
             val aNoise = Vec3(
-                SeededNoise.bandLimitedSignal(seed, NoiseStream.VIBRATION, t, vibLow, vibHigh, vibRms * 0.5, deliveryRateHz, 0),
-                SeededNoise.bandLimitedSignal(seed, NoiseStream.VIBRATION, t, vibLow, vibHigh, vibRms * 0.5, deliveryRateHz, 1),
+                SeededNoise.bandLimitedSignal(seed, NoiseStream.VIBRATION, t, vibLow, vibHigh, vibRms * 0.55, deliveryRateHz, 0),
+                SeededNoise.bandLimitedSignal(seed, NoiseStream.VIBRATION, t, vibLow, vibHigh, vibRms * 0.55, deliveryRateHz, 1),
                 SeededNoise.bandLimitedSignal(seed, NoiseStream.VIBRATION, t, vibLow, vibHigh, vibRms, deliveryRateHz, 2),
             )
             val gNoise = Vec3(
-                SeededNoise.gridMeasurementNoise(seed, NoiseStream.GYRO, t, defaults.gyroNoiseRmsRadPerSec, deliveryRateHz, 0),
-                SeededNoise.gridMeasurementNoise(seed, NoiseStream.GYRO, t, defaults.gyroNoiseRmsRadPerSec, deliveryRateHz, 1),
-                SeededNoise.gridMeasurementNoise(seed, NoiseStream.GYRO, t, defaults.gyroNoiseRmsRadPerSec, deliveryRateHz, 2),
+                SeededNoise.gridMeasurementNoise(seed, NoiseStream.GYRO, t, gyroRms, deliveryRateHz, 0),
+                SeededNoise.gridMeasurementNoise(seed, NoiseStream.GYRO, t, gyroRms, deliveryRateHz, 1),
+                SeededNoise.gridMeasurementNoise(seed, NoiseStream.GYRO, t, gyroRms, deliveryRateHz, 2),
             )
             val mNoise = Vec3(
                 SeededNoise.gridMeasurementNoise(seed, NoiseStream.MAG, t, defaults.magnetometerNoiseRmsMicrotesla, deliveryRateHz, 0),
@@ -176,38 +219,59 @@ object SensorSynthesizer {
         timeSeconds: Double,
         speedMps: Double,
         bikeLeanRollRad: Double,
+        carBodyRollRad: Double,
     ): Triple<Double, Double, Double> {
-        var roll = bikeLeanRollRad
+        var roll = bikeLeanRollRad + carBodyRollRad
         var pitch = 0.0
         var yaw = 0.0
 
         when (profile) {
+            MotionProfile.CAR -> {
+                if (speedMps > 1e-4) {
+                    val heaveHz = carSuspensionHeaveHz(speedMps)
+                    val speedScale = carSpeedScale(speedMps)
+                    pitch += Math.toRadians(0.22) * sin(2.0 * PI * heaveHz * timeSeconds + 0.4) * speedScale
+                    roll += Math.toRadians(0.18) * sin(2.0 * PI * heaveHz * 0.85 * timeSeconds + 1.1) * speedScale
+                }
+            }
+
             MotionProfile.BIKE -> {
                 val cadenceHz = bikeCadenceHz(speedMps)
                 val phase = 2.0 * PI * cadenceHz * timeSeconds
-                // Subtle pedal-stroke handlebar/frame roll sway (~1.5 deg).
-                roll += Math.toRadians(1.5) * sin(phase)
+                // Pedal-stroke frame roll sway (~1.6 deg) plus handlebar micro-steering corrections.
+                roll += Math.toRadians(1.6) * sin(phase)
+                yaw += Math.toRadians(0.75) * sin(2.0 * PI * 1.15 * timeSeconds) +
+                    Math.toRadians(0.35) * sin(2.0 * PI * 2.35 * timeSeconds)
+                if (noise == NoiseProfile.REALISTIC_NOISE) {
+                    yaw += SeededNoise.smoothColoredNoise(
+                        seed, NoiseStream.ATTITUDE, timeSeconds, 0.7, Math.toRadians(0.8), Math.toRadians(2.2), 2,
+                    )
+                }
             }
 
             MotionProfile.WALKING -> {
                 val stepHz = walkingCadenceHz(speedMps)
-                val stridePhase = PI * stepHz * timeSeconds // Half step freq = full left-right cycle
-                // Mediolateral roll sway and subtle yaw cadence during walking.
-                roll += Math.toRadians(2.0) * sin(stridePhase)
-                pitch += Math.toRadians(1.2) * sin(2.0 * stridePhase)
-                yaw += Math.toRadians(1.5) * cos(stridePhase)
+                val stepPhase = modulatedStepPhase(profile, noise, seed, timeSeconds, stepHz)
+                val stridePhase = 0.5 * stepPhase
+                val amp = strideAmplitudeScale(profile, noise, seed, timeSeconds) * walkingSpeedScale(speedMps)
+                // Handheld/pocket walking torso and arm swing producing ~0.6-1.6 rad/s peak gyro rates.
+                roll += (Math.toRadians(5.0) * sin(stridePhase) + Math.toRadians(1.5) * sin(2.0 * stridePhase + 0.5)) * amp
+                pitch += (Math.toRadians(3.5) * sin(stepPhase - 0.3) + Math.toRadians(1.2) * sin(2.0 * stepPhase)) * amp
+                yaw += Math.toRadians(4.5) * cos(stridePhase) * amp
             }
 
             MotionProfile.RUNNING -> {
                 val stepHz = runningCadenceHz(speedMps)
-                val stridePhase = PI * stepHz * timeSeconds
-                // Stronger torso pitch and roll oscillation during running.
-                roll += Math.toRadians(4.0) * sin(stridePhase)
-                pitch += Math.toRadians(3.5) * sin(2.0 * stridePhase)
-                yaw += Math.toRadians(2.5) * cos(stridePhase)
+                val stepPhase = modulatedStepPhase(profile, noise, seed, timeSeconds, stepHz)
+                val stridePhase = 0.5 * stepPhase
+                val amp = strideAmplitudeScale(profile, noise, seed, timeSeconds) * runningSpeedScale(speedMps)
+                // High-energy cyclic pitch/roll/yaw torso and thigh swing (~2.0-4.2 rad/s peak gyro rates).
+                roll += (Math.toRadians(10.0) * sin(stridePhase) + Math.toRadians(2.5) * sin(2.0 * stridePhase + 0.4)) * amp
+                pitch += (Math.toRadians(6.5) * sin(stepPhase - 0.25) + Math.toRadians(2.0) * sin(2.0 * stepPhase)) * amp
+                yaw += Math.toRadians(8.0) * cos(stridePhase) * amp
             }
 
-            MotionProfile.CAR, MotionProfile.STATIONARY -> {
+            MotionProfile.STATIONARY -> {
                 // No inherent periodic attitude oscillation.
             }
         }
@@ -223,50 +287,129 @@ object SensorSynthesizer {
     }
 
     /**
-     * Deterministic periodic linear acceleration signature in the vehicle frame (+X right, +Y forward, +Z up)
-     * for non-car active motion modes.
+     * Multi-modal linear acceleration signature in the vehicle frame (+X right, +Y forward, +Z up).
+     * Deterministic for a given (seed, timeSeconds) in both DETERMINISTIC and REALISTIC_NOISE modes.
      */
     private fun modalBodyAcceleration(
         profile: MotionProfile,
+        noise: NoiseProfile,
+        seed: Long,
         timeSeconds: Double,
         speedMps: Double,
     ): Vec3 {
         if (speedMps <= 1e-4) return Vec3.ZERO
         return when (profile) {
+            MotionProfile.CAR -> {
+                val heaveHz = carSuspensionHeaveHz(speedMps)
+                val speedScale = carSpeedScale(speedMps)
+                // Vehicle suspension heave (~1.2-1.8 Hz) with mild lateral/longitudinal chassis coupling.
+                val ax = 0.08 * sin(2.0 * PI * heaveHz * 0.85 * timeSeconds + 1.1) * speedScale
+                val ay = 0.07 * sin(2.0 * PI * heaveHz * 1.15 * timeSeconds + 2.0) * speedScale
+                val az = (0.28 * sin(2.0 * PI * heaveHz * timeSeconds) +
+                    0.10 * sin(2.0 * PI * heaveHz * 1.63 * timeSeconds + 0.7)) * speedScale
+                Vec3(ax, ay, az)
+            }
+
             MotionProfile.BIKE -> {
                 val cadenceHz = bikeCadenceHz(speedMps)
                 val phase = 2.0 * PI * cadenceHz * timeSeconds
-                // ~1.4 Hz pedal-cadence vertical & lateral oscillation.
-                val ax = 0.25 * sin(phase)
-                val ay = 0.15 * sin(2.0 * phase)
-                val az = 0.35 * sin(2.0 * phase)
+                val speedScale = (speedMps / MotionProfile.BIKE.defaults.defaultMaxSpeed.metersPerSecond).coerceIn(0.35, 1.35)
+                // ~1.25-1.55 Hz pedal-cadence vertical, lateral, and torque oscillation.
+                val ax = 0.40 * sin(phase + 0.4) * speedScale
+                val ay = 0.25 * sin(2.0 * phase) * speedScale
+                val az = (0.55 * sin(phase) + 0.45 * sin(2.0 * phase - 0.3)) * speedScale
                 Vec3(ax, ay, az)
             }
 
             MotionProfile.WALKING -> {
                 val stepHz = walkingCadenceHz(speedMps)
-                val stepPhase = 2.0 * PI * stepHz * timeSeconds
+                val stepPhase = modulatedStepPhase(profile, noise, seed, timeSeconds, stepHz)
                 val stridePhase = 0.5 * stepPhase
-                // Bipedal gait: vertical heel-strike/bounce, fore-aft propulsion/braking, mediolateral sway.
-                val ax = 0.65 * sin(stridePhase)
-                val ay = 0.85 * sin(stepPhase - 0.4)
-                val az = 1.60 * sin(stepPhase) + 0.45 * sin(2.0 * stepPhase)
+                val u = wrapUnit(stepPhase / (2.0 * PI))
+                val amp = strideAmplitudeScale(profile, noise, seed, timeSeconds) * walkingSpeedScale(speedMps)
+                // Asymmetric bipedal gait: sharp heel-strike impulse, toe-off push, swing-phase dip.
+                val ax = (0.95 * sin(stridePhase) + 0.30 * sin(3.0 * stridePhase + 0.4)) * amp
+                val ay = (-1.45 * wrappedGaussian(u, 0.10, 0.09) +
+                    1.15 * wrappedGaussian(u, 0.48, 0.15) +
+                    0.35 * sin(stepPhase - 0.6) - 0.0745) * amp
+                val az = (3.60 * wrappedGaussian(u, 0.12, 0.075) +
+                    1.10 * wrappedGaussian(u, 0.40, 0.16) -
+                    2.20 * wrappedGaussian(u, 0.78, 0.18) - 0.089) * amp
                 Vec3(ax, ay, az)
             }
 
             MotionProfile.RUNNING -> {
                 val stepHz = runningCadenceHz(speedMps)
-                val stepPhase = 2.0 * PI * stepHz * timeSeconds
+                val stepPhase = modulatedStepPhase(profile, noise, seed, timeSeconds, stepHz)
                 val stridePhase = 0.5 * stepPhase
-                // High-impact running stride cycle: strong vertical & fore-aft impulse.
-                val ax = 1.20 * sin(stridePhase)
-                val ay = 2.10 * sin(stepPhase - 0.35)
-                val az = 4.50 * sin(stepPhase) + 1.40 * sin(2.0 * stepPhase)
+                val u = wrapUnit(stepPhase / (2.0 * PI))
+                val amp = strideAmplitudeScale(profile, noise, seed, timeSeconds) * runningSpeedScale(speedMps)
+                // High-impact running stride: sharp landing spike (~18-26 m/s^2 total) and airborne flight-phase drop (~2.5-5 m/s^2).
+                val ax = (1.60 * sin(stridePhase) * (0.4 + 0.6 * wrappedGaussian(u, 0.18, 0.16))) * amp
+                val ay = (-4.00 * wrappedGaussian(u, 0.12, 0.075) +
+                    3.50 * wrappedGaussian(u, 0.32, 0.095) - 0.058) * amp
+                val az = (13.20 * wrappedGaussian(u, 0.14, 0.075) +
+                    4.00 * wrappedGaussian(u, 0.30, 0.09) -
+                    6.20 * wrappedGaussian(u, 0.68, 0.25) + 0.341) * amp
                 Vec3(ax, ay, az)
             }
 
-            MotionProfile.CAR, MotionProfile.STATIONARY -> Vec3.ZERO
+            MotionProfile.STATIONARY -> Vec3.ZERO
         }
+    }
+
+    private fun modulatedStepPhase(
+        profile: MotionProfile,
+        noise: NoiseProfile,
+        seed: Long,
+        timeSeconds: Double,
+        stepHz: Double,
+    ): Double {
+        val base = 2.0 * PI * stepHz * timeSeconds
+        if (noise != NoiseProfile.REALISTIC_NOISE) return base
+        val phaseJitter = when (profile) {
+            MotionProfile.WALKING -> SeededNoise.smoothColoredNoise(seed, NoiseStream.ACCEL, timeSeconds, 1.6, 0.18, 0.45, 10)
+            MotionProfile.RUNNING -> SeededNoise.smoothColoredNoise(seed, NoiseStream.ACCEL, timeSeconds, 1.2, 0.16, 0.40, 10)
+            else -> 0.0
+        }
+        return base + phaseJitter
+    }
+
+    private fun strideAmplitudeScale(
+        profile: MotionProfile,
+        noise: NoiseProfile,
+        seed: Long,
+        timeSeconds: Double,
+    ): Double {
+        if (noise != NoiseProfile.REALISTIC_NOISE) return 1.0
+        val mod = when (profile) {
+            MotionProfile.WALKING -> SeededNoise.smoothColoredNoise(seed, NoiseStream.ACCEL, timeSeconds, 0.85, 0.08, 0.20, 11)
+            MotionProfile.RUNNING -> SeededNoise.smoothColoredNoise(seed, NoiseStream.ACCEL, timeSeconds, 0.65, 0.09, 0.22, 11)
+            else -> 0.0
+        }
+        return 1.0 + mod
+    }
+
+    private fun carSpeedScale(speedMps: Double): Double =
+        sqrt((speedMps / MotionProfile.CAR.defaults.defaultMaxSpeed.metersPerSecond).coerceIn(0.0, 1.5))
+
+    private fun walkingSpeedScale(speedMps: Double): Double =
+        (speedMps / MotionProfile.WALKING.defaults.defaultMaxSpeed.metersPerSecond).coerceIn(0.35, 1.35)
+
+    private fun runningSpeedScale(speedMps: Double): Double =
+        (speedMps / MotionProfile.RUNNING.defaults.defaultMaxSpeed.metersPerSecond).coerceIn(0.45, 1.35)
+
+    private fun wrapUnit(x: Double): Double = ((x % 1.0) + 1.0) % 1.0
+
+    private fun wrappedGaussian(phase01: Double, center: Double, width: Double): Double {
+        val d = wrapUnit(phase01 - center + 0.5) - 0.5
+        val z = d / width
+        return exp(-z * z)
+    }
+
+    fun carSuspensionHeaveHz(speedMps: Double): Double {
+        val ratio = (speedMps / MotionProfile.CAR.defaults.defaultMaxSpeed.metersPerSecond).coerceIn(0.2, 1.5)
+        return (1.35 + 0.25 * ratio).coerceIn(1.2, 1.8)
     }
 
     fun bikeCadenceHz(speedMps: Double): Double {

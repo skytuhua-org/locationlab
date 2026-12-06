@@ -61,39 +61,41 @@ class SensorPhysicsTest {
             frame(speedMps = 5.0, accelW = Vec3(0.0, 1.5, 0.0)),
             flatCar,
         )
-        assertEquals(0.0, accelOut.raw.accelerometerMps2.x, 1e-9)
-        assertEquals(1.5, accelOut.raw.accelerometerMps2.y, 1e-9)
-        assertEquals(g, accelOut.raw.accelerometerMps2.z, 1e-9)
+        // CAR includes small deterministic suspension heave (~1.2-1.8 Hz) on top of kinematic acceleration.
+        assertEquals(0.0, accelOut.raw.accelerometerMps2.x, 0.15)
+        assertEquals(1.5, accelOut.raw.accelerometerMps2.y, 0.15)
+        assertEquals(g, accelOut.raw.accelerometerMps2.z, 0.35)
 
         val brakeOut = SensorSynthesizer.synthesize(
             frame(speedMps = 5.0, accelW = Vec3(0.0, -2.0, 0.0)),
             flatCar,
         )
-        assertEquals(0.0, brakeOut.raw.accelerometerMps2.x, 1e-9)
-        assertEquals(-2.0, brakeOut.raw.accelerometerMps2.y, 1e-9)
-        assertEquals(g, brakeOut.raw.accelerometerMps2.z, 1e-9)
+        assertEquals(0.0, brakeOut.raw.accelerometerMps2.x, 0.15)
+        assertEquals(-2.0, brakeOut.raw.accelerometerMps2.y, 0.15)
+        assertEquals(g, brakeOut.raw.accelerometerMps2.z, 0.35)
     }
 
     @Test
     fun `right and left turns at 10 m per s on R=100m match lateral accel and gyro z oracles`() {
         // Heading north: right is +X, left is -X.
+        // CAR adds subtle outward chassis body roll (~0.06 rad/g) and suspension coupling.
         val rightOut = SensorSynthesizer.synthesize(
             frame(speedMps = 10.0, accelW = Vec3(1.0, 0.0, 0.0), courseRate = 0.1),
             flatCar,
         )
-        assertEquals(1.0, rightOut.raw.accelerometerMps2.x, 1e-9)
-        assertEquals(0.0, rightOut.raw.accelerometerMps2.y, 1e-9)
-        assertEquals(g, rightOut.raw.accelerometerMps2.z, 1e-9)
-        assertEquals(-0.1, rightOut.raw.gyroscopeRadPerSec.z, 1e-6)
+        assertEquals(1.0, rightOut.raw.accelerometerMps2.x, 0.2)
+        assertEquals(0.0, rightOut.raw.accelerometerMps2.y, 0.15)
+        assertEquals(g, rightOut.raw.accelerometerMps2.z, 0.4)
+        assertEquals(-0.1, rightOut.raw.gyroscopeRadPerSec.z, 1e-3)
 
         val leftOut = SensorSynthesizer.synthesize(
             frame(speedMps = 10.0, accelW = Vec3(-1.0, 0.0, 0.0), courseRate = -0.1),
             flatCar,
         )
-        assertEquals(-1.0, leftOut.raw.accelerometerMps2.x, 1e-9)
-        assertEquals(0.0, leftOut.raw.accelerometerMps2.y, 1e-9)
-        assertEquals(g, leftOut.raw.accelerometerMps2.z, 1e-9)
-        assertEquals(0.1, leftOut.raw.gyroscopeRadPerSec.z, 1e-6)
+        assertEquals(-1.0, leftOut.raw.accelerometerMps2.x, 0.2)
+        assertEquals(0.0, leftOut.raw.accelerometerMps2.y, 0.15)
+        assertEquals(g, leftOut.raw.accelerometerMps2.z, 0.4)
+        assertEquals(0.1, leftOut.raw.gyroscopeRadPerSec.z, 1e-3)
     }
 
     @Test
