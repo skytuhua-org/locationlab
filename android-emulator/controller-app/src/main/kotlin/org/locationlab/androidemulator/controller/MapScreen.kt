@@ -1,5 +1,6 @@
 package org.locationlab.androidemulator.controller
 
+import android.view.MotionEvent
 import android.view.ViewGroup
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -72,6 +73,7 @@ fun MapScreen(
     onRecenter: () -> Unit,
     onCycleMapStyle: () -> Unit,
     modifier: Modifier = Modifier,
+    zoomDeltaEvent: Pair<Int, Double> = 0 to 0.0,
 ) {
     val primaryPin = when (uiState.selectedMode) {
         SimulationMode.HOLD -> uiState.selectedHoldPin
@@ -105,6 +107,7 @@ fun MapScreen(
                 polyline = polyline,
                 onMapTap = onMapTap,
                 onUserPan = onUserPan,
+                zoomDeltaEvent = zoomDeltaEvent,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -139,6 +142,7 @@ private fun MapLibreNativeSurface(
     polyline: List<GeoCoordinate>,
     onMapTap: (GeoCoordinate) -> Unit,
     onUserPan: () -> Unit,
+    zoomDeltaEvent: Pair<Int, Double>,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -236,12 +240,37 @@ private fun MapLibreNativeSurface(
         }
     }
 
+    // Apply explicit +/- zoom button presses smoothly without resetting pan
+    LaunchedEffect(mapRef, zoomDeltaEvent) {
+        val map = mapRef ?: return@LaunchedEffect
+        val (seq, delta) = zoomDeltaEvent
+        if (seq == 0 || delta == 0.0) return@LaunchedEffect
+        val nextZoom = (map.cameraPosition.zoom + delta).coerceIn(2.0, 19.5)
+        map.animateCamera(CameraUpdateFactory.zoomTo(nextZoom), 220)
+    }
+
     AndroidView(
         factory = {
+            mapView.setOnGenericMotionListener { _, event ->
+                val map = mapRef ?: return@setOnGenericMotionListener false
+                if (event.action == MotionEvent.ACTION_SCROLL) {
+                    val vScroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                    if (vScroll != 0f) {
+                        val nextZoom = (map.cameraPosition.zoom + (vScroll * 0.85)).coerceIn(2.0, 19.5)
+                        map.animateCamera(CameraUpdateFactory.zoomTo(nextZoom), 120)
+                        return@setOnGenericMotionListener true
+                    }
+                }
+                false
+            }
             mapView.getMapAsync { map ->
                 map.uiSettings.isCompassEnabled = false
                 map.uiSettings.isLogoEnabled = false
                 map.uiSettings.isAttributionEnabled = false
+                map.uiSettings.isZoomGesturesEnabled = true
+                map.uiSettings.isDoubleTapGesturesEnabled = true
+                map.uiSettings.isQuickZoomGesturesEnabled = true
+                map.uiSettings.isScrollGesturesEnabled = true
                 val initialPos = CameraPosition.Builder()
                     .target(LatLng(focusTarget.latitudeDegrees, focusTarget.longitudeDegrees))
                     .zoom(14.2)

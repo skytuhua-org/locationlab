@@ -29,6 +29,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -112,6 +116,7 @@ fun ControllerScreen(
             maxViewportHeight * MAX_SHEET_VIEWPORT_FRACTION
         }
         val activeSheetCapDp = if (uiState.sheetExpanded) expandedCapDp else COLLAPSED_SHEET_HEIGHT_DP
+        var zoomEvent by remember { mutableStateOf(0 to 0.0) }
 
         // 1. Full-bleed interactive MapLibre street map
         MapScreen(
@@ -121,6 +126,7 @@ fun ControllerScreen(
             onUserPan = onUserPan,
             onRecenter = onRecenter,
             onCycleMapStyle = onCycleMapStyle,
+            zoomDeltaEvent = zoomEvent,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -155,6 +161,18 @@ fun ControllerScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.End,
                 ) {
+                    LabFloatingCircleButton(
+                        glyph = "+",
+                        description = "Zoom in",
+                        onClick = { zoomEvent = (zoomEvent.first + 1) to 1.2 },
+                        modifier = Modifier.testTag("map_zoom_in_button"),
+                    )
+                    LabFloatingCircleButton(
+                        glyph = "−",
+                        description = "Zoom out",
+                        onClick = { zoomEvent = (zoomEvent.first + 1) to -1.2 },
+                        modifier = Modifier.testTag("map_zoom_out_button"),
+                    )
                     LabFloatingCircleButton(
                         glyph = "◎",
                         description = "Recenter map",
