@@ -248,7 +248,7 @@ fun main(args: Array<String>) {
             if (grpcTransport != null) {
                 val movingGps = GpsFix(
                     coordinate = GeoCoordinate(37.4225, -122.0835, altitudeMeters = 12.0),
-                    speed = Speed.fromMetersPerSecond(10.0),
+                    speed = Speed(10.0),
                     bearingDegrees = 90.0,
                     satellites = 10,
                 )
@@ -307,7 +307,7 @@ fun main(args: Array<String>) {
                         position = GeoCoordinate(37.4220, -122.0840, 10.0),
                         velocityEnuMps = velEnu,
                         accelerationEnuMps2 = accelEnu,
-                        speed = Speed.fromMetersPerSecond(speedMps),
+                        speed = Speed(speedMps),
                         courseRadians = psi,
                         courseRateRadPerSec = courseRate,
                         curvaturePerMeter = if (speedMps > 0.0) courseRate / speedMps else 0.0,
