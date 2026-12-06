@@ -2,7 +2,7 @@ import XCTest
 import LocationContracts
 import DeviceRuntime
 
-private actor RecoveryBackend: LocationBackend {
+actor RecoveryBackend: LocationBackend {
     private let clock: ManualClock
     private var failingSequences: Set<UInt64>
     private var delayedSequences: Set<UInt64>
@@ -11,6 +11,7 @@ private actor RecoveryBackend: LocationBackend {
     private var prepareCalls = 0
     private var hasPrepared = false
     private var setCalls: [UInt64] = []
+    private var setCoordinates: [Coordinate] = []
     private var clearCalls = 0
     private var disconnectCalls = 0
 
@@ -40,6 +41,7 @@ private actor RecoveryBackend: LocationBackend {
 
     func setCoordinate(_ coordinate: Coordinate, sequence: UInt64) async throws -> EmissionReceipt {
         setCalls.append(sequence)
+        setCoordinates.append(coordinate)
         if delayedSequences.remove(sequence) != nil {
             let deadline = SessionTiming.clampedAdd(await clock.nowNanoseconds(), 30_000_000_000)
             try await clock.sleep(untilNanoseconds: deadline)
@@ -61,6 +63,7 @@ private actor RecoveryBackend: LocationBackend {
 
     func prepareCallCount() -> Int { prepareCalls }
     func setSequences() -> [UInt64] { setCalls }
+    func coordinates() -> [Coordinate] { setCoordinates }
     func clearCallCount() -> Int { clearCalls }
     func disconnectCallCount() -> Int { disconnectCalls }
 }

@@ -12,6 +12,7 @@ private enum RuntimePolicy {
     static let recoveryInitialBackoffNanoseconds: UInt64 = 1_000_000_000
     static let recoveryMaximumBackoffNanoseconds: UInt64 = 15_000_000_000
     static let recoveryBudgetNanoseconds: UInt64 = 600_000_000_000
+    static let stationaryReassertNanoseconds: UInt64 = 3_000_000_000
 }
 
 /// Actor implementing monotonic playback, explicit lifecycle transitions and truthful receipts.
@@ -20,6 +21,7 @@ public actor SessionRunner: SessionControlling {
         let generation: UInt64
         let frame: PlaybackFrame
         let endpoint: Bool
+        let heartbeat: Bool
     }
 
     private struct ActiveWrite: Sendable {
@@ -28,6 +30,7 @@ public actor SessionRunner: SessionControlling {
         let generation: UInt64
         let frame: PlaybackFrame
         let endpoint: Bool
+        let heartbeat: Bool
     }
 
     private let clock: any MonotonicClock
@@ -69,6 +72,7 @@ public actor SessionRunner: SessionControlling {
     private var activeStopTask: Task<StopOutcome, Never>?
     private var lastStopOutcome: StopOutcome?
     private var healthTask: Task<Void, Never>?
+    private var heartbeatTask: Task<Void, Never>?
     private var recoveryTask: Task<Void, Never>?
     private var recoveryAutoResume = false
     private var stoppedDuringRecovery = false
@@ -79,6 +83,7 @@ public actor SessionRunner: SessionControlling {
         writerTask?.cancel()
         controlTask?.cancel()
         healthTask?.cancel()
+        heartbeatTask?.cancel()
         recoveryTask?.cancel()
         activeStopTask?.cancel()
     }
@@ -375,6 +380,8 @@ public actor SessionRunner: SessionControlling {
     private func beginSession(timeline sessionTimeline: Timeline?, firstFrame: PlaybackFrame, rate: Double) async throws {
         guard incrementGeneration() else { throw RuntimeError.sequenceOverflow }
         let sessionGeneration = generation
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
         timeline = sessionTimeline
         timelineRevision = 0
         legIndex = 0
@@ -570,7 +577,31 @@ public actor SessionRunner: SessionControlling {
     private func enqueue(frame: PlaybackFrame, endpoint: Bool, generation writeGeneration: UInt64) {
         guard generation == writeGeneration, phase == .running else { return }
         plannedFrame = frame
-        pendingWrite = PendingWrite(generation: writeGeneration, frame: frame, endpoint: endpoint)
+        pendingWrite = PendingWrite(
+            generation: writeGeneration,
+            frame: frame,
+            endpoint: endpoint,
+            heartbeat: false
+        )
+        startWriterIfNeeded(generation: writeGeneration)
+    }
+
+    private func enqueueHeartbeat(frame: PlaybackFrame, generation writeGeneration: UInt64) {
+        guard generation == writeGeneration,
+              phase == .holding || phase == .awaitingBoundaryConfirmation || phase == .paused,
+              recoveryTask == nil,
+              !pauseInProgress,
+              controlTask == nil,
+              !writerRunning,
+              pendingWrite == nil,
+              activeWrite == nil,
+              !channelQuarantined else { return }
+        pendingWrite = PendingWrite(
+            generation: writeGeneration,
+            frame: frame,
+            endpoint: false,
+            heartbeat: true
+        )
         startWriterIfNeeded(generation: writeGeneration)
     }
 
@@ -605,7 +636,8 @@ public actor SessionRunner: SessionControlling {
             }
 
             guard generation == writerGeneration,
-                  phase == .running || pauseInProgress || phase == .holding || phase == .awaitingBoundaryConfirmation else {
+                  phase == .running || pauseInProgress || phase == .holding ||
+                    phase == .awaitingBoundaryConfirmation || (phase == .paused && write.heartbeat) else {
                 finishWriter(epoch: epoch)
                 return
             }
@@ -628,7 +660,8 @@ public actor SessionRunner: SessionControlling {
             sequence: sequence,
             generation: writerGeneration,
             frame: pending.frame,
-            endpoint: pending.endpoint
+            endpoint: pending.endpoint,
+            heartbeat: pending.heartbeat
         )
         activeWrite = write
         return write
@@ -659,6 +692,17 @@ public actor SessionRunner: SessionControlling {
             channelQuarantined = true
         }
         guard generation == write.generation, phase != .stopping else { return }
+        if write.heartbeat {
+            switch phase {
+            case .holding:
+                beginRecovery(generation: write.generation, autoResume: true)
+            case .paused where recoveryTask == nil:
+                beginRecovery(generation: write.generation, autoResume: false)
+            default:
+                markUnknown(message: "A location write did not reach a trustworthy outcome.")
+            }
+            return
+        }
         if phase == .running || phase == .holding {
             beginRecovery(generation: write.generation, autoResume: !pauseInProgress)
         } else if phase == .paused, recoveryTask != nil {
@@ -884,6 +928,8 @@ public actor SessionRunner: SessionControlling {
         controlTask?.cancel()
         healthTask?.cancel()
         healthTask = nil
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
     }
 
     private func finishStop() async -> StopOutcome {
@@ -1013,6 +1059,7 @@ public actor SessionRunner: SessionControlling {
     }
 
     private func startHealthMonitor(generation sessionGeneration: UInt64) async {
+        startHeartbeat(generation: sessionGeneration)
         healthTask?.cancel()
         guard let reporting = backend as? any BackendHealthReporting else { return }
         let stream = await reporting.healthEvents()
@@ -1023,6 +1070,58 @@ public actor SessionRunner: SessionControlling {
                 await self?.handleHealthEvent(event, generation: sessionGeneration)
                 return
             }
+        }
+    }
+
+    private func startHeartbeat(generation sessionGeneration: UInt64) {
+        heartbeatTask?.cancel()
+        heartbeatTask = Task { [weak self] in
+            await self?.heartbeatLoop(generation: sessionGeneration)
+        }
+    }
+
+    private func heartbeatLoop(generation sessionGeneration: UInt64) async {
+        var deadline = SessionTiming.clampedAdd(
+            await clock.nowNanoseconds(),
+            RuntimePolicy.stationaryReassertNanoseconds
+        )
+        while !Task.isCancelled, generation == sessionGeneration {
+            do {
+                try await clock.sleep(untilNanoseconds: deadline)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, generation == sessionGeneration else { return }
+
+            if phase == .holding || phase == .awaitingBoundaryConfirmation || phase == .paused,
+               recoveryTask == nil,
+               !pauseInProgress,
+               controlTask == nil,
+               !writerRunning,
+               pendingWrite == nil,
+               activeWrite == nil,
+               !channelQuarantined,
+               let frame = safeFrame ?? plannedFrame {
+                enqueueHeartbeat(frame: frame, generation: sessionGeneration)
+            }
+
+            let nextDeadline = SessionTiming.clampedAdd(
+                deadline,
+                RuntimePolicy.stationaryReassertNanoseconds
+            )
+            guard nextDeadline > deadline else { return }
+            var advancedDeadline = nextDeadline
+            let now = await clock.nowNanoseconds()
+            if advancedDeadline <= now {
+                let interval = RuntimePolicy.stationaryReassertNanoseconds
+                let missedIntervals = (now - advancedDeadline) / interval + 1
+                let (missedNanoseconds, multiplyOverflow) = missedIntervals.multipliedReportingOverflow(by: interval)
+                guard !multiplyOverflow else { return }
+                let (next, addOverflow) = advancedDeadline.addingReportingOverflow(missedNanoseconds)
+                guard !addOverflow, next > advancedDeadline else { return }
+                advancedDeadline = next
+            }
+            deadline = advancedDeadline
         }
     }
 
@@ -1085,6 +1184,8 @@ public actor SessionRunner: SessionControlling {
         recoveryTask?.cancel()
         recoveryTask = nil
         recoveryAutoResume = false
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
         producerTask?.cancel()
         producerTask = nil
         producerActive = false

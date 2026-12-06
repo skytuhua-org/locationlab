@@ -86,6 +86,10 @@ final class SessionFailureTests: XCTestCase, @unchecked Sendable {
         let backend = RecordingBackend(clock: clock)
         let runner = SessionRunner(clock: clock, backend: backend)
         try await runner.start(runtimeTwoLegTimeline(firstDuration: 1, secondDuration: 1), playbackRate: 1)
+        let heartbeatScheduled = await pumpUntil {
+            await clock.registeredDeadlines().contains(3_000_000_000)
+        }
+        XCTAssertTrue(heartbeatScheduled)
 
         try await advanceAndSettle(clock: clock, nanoseconds: 1_000_000_000)
         let boundary = await pumpUntil { await snapshotIsPhase(runner, .awaitingBoundaryConfirmation) }
@@ -94,7 +98,7 @@ final class SessionFailureTests: XCTestCase, @unchecked Sendable {
 
         try await advanceAndSettle(clock: clock, nanoseconds: 60_000_000_000)
         let countAfterGap = await backend.setCallCount()
-        XCTAssertEqual(countAfterGap, countAtBoundary)
+        XCTAssertEqual(countAfterGap, countAtBoundary + 1)
         let snapshot = await runner.snapshot()
         XCTAssertEqual(snapshot.phase, .awaitingBoundaryConfirmation)
         XCTAssertEqual(snapshot.legIndex, 0)
@@ -105,11 +109,15 @@ final class SessionFailureTests: XCTestCase, @unchecked Sendable {
         let backend = RecordingBackend(clock: clock)
         let runner = SessionRunner(clock: clock, backend: backend)
         try await runner.start(runtimeTwoLegTimeline(firstDuration: 1, secondDuration: 1), playbackRate: 1)
+        let heartbeatScheduled = await pumpUntil {
+            await clock.registeredDeadlines().contains(3_000_000_000)
+        }
+        XCTAssertTrue(heartbeatScheduled)
         try await advanceAndSettle(clock: clock, nanoseconds: 1_000_000_000)
         _ = await pumpUntil { await snapshotIsPhase(runner, .awaitingBoundaryConfirmation) }
         let calls = await backend.setCallCount()
         try await advanceAndSettle(clock: clock, nanoseconds: 5_000_000_000)
-        await assertBackendSetCount(backend, calls)
+        await assertBackendSetCount(backend, calls + 1)
     }
 
     func testGapConfirmationStartsNextLegAtZero() async throws {
