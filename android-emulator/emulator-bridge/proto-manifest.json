@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "provenance": "Android Open Source Project (AOSP) external/qemu android/android-grpc/services/emulator-controller/proto/emulator_controller.proto",
+  "license": "Apache-2.0",
+  "candidateEmulatorVersion": "37.3.10",
+  "protos": [
+    {
+      "path": "src/main/proto/vendor/emulator_controller.proto",
+      "package": "android.emulation.control",
+      "service": "EmulatorController",
+      "sha256": "f3d9daa7a49ac0c14de7a72440d45eefc70c28a8f650dde0210f191fb11f354c",
+      "methods": [
+        "setGps",
+        "getGps",
+        "setSensor",
+        "getSensor",
+        "getPhysicalModel",
+        "setPhysicalModel",
+        "getStatus"
+      ]
+    }
+  ]
+}
