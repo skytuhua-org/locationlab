@@ -125,6 +125,9 @@ struct DiagnosticsView: View {
     }
 
     private var relayStatus: String {
+        if model.state.hostRelayConnected && !model.state.hostRelayReachable {
+            return "Reconnecting to Mac…"
+        }
         if model.state.hostRelayConnected { return "Connected" }
         if isSearchingHostRelay { return "Searching…" }
         return "Not set up"

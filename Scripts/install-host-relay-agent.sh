@@ -91,7 +91,7 @@ job = {
     'ProgramArguments': arguments,
     'RunAtLoad': True,
     'KeepAlive': True,
-    'ProcessType': 'Background',
+    'ProcessType': 'Interactive',
     'StandardOutPath': os.path.expanduser('~/Library/Application Support/LocationLab/host-relay.log'),
     'StandardErrorPath': os.path.expanduser('~/Library/Application Support/LocationLab/host-relay.log'),
 }

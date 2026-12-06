@@ -85,4 +85,40 @@ final class HostRelayModelTests: XCTestCase {
         let counts = await hostSession.invocationCounts()
         XCTAssertEqual(counts.hold + counts.start, 0)
     }
+
+    func testUnavailableSnapshotPreservesSessionUntilRelayReturns() async throws {
+        let token = "test-token-1234567890"
+        let hostSession = FakeSession()
+        let initialServer = HostRelayServer(session: hostSession, token: token, port: 0)
+        let port = try await initialServer.start()
+        let (model, _, _) = makeSwitchableModel(port: port, token: token)
+        defer { Task { await initialServer.cancel() } }
+
+        let connected = await model.connectHostRelay(
+            host: "127.0.0.1",
+            portText: String(port),
+            token: token,
+            reportConnectionFeedback: false
+        )
+        XCTAssertTrue(connected)
+        try model.setHoldCoordinate(latitudeText: "37", longitudeText: "-122")
+        await model.startHold()
+        let priorSession = model.state.session
+        XCTAssertEqual(priorSession.phase, .holding)
+        XCTAssertTrue(model.state.hostRelayReachable)
+
+        await initialServer.cancel()
+        await model.refreshSnapshot()
+        XCTAssertEqual(model.state.session, priorSession)
+        XCTAssertFalse(model.state.hostRelayReachable)
+        XCTAssertFalse(model.state.recoveryRestoreRequired)
+
+        let replacementServer = HostRelayServer(session: hostSession, token: token, port: port)
+        _ = try await replacementServer.start()
+        defer { Task { await replacementServer.cancel() } }
+        await model.refreshSnapshot()
+        XCTAssertTrue(model.state.hostRelayReachable)
+        XCTAssertEqual(model.state.session, priorSession)
+        XCTAssertFalse(model.state.recoveryRestoreRequired)
+    }
 }

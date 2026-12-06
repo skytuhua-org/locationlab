@@ -25,10 +25,14 @@ public protocol DeveloperTransport: Sendable {
     func close() async
 }
 
+public protocol TransientRecoveryBackend: Sendable {
+    func resetForTransientRecovery() async throws
+}
+
 /// Bounded device-service adapter. It never fabricates acknowledgements and quarantines
 /// a channel after an uncertain timeout or close during an in-flight operation instead of
 /// reusing it behind work whose service-side effect is unknown.
-public actor DeviceServiceBackend: LocationBackend, BackendHealthReporting {
+public actor DeviceServiceBackend: LocationBackend, BackendHealthReporting, TransientRecoveryBackend {
     private let transport: any DeveloperTransport
     private let clock: any MonotonicClock
     private var prepared = false
@@ -126,6 +130,25 @@ public actor DeviceServiceBackend: LocationBackend, BackendHealthReporting {
             }
         } catch {
             quarantined = true
+        }
+    }
+
+    public func resetForTransientRecovery() async throws {
+        guard !closing, !operationInProgress else { throw RuntimeError.operationInProgress }
+        closing = true
+        closeEpoch &+= 1
+        prepared = false
+        closed = true
+        defer { closing = false }
+        do {
+            try await bounded(timeoutNanoseconds: 2_000_000_000) {
+                await self.transport.close()
+            }
+            closed = false
+            quarantined = false
+        } catch {
+            quarantined = true
+            throw mapped(error)
         }
     }
 

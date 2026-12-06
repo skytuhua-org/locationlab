@@ -5,6 +5,8 @@ import LocationContracts
 /// Authenticated client for the operator-controlled macOS host relay.
 /// The actor serializes protocol operations, preserving the relay's request/response ordering.
 public actor HostRelayClient: SessionControlling {
+    public static let unavailableSnapshotMessage = "Host relay unavailable"
+
     private var host: String
     private var port: UInt16
     private var token: String
@@ -61,7 +63,11 @@ public actor HostRelayClient: SessionControlling {
             guard let snapshot = response.snapshot else { throw ContractError.invalidResponse }
             return try snapshot.value()
         } catch {
-            return SessionSnapshot(phase: .unknown, isPreviewOnly: false, message: "Host relay unavailable")
+            return SessionSnapshot(
+                phase: .unknown,
+                isPreviewOnly: false,
+                message: Self.unavailableSnapshotMessage
+            )
         }
     }
 
@@ -174,10 +180,14 @@ public actor HostRelayClient: SessionControlling {
         if let connection { return connection }
         let connection: NWConnection
         if let endpoint {
-            connection = NWConnection(to: endpoint, using: .tcp)
+            connection = NWConnection(to: endpoint, using: HostRelayNetworkParameters.tcp())
         } else {
             guard let endpointPort = NWEndpoint.Port(rawValue: port) else { throw ContractError.invalidInput }
-            connection = NWConnection(host: NWEndpoint.Host(host), port: endpointPort, using: .tcp)
+            connection = NWConnection(
+                host: NWEndpoint.Host(host),
+                port: endpointPort,
+                using: HostRelayNetworkParameters.tcp()
+            )
         }
         try await connection.startAndWait(timeoutSeconds: 3)
         self.connection = connection

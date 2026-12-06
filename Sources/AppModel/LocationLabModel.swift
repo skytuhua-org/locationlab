@@ -118,6 +118,7 @@ public final class LocationLabModel {
         do {
             let snapshot = try await switchable.connectRelay(host: trimmedHost, port: portNumber, token: token)
             state.hostRelayConnected = true
+            state.hostRelayReachable = true
             connectedHostRelayHost = trimmedHost
             connectedHostRelayPort = portNumber
             state.session = snapshot
@@ -162,6 +163,7 @@ public final class LocationLabModel {
         do {
             let snapshot = try await switchable.connectRelay(client: client)
             state.hostRelayConnected = true
+            state.hostRelayReachable = true
             connectedHostRelayHost = nil
             connectedHostRelayPort = nil
             state.session = snapshot
@@ -198,6 +200,7 @@ public final class LocationLabModel {
         }
         await switchable.usePreview()
         state.hostRelayConnected = false
+        state.hostRelayReachable = true
         connectedHostRelayHost = nil
         connectedHostRelayPort = nil
         state.isConfiguringHostRelay = false
@@ -949,6 +952,12 @@ public final class LocationLabModel {
         let epoch = sessionEpoch
         let snapshot = await dependencies.session.snapshot()
         guard refreshEpoch == snapshotRefreshEpoch, epoch == sessionEpoch else { return }
+        if state.hostRelayConnected,
+           snapshot.message == HostRelayClient.unavailableSnapshotMessage {
+            state.hostRelayReachable = false
+            return
+        }
+        state.hostRelayReachable = true
         state.session = snapshot
         if state.isDrivingBackToOrigin && snapshot.phase == .holding {
             state.isDrivingBackToOrigin = false

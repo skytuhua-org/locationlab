@@ -110,6 +110,27 @@ final class DeviceServiceBackendTests: XCTestCase, @unchecked Sendable {
         }
     }
 
+    func testTransientRecoveryResetsQuarantineBeforePreparingAgain() async throws {
+        let transport = FakeDeveloperTransport()
+        await transport.setSetError(ContractError.timedOut)
+        let backend = DeviceServiceBackend(transport: transport, clock: ManualClock())
+        _ = try await backend.prepare()
+        await expectAsyncThrows {
+            try await backend.setCoordinate(try runtimeCoordinate(), sequence: 0)
+        } verify: { error in
+            XCTAssertEqual(error as? ContractError, .timedOut)
+        }
+        await expectAsyncThrows { try await backend.prepare() } verify: { error in
+            XCTAssertEqual(error as? RuntimeError, .backendUnavailable)
+        }
+
+        try await backend.resetForTransientRecovery()
+        let capabilities = try await backend.prepare()
+        XCTAssertTrue(capabilities.canSetCoordinate)
+        let calls = await transport.recordedCalls()
+        XCTAssertEqual(calls, [.prepare, .set(1), .close, .prepare])
+    }
+
     func testQueuedSetCannotReuseQuarantinedChannel() async throws {
         let clock = ManualClock()
         let transport = FakeDeveloperTransport(clock: clock)

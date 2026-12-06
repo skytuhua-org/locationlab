@@ -156,6 +156,67 @@ final class HostRelayTests: XCTestCase {
         XCTAssertEqual(finalPhase, .idle)
     }
 
+    func testTwelveSequentialConnectionsExceedFormerListenerLimit() async throws {
+        let server = HostRelayServer(session: FakeController(), token: "correct-token", port: 0)
+        let port = try await server.start()
+        defer { Task { await server.cancel() } }
+
+        for _ in 0..<12 {
+            let client = HostRelayClient(host: "127.0.0.1", port: port, token: "correct-token")
+            let snapshot = try await client.validateConnection()
+            XCTAssertEqual(snapshot.phase, .idle)
+            await client.disconnect()
+        }
+    }
+
+    func testNinthConcurrentConnectionEvictsOldestAndRemainsUsable() async throws {
+        let server = HostRelayServer(session: FakeController(), token: "correct-token", port: 0)
+        let port = try await server.start()
+        defer { Task { await server.cancel() } }
+
+        let clients = (0..<9).map { _ in
+            HostRelayClient(host: "127.0.0.1", port: port, token: "correct-token")
+        }
+        for client in clients {
+            let snapshot = try await client.validateConnection()
+            XCTAssertEqual(snapshot.phase, .idle)
+        }
+
+        var oldestWasCancelled = false
+        do {
+            _ = try await clients[0].validateConnection()
+        } catch {
+            oldestWasCancelled = true
+        }
+        XCTAssertTrue(oldestWasCancelled)
+        let newestSnapshot = try await clients[8].validateConnection()
+        XCTAssertEqual(newestSnapshot.phase, .idle)
+
+        for client in clients {
+            await client.disconnect()
+        }
+    }
+
+    func testClientReconnectsAfterServerRestartsOnSamePort() async throws {
+        let server = HostRelayServer(session: FakeController(), token: "correct-token", port: 0)
+        let port = try await server.start()
+        defer { Task { await server.cancel() } }
+        let client = HostRelayClient(host: "127.0.0.1", port: port, token: "correct-token")
+
+        let initialSnapshot = try await client.validateConnection()
+        XCTAssertEqual(initialSnapshot.phase, .idle)
+        await server.cancel()
+        let unavailable = await client.snapshot()
+        XCTAssertEqual(unavailable.message, HostRelayClient.unavailableSnapshotMessage)
+
+        let replacement = HostRelayServer(session: FakeController(), token: "correct-token", port: port)
+        _ = try await replacement.start()
+        defer { Task { await replacement.cancel() } }
+        let reconnected = try await client.validateConnection()
+        XCTAssertEqual(reconnected.phase, .idle)
+        await client.disconnect()
+    }
+
     func testAuthenticatedWireDoesNotExposeTokenAsCleartext() throws {
         let token = "secret-token-material"
         let request = HostRelayRequest(id: 9, token: token, method: .snapshot)

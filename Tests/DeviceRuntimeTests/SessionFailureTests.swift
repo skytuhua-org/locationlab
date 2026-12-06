@@ -138,15 +138,23 @@ final class SessionFailureTests: XCTestCase, @unchecked Sendable {
         let runner = SessionRunner(clock: clock, backend: backend)
         try await runner.start(runtimeTimeline(duration: 20, distanceMeters: 200), playbackRate: 1)
 
+        let producerScheduled = await pumpUntil {
+            await clock.registeredDeadlines().contains(500_000_000)
+        }
+        XCTAssertTrue(producerScheduled)
         try await clock.advance(by: 5_000_000_001)
+        _ = await runner.snapshot()
+        let recoveryPrepared = await pumpUntil { await backend.prepareCallCount() == 2 }
+        XCTAssertTrue(recoveryPrepared)
+        let resumed = await pumpUntil { await snapshotIsPhase(runner, .running) }
+        XCTAssertTrue(resumed)
         let snapshot = await runner.snapshot()
-        XCTAssertNotEqual(snapshot.phase, .running)
         XCTAssertEqual(snapshot.legElapsedSeconds, 0, accuracy: 0.000_001)
         let setCount = await backend.setCallCount()
         XCTAssertEqual(setCount, 1, "a suspended scheduler must not emit a far-future position")
     }
 
-    func testTransportStallDoesNotClaimSuccess() async throws {
+    func testTransportTimeoutRecoversWithoutClaimingUnacknowledgedSet() async throws {
         let clock = ManualClock()
         let backend = RecordingBackend(clock: clock)
         await backend.configure(set: .manual)
@@ -158,18 +166,21 @@ final class SessionFailureTests: XCTestCase, @unchecked Sendable {
 
         try await clock.advance(by: 500_000_000)
         _ = await pumpUntil { await backend.pendingSetCount() == 1 }
-        for _ in 0..<6 {
-            try await clock.advance(by: 500_000_000)
-            await Task.yield()
+        let timeoutScheduled = await pumpUntil {
+            await clock.registeredDeadlines().contains(3_500_000_000)
         }
-        let unknown = await pumpUntil { await snapshotIsPhase(runner, .unknown) }
-        XCTAssertTrue(unknown)
+        XCTAssertTrue(timeoutScheduled)
+        try await clock.advance(by: 3_000_000_000)
+        let recoveryPrepared = await pumpUntil { await backend.prepareCallCount() == 2 }
+        XCTAssertTrue(recoveryPrepared)
+        let recovered = await pumpUntil { await snapshotIsPhase(runner, .running) }
+        XCTAssertTrue(recovered)
         let snapshot = await runner.snapshot()
-        XCTAssertNotEqual(snapshot.phase, .running)
+        XCTAssertEqual(snapshot.phase, .running)
         XCTAssertNotEqual(snapshot.lastAcknowledgedCoordinate, try runtimeCoordinate(meters: 5))
     }
 
-    func testThreeSecondWriteTimeoutQuarantinesChannel() async throws {
+    func testThreeSecondWriteTimeoutRecoversAndThenClearsChannel() async throws {
         let clock = ManualClock()
         let backend = RecordingBackend(clock: clock)
         await backend.configure(set: .manual)
@@ -180,15 +191,19 @@ final class SessionFailureTests: XCTestCase, @unchecked Sendable {
         try await start.value
         try await clock.advance(by: 500_000_000)
         _ = await pumpUntil { await backend.pendingSetCount() == 1 }
-        for _ in 0..<6 {
-            try await clock.advance(by: 500_000_000)
-            await Task.yield()
+        let timeoutScheduled = await pumpUntil {
+            await clock.registeredDeadlines().contains(3_500_000_000)
         }
-        _ = await pumpUntil { await snapshotIsPhase(runner, .unknown) }
+        XCTAssertTrue(timeoutScheduled)
+        try await clock.advance(by: 3_000_000_000)
+        let recoveryPrepared = await pumpUntil { await backend.prepareCallCount() == 2 }
+        XCTAssertTrue(recoveryPrepared)
+        let recovered = await pumpUntil { await snapshotIsPhase(runner, .running) }
+        XCTAssertTrue(recovered)
 
         let outcome = await runner.stopAndClear()
-        XCTAssertEqual(outcome, .unknown)
-        await assertBackendClearCount(backend, 0)
+        XCTAssertEqual(outcome, .serviceAcknowledged)
+        await assertBackendClearCount(backend, 1)
         await assertBackendDisconnectCount(backend, 1)
     }
 

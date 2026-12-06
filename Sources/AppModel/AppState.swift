@@ -82,6 +82,7 @@ public struct AppState: Equatable, Sendable {
     public internal(set) var recoveryRestoreRequired: Bool
     public internal(set) var trafficAcceptedMonotonicNanoseconds: UInt64?
     public internal(set) var hostRelayConnected: Bool
+    public internal(set) var hostRelayReachable: Bool
     public internal(set) var isConfiguringHostRelay: Bool
 
     public init(
@@ -125,6 +126,7 @@ public struct AppState: Equatable, Sendable {
         recoveryRestoreRequired: Bool = false,
         trafficAcceptedMonotonicNanoseconds: UInt64? = nil,
         hostRelayConnected: Bool = false,
+        hostRelayReachable: Bool = true,
         isConfiguringHostRelay: Bool = false
     ) {
         self.mode = mode
@@ -167,6 +169,7 @@ public struct AppState: Equatable, Sendable {
         self.recoveryRestoreRequired = recoveryRestoreRequired
         self.trafficAcceptedMonotonicNanoseconds = trafficAcceptedMonotonicNanoseconds
         self.hostRelayConnected = hostRelayConnected
+        self.hostRelayReachable = hostRelayReachable
         self.isConfiguringHostRelay = isConfiguringHostRelay
     }
 

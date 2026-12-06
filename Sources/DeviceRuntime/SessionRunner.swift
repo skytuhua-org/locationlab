@@ -9,6 +9,9 @@ private enum RuntimePolicy {
     static let clearTimeoutNanoseconds: UInt64 = 3_000_000_000
     static let disconnectTimeoutNanoseconds: UInt64 = 2_000_000_000
     static let drainTimeoutNanoseconds: UInt64 = 3_000_000_000
+    static let recoveryInitialBackoffNanoseconds: UInt64 = 1_000_000_000
+    static let recoveryMaximumBackoffNanoseconds: UInt64 = 15_000_000_000
+    static let recoveryBudgetNanoseconds: UInt64 = 600_000_000_000
 }
 
 /// Actor implementing monotonic playback, explicit lifecycle transitions and truthful receipts.
@@ -66,6 +69,9 @@ public actor SessionRunner: SessionControlling {
     private var activeStopTask: Task<StopOutcome, Never>?
     private var lastStopOutcome: StopOutcome?
     private var healthTask: Task<Void, Never>?
+    private var recoveryTask: Task<Void, Never>?
+    private var recoveryAutoResume = false
+    private var stoppedDuringRecovery = false
     private var recoveryRequired: Bool
 
     deinit {
@@ -73,6 +79,7 @@ public actor SessionRunner: SessionControlling {
         writerTask?.cancel()
         controlTask?.cancel()
         healthTask?.cancel()
+        recoveryTask?.cancel()
         activeStopTask?.cancel()
     }
 
@@ -160,6 +167,10 @@ public actor SessionRunner: SessionControlling {
     }
 
     public func pause() async {
+        if phase == .paused, recoveryTask != nil {
+            recoveryAutoResume = false
+            return
+        }
         guard phase == .running, !pauseInProgress else { return }
         let pauseGeneration = generation
         pauseInProgress = true
@@ -189,16 +200,22 @@ public actor SessionRunner: SessionControlling {
     public func resume() async throws {
         guard !pauseInProgress else { throw RuntimeError.operationInProgress }
         guard SessionTransition.canResume(from: phase) else { throw RuntimeError.invalidSessionState }
-        guard timeline != nil else { throw RuntimeError.notRunning }
         let resumeGeneration = generation
-        let now = await clock.nowNanoseconds()
-        guard generation == resumeGeneration, phase == .paused else { throw ContractError.cancelled }
-
-        monotonicOriginNanoseconds = now
-        lastSchedulerWakeNanoseconds = now
-        phase = .running
-        message = nil
-        startProducer(generation: resumeGeneration, origin: now)
+        if recoveryTask != nil {
+            recoveryAutoResume = true
+            return
+        }
+        if timeline != nil {
+            try await resumeTimedPlayback(generation: resumeGeneration, requiringRecoveryIntent: false)
+            return
+        }
+        do {
+            try await reassertHold(generation: resumeGeneration, requiringRecoveryIntent: false)
+        } catch {
+            guard generation == resumeGeneration, phase == .paused else { throw error }
+            if isTimeoutOrInconsistent(error) { channelQuarantined = true }
+            beginRecovery(generation: resumeGeneration, autoResume: true)
+        }
     }
 
     public func confirmNextLeg() async throws {
@@ -642,7 +659,13 @@ public actor SessionRunner: SessionControlling {
             channelQuarantined = true
         }
         guard generation == write.generation, phase != .stopping else { return }
-        markUnknown(message: "A location write did not reach a trustworthy outcome.")
+        if phase == .running || phase == .holding {
+            beginRecovery(generation: write.generation, autoResume: !pauseInProgress)
+        } else if phase == .paused, recoveryTask != nil {
+            return
+        } else {
+            markUnknown(message: "A location write did not reach a trustworthy outcome.")
+        }
     }
 
     private func finishWriter(epoch: UInt64) {
@@ -667,22 +690,163 @@ public actor SessionRunner: SessionControlling {
     }
 
     private func applySchedulerStall() {
-        producerTask?.cancel()
-        producerTask = nil
-        producerActive = false
-        pendingWrite = nil
-        monotonicOriginNanoseconds = nil
-        lastSchedulerWakeNanoseconds = nil
-        let frozen = safeFrame ?? currentFrame(atSafeProgress: true)
-        elapsedAnchorSeconds = frozen?.elapsedSeconds ?? 0
-        plannedFrame = frozen
         if activeWrite != nil {
             channelQuarantined = true
-            markUnknown(message: "A scheduler interruption overlapped an uncertain device write.")
-        } else {
-            phase = .paused
-            message = "Playback paused after a scheduler interruption."
+            writerTask?.cancel()
         }
+        beginRecovery(generation: generation, autoResume: !pauseInProgress)
+    }
+
+    private func beginRecovery(generation recoveryGeneration: UInt64, autoResume: Bool) {
+        guard generation == recoveryGeneration,
+              phase == .running || phase == .holding || phase == .paused else { return }
+        if recoveryTask != nil {
+            if !autoResume { recoveryAutoResume = false }
+            return
+        }
+        if phase == .running || phase == .holding {
+            producerTask?.cancel()
+            producerTask = nil
+            producerActive = false
+            pendingWrite = nil
+            let frozen = safeFrame ?? currentFrame(atSafeProgress: true)
+            elapsedAnchorSeconds = frozen?.elapsedSeconds ?? 0
+            plannedFrame = frozen
+            monotonicOriginNanoseconds = nil
+            lastSchedulerWakeNanoseconds = nil
+            phase = .paused
+        }
+        recoveryAutoResume = autoResume
+        backendPrepared = false
+        message = "Reconnecting to iPhone…"
+        recoveryTask = Task { [weak self] in
+            await self?.recoverBackend(generation: recoveryGeneration)
+        }
+    }
+
+    private func recoverBackend(generation recoveryGeneration: UInt64) async {
+        let startedAt = await clock.nowNanoseconds()
+        let deadline = SessionTiming.clampedAdd(startedAt, RuntimePolicy.recoveryBudgetNanoseconds)
+        var backoff = RuntimePolicy.recoveryInitialBackoffNanoseconds
+
+        if let writerTask {
+            do {
+                try await boundedOperation(
+                    clock: clock,
+                    timeoutNanoseconds: RuntimePolicy.drainTimeoutNanoseconds
+                ) {
+                    await writerTask.value
+                }
+            } catch {
+                writerTask.cancel()
+                channelQuarantined = true
+            }
+        }
+
+        while !Task.isCancelled,
+              generation == recoveryGeneration,
+              phase == .paused {
+            if await clock.nowNanoseconds() >= deadline { break }
+            do {
+                if let recoveringBackend = backend as? any TransientRecoveryBackend {
+                    try await recoveringBackend.resetForTransientRecovery()
+                }
+                let preparedCapabilities = try await boundedOperation(
+                    clock: clock,
+                    timeoutNanoseconds: RuntimePolicy.prepareTimeoutNanoseconds
+                ) { [backend] in
+                    try await backend.prepare()
+                }
+                guard generation == recoveryGeneration, phase == .paused,
+                      !Task.isCancelled else { return }
+                guard preparedCapabilities.canSetCoordinate,
+                      await clock.nowNanoseconds() <= deadline else {
+                    throw RuntimeError.backendUnavailable
+                }
+                capabilities = preparedCapabilities
+                isPreviewOnly = preparedCapabilities.isPreviewOnly
+                backendPrepared = true
+                channelQuarantined = false
+
+                if recoveryAutoResume {
+                    if timeline == nil {
+                        try await reassertHold(
+                            generation: recoveryGeneration,
+                            requiringRecoveryIntent: true
+                        )
+                    } else {
+                        try await resumeTimedPlayback(
+                            generation: recoveryGeneration,
+                            requiringRecoveryIntent: true
+                        )
+                    }
+                }
+                guard generation == recoveryGeneration, phase != .stopping else { return }
+                if phase == .paused { message = "Playback is paused." }
+                recoveryTask = nil
+                recoveryAutoResume = false
+                return
+            } catch {
+                guard generation == recoveryGeneration, phase == .paused,
+                      !Task.isCancelled else { return }
+                backendPrepared = false
+                let now = await clock.nowNanoseconds()
+                guard now < deadline else { break }
+                let nextAttempt = min(
+                    SessionTiming.clampedAdd(now, backoff),
+                    deadline
+                )
+                do {
+                    try await clock.sleep(untilNanoseconds: nextAttempt)
+                } catch {
+                    return
+                }
+                backoff = min(backoff * 2, RuntimePolicy.recoveryMaximumBackoffNanoseconds)
+            }
+        }
+
+        guard generation == recoveryGeneration, phase == .paused,
+              !Task.isCancelled else { return }
+        recoveryTask = nil
+        recoveryAutoResume = false
+        markUnknown(message: "Lost the connection to the iPhone.")
+    }
+
+    private func resumeTimedPlayback(
+        generation resumeGeneration: UInt64,
+        requiringRecoveryIntent: Bool
+    ) async throws {
+        guard timeline != nil else { throw RuntimeError.notRunning }
+        let now = await clock.nowNanoseconds()
+        guard generation == resumeGeneration, phase == .paused else { throw ContractError.cancelled }
+        if requiringRecoveryIntent, !recoveryAutoResume { return }
+        monotonicOriginNanoseconds = now
+        lastSchedulerWakeNanoseconds = now
+        phase = .running
+        message = nil
+        startProducer(generation: resumeGeneration, origin: now)
+    }
+
+    private func reassertHold(
+        generation resumeGeneration: UInt64,
+        requiringRecoveryIntent: Bool
+    ) async throws {
+        guard timeline == nil, let frame = safeFrame ?? plannedFrame else {
+            throw RuntimeError.notRunning
+        }
+        let sequence = try reserveSequence()
+        let receipt = try await boundedOperation(
+            clock: clock,
+            timeoutNanoseconds: RuntimePolicy.setTimeoutNanoseconds
+        ) { [backend] in
+            try await backend.setCoordinate(frame.coordinate, sequence: sequence)
+        }
+        guard generation == resumeGeneration, phase == .paused else { throw ContractError.cancelled }
+        try validate(receipt: receipt, expectedSequence: sequence)
+        recordAccepted(frame: frame, sequence: sequence)
+        if requiringRecoveryIntent, !recoveryAutoResume { return }
+        phase = .holding
+        message = "Coordinate is held by the active service session."
     }
 
     private func runningElapsedSeconds(now: UInt64) -> Double? {
@@ -706,6 +870,9 @@ public actor SessionRunner: SessionControlling {
 
     private func beginStop() {
         _ = incrementGeneration()
+        stoppedDuringRecovery = recoveryTask != nil
+        recoveryAutoResume = false
+        recoveryTask?.cancel()
         phase = .stopping
         message = "Stopping and clearing the location session."
         pauseInProgress = false
@@ -754,11 +921,31 @@ public actor SessionRunner: SessionControlling {
         writerRunning = false
         activeWrite = nil
 
+        if let recoveryTask {
+            do {
+                try await boundedOperation(
+                    clock: clock,
+                    timeoutNanoseconds: RuntimePolicy.drainTimeoutNanoseconds
+                ) {
+                    await recoveryTask.value
+                }
+            } catch {
+                recoveryTask.cancel()
+                drainUncertain = true
+                channelQuarantined = true
+            }
+        }
+        self.recoveryTask = nil
+
         if drainUncertain || channelQuarantined {
             outcome = .unknown
         } else {
-            if recoveryRequired && !backendPrepared {
+            if (recoveryRequired || stoppedDuringRecovery) && !backendPrepared {
                 do {
+                    if stoppedDuringRecovery,
+                       let recoveringBackend = backend as? any TransientRecoveryBackend {
+                        try await recoveringBackend.resetForTransientRecovery()
+                    }
                     _ = try await boundedOperation(
                         clock: clock,
                         timeoutNanoseconds: RuntimePolicy.prepareTimeoutNanoseconds
@@ -821,6 +1008,7 @@ public actor SessionRunner: SessionControlling {
             message = "The final device state is unknown."
         }
         activeStopTask = nil
+        stoppedDuringRecovery = false
         return finalOutcome
     }
 
@@ -894,6 +1082,9 @@ public actor SessionRunner: SessionControlling {
     }
 
     private func markUnknown(message staticMessage: String) {
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        recoveryAutoResume = false
         producerTask?.cancel()
         producerTask = nil
         producerActive = false

@@ -96,6 +96,13 @@ struct PlaybackPanel: View {
                     }
                 }
 
+                if model.state.hostRelayConnected && !model.state.hostRelayReachable {
+                    Label("Reconnecting to Mac…", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("host-relay-reconnecting")
+                }
+
                 if model.state.session.stopOutcome == .unknown,
                    let outcome = model.state.clearOutcomeMessage {
                     Text(outcome)

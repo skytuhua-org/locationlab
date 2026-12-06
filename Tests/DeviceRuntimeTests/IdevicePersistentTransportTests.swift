@@ -30,6 +30,19 @@ private struct FakePersistentRunner: PersistentCommandRunning {
     func start() async throws -> any PersistentCommandSession { session }
 }
 
+private actor SequencedFakePersistentRunner: PersistentCommandRunning {
+    private var sessions: [any PersistentCommandSession]
+
+    init(sessions: [any PersistentCommandSession]) {
+        self.sessions = sessions
+    }
+
+    func start() async throws -> any PersistentCommandSession {
+        guard !sessions.isEmpty else { throw RuntimeError.backendUnavailable }
+        return sessions.removeFirst()
+    }
+}
+
 private actor RetryableFakeRunner: PersistentCommandRunning {
     private let session: any PersistentCommandSession
     private var attempts = 0
@@ -114,6 +127,31 @@ final class IdevicePersistentTransportTests: XCTestCase {
         XCTAssertEqual(closes, 1)
     }
 
+    func testPrepareStartsReplacementAfterTransportFailure() async throws {
+        let staleSession = FakePersistentSession(incoming: ["ready", "set-error transport-failed"])
+        let replacementSession = FakePersistentSession(incoming: ["ready", "set-service-acknowledged"])
+        let transport = IdevicePersistentTransport(
+            runner: SequencedFakePersistentRunner(sessions: [staleSession, replacementSession])
+        )
+        _ = try await transport.prepare()
+        await expectAsyncThrows {
+            _ = try await transport.setCoordinate(
+                try Coordinate(latitude: 1, longitude: 2),
+                operationID: 1
+            )
+        }
+
+        let replacementPreparation = try await transport.prepare()
+        XCTAssertTrue(replacementPreparation.authorizedDevice)
+        let acknowledgement = try await transport.setCoordinate(
+            try Coordinate(latitude: 1, longitude: 2),
+            operationID: 2
+        )
+        XCTAssertTrue(acknowledgement.acknowledged)
+        let staleCloseCount = await staleSession.closeCount
+        XCTAssertEqual(staleCloseCount, 1)
+    }
+
     func testClearTransportErrorInvalidatesPersistentSession() async {
         let session = FakePersistentSession(incoming: ["ready", "clear-error transport-failed"])
         let transport = IdevicePersistentTransport(runner: FakePersistentRunner(session: session))
@@ -139,6 +177,51 @@ final class IdevicePersistentTransportTests: XCTestCase {
 
 #if os(macOS)
 final class ProcessPersistentCommandSessionTests: XCTestCase {
+    func testCancellingBlockedWriteTerminatesHelperProcess() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let helper = directory.appendingPathComponent("fake-blocking-helper.py")
+        let started = directory.appendingPathComponent("write-started")
+        let terminated = directory.appendingPathComponent("helper-terminated")
+        let script = """
+        #!/usr/bin/env python3
+        import signal
+        import sys
+        import time
+        started = "\(started.path)"
+        terminated = "\(terminated.path)"
+        def finish(signum, frame):
+            open(terminated, 'w').close()
+            sys.exit(0)
+        signal.signal(signal.SIGTERM, finish)
+        print('ready', flush=True)
+        for raw in sys.stdin:
+            if raw.startswith('set '):
+                open(started, 'w').close()
+                while True:
+                    time.sleep(1)
+        """
+        try script.write(to: helper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+
+        let transport = IdevicePersistentTransport(
+            runner: ProcessPersistentCommandRunner.usb(executablePath: helper.path)
+        )
+        _ = try await transport.prepare()
+        let write = Task {
+            try await transport.setCoordinate(try Coordinate(latitude: 1, longitude: 2), operationID: 1)
+        }
+        let startedWrite = await waitForFile(started, attempts: 100)
+        XCTAssertTrue(startedWrite)
+        write.cancel()
+        do {
+            _ = try await write.value
+            XCTFail("cancelled write unexpectedly succeeded")
+        } catch {}
+        XCTAssertTrue(FileManager.default.fileExists(atPath: terminated.path))
+    }
+
 
     func testUSBRunnerUsesUSBHelperMode() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -290,6 +373,14 @@ final class ProcessPersistentCommandSessionTests: XCTestCase {
         XCTAssertTrue(second.acknowledged)
         XCTAssertTrue(clear.acknowledged)
         await transport.close()
+    }
+
+    private func waitForFile(_ url: URL, attempts: Int) async -> Bool {
+        for _ in 0..<attempts {
+            if FileManager.default.fileExists(atPath: url.path) { return true }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return FileManager.default.fileExists(atPath: url.path)
     }
 }
 #endif

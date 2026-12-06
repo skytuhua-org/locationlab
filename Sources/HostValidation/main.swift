@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import LocationContracts
 import ReplayCore
 import DrivingCore
@@ -252,6 +253,12 @@ private struct LocationLabHostValidation {
 
 
     private static func runServe(_ arguments: [String]) async throws {
+        let activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+            reason: "Keep the host relay responsive while controlling a device"
+        )
+        defer { ProcessInfo.processInfo.endActivity(activity) }
+
         let spec: ConnectionSpec
         let token: String
         let portText: String?
@@ -296,18 +303,36 @@ private struct LocationLabHostValidation {
             advertiseBonjour: advertisesBonjour
         )
         let port = try await server.start()
-        if case .wifi = spec {
-            print("host-relay port=\(port)")
+        if isatty(STDOUT_FILENO) != 0 {
+            print("host-relay port=\(port) token=\(token)")
         } else {
-            let addresses = localIPv4Addresses().joined(separator: ",")
-            print("host-relay port=\(port) addresses=\(addresses) token=\(token)")
+            print("host-relay port=\(port)")
         }
         print("keep this process running while controlling the device from the iOS app")
         fflush(stdout)
         let shutdownSources = installShutdownHandlers(server: server, harness: harness)
         _ = shutdownSources
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var previousPhase: SessionPhase?
+        var previousMessage: String?
         while !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 3_600_000_000_000)
+            let snapshot = await harness.session.snapshot()
+            if snapshot.phase != previousPhase || snapshot.message != previousMessage {
+                let timestamp = formatter.string(from: Date())
+                print(
+                    "session timestamp=\(timestamp) phase=\(snapshot.phase.rawValue) " +
+                    "message=\(snapshot.message ?? "-")"
+                )
+                fflush(stdout)
+                previousPhase = snapshot.phase
+                previousMessage = snapshot.message
+            }
+            do {
+                try await Task.sleep(nanoseconds: 2_000_000_000)
+            } catch {
+                break
+            }
         }
         await server.cancel()
         await harness.finishWithoutThrowing()
@@ -340,24 +365,6 @@ private struct LocationLabHostValidation {
             String((0..<4).map { _ in alphabet[Int.random(in: 0..<alphabet.count, using: &generator)] })
         }
         return [group(), group(), group(), group()].joined(separator: "-")
-    }
-
-    private static func localIPv4Addresses() -> [String] {
-        var interfaces: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&interfaces) == 0, let first = interfaces else { return [] }
-        defer { freeifaddrs(interfaces) }
-        var results: [String] = []
-        for interface in sequence(first: first, next: { $0.pointee.ifa_next }) {
-            guard interface.pointee.ifa_addr.pointee.sa_family == UInt8(AF_INET),
-                  (interface.pointee.ifa_flags & UInt32(IFF_LOOPBACK)) == 0,
-                  let address = interface.pointee.ifa_addr else { continue }
-            var hostBuffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            let length = socklen_t(address.pointee.sa_len)
-            guard getnameinfo(address, length, &hostBuffer, socklen_t(hostBuffer.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
-            let bytes = hostBuffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
-            results.append(String(decoding: bytes, as: UTF8.self))
-        }
-        return Array(Set(results)).sorted()
     }
 
     private static func makeHarness(_ spec: ConnectionSpec) throws -> Harness {

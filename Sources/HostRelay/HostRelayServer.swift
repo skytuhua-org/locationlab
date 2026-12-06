@@ -16,14 +16,40 @@ public final class HostRelayServer: @unchecked Sendable {
     private actor ConnectionRegistry {
         private var listener: NWListener?
         private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
+        private var connectionOrder: [ObjectIdentifier] = []
+        private var isCancelled = false
 
-        func setListener(_ listener: NWListener) { self.listener = listener }
-        func add(_ connection: NWConnection) { activeConnections[ObjectIdentifier(connection)] = connection }
-        func remove(_ connection: NWConnection) { activeConnections.removeValue(forKey: ObjectIdentifier(connection)) }
+        func setListener(_ listener: NWListener) {
+            self.listener = listener
+            isCancelled = false
+        }
+
+        func add(_ connection: NWConnection, limit: Int) -> (accepted: Bool, count: Int, evicted: NWConnection?) {
+            guard !isCancelled else { return (false, activeConnections.count, nil) }
+            let id = ObjectIdentifier(connection)
+            activeConnections[id] = connection
+            connectionOrder.append(id)
+            var evicted: NWConnection?
+            if connectionOrder.count > limit, let oldestID = connectionOrder.first {
+                connectionOrder.removeFirst()
+                evicted = activeConnections.removeValue(forKey: oldestID)
+            }
+            return (true, activeConnections.count, evicted)
+        }
+
+        func remove(_ connection: NWConnection) -> Int {
+            let id = ObjectIdentifier(connection)
+            activeConnections.removeValue(forKey: id)
+            connectionOrder.removeAll { $0 == id }
+            return activeConnections.count
+        }
+
         func takeAll() -> (NWListener?, [NWConnection]) {
             defer {
                 listener = nil
+                isCancelled = true
                 activeConnections.removeAll()
+                connectionOrder.removeAll()
             }
             return (listener, Array(activeConnections.values))
         }
@@ -45,8 +71,9 @@ public final class HostRelayServer: @unchecked Sendable {
 
     public func start() async throws -> UInt16 {
         guard !token.isEmpty else { throw ContractError.invalidInput }
-        let parameters = NWParameters.tcp
+        let parameters = HostRelayNetworkParameters.tcp()
         parameters.acceptLocalOnly = !allowLAN
+        parameters.allowLocalEndpointReuse = true
         let endpointPort: NWEndpoint.Port
         if requestedPort == 0 {
             endpointPort = .any
@@ -59,14 +86,10 @@ public final class HostRelayServer: @unchecked Sendable {
         if advertiseBonjour {
             listener.service = NWListener.Service(name: "LocationLab", type: "_locationlab._tcp")
         }
-        listener.newConnectionLimit = 8
+        listener.newConnectionLimit = NWListener.InfiniteConnectionLimit
         listener.newConnectionHandler = { [weak self] connection in
             guard let self else { connection.cancel(); return }
-            Task {
-                await self.registry.add(connection)
-                await self.handle(connection: connection)
-                await self.registry.remove(connection)
-            }
+            Task { await self.accept(connection) }
         }
         try await listener.startAndWait()
         await registry.setListener(listener)
@@ -78,6 +101,19 @@ public final class HostRelayServer: @unchecked Sendable {
         let (currentListener, connections) = await registry.takeAll()
         currentListener?.cancel()
         for connection in connections { connection.cancel() }
+    }
+
+    private func accept(_ connection: NWConnection) async {
+        let admission = await registry.add(connection, limit: 8)
+        guard admission.accepted else {
+            connection.cancel()
+            return
+        }
+        print("host-relay connection accepted concurrent=\(admission.count)")
+        admission.evicted?.cancel()
+        await handle(connection: connection)
+        let concurrentCount = await registry.remove(connection)
+        print("host-relay connection closed concurrent=\(concurrentCount)")
     }
 
     private func handle(connection: NWConnection) async {

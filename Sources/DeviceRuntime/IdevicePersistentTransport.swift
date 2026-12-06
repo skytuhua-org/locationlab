@@ -21,12 +21,45 @@ public protocol PersistentCommandRunning: Sendable {
 public struct IdevicePersistentTransport: DeveloperTransport {
     private actor SessionState {
         private var session: (any PersistentCommandSession)?
+        private var generation: UInt64 = 0
+        private var invalidating = false
+        private var invalidationWaiters: [CheckedContinuation<Void, Never>] = []
 
-        func current() -> (any PersistentCommandSession)? { session }
-        func store(_ session: any PersistentCommandSession) { self.session = session }
-        func take() -> (any PersistentCommandSession)? {
-            defer { session = nil }
-            return session
+        func beginPrepare() async -> UInt64? {
+            await waitForInvalidation()
+            guard session == nil else { return nil }
+            generation &+= 1
+            return generation
+        }
+
+        func store(_ session: any PersistentCommandSession, generation expected: UInt64) -> Bool {
+            guard generation == expected, !invalidating else { return false }
+            self.session = session
+            return true
+        }
+
+        func current() -> (any PersistentCommandSession)? {
+            session
+        }
+
+        func invalidate() async {
+            await waitForInvalidation()
+            generation &+= 1
+            guard let session else { return }
+            self.session = nil
+            invalidating = true
+            await session.close()
+            invalidating = false
+            let waiters = invalidationWaiters
+            invalidationWaiters.removeAll()
+            for waiter in waiters { waiter.resume() }
+        }
+
+        private func waitForInvalidation() async {
+            guard invalidating else { return }
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                invalidationWaiters.append(continuation)
+            }
         }
     }
 
@@ -38,9 +71,12 @@ public struct IdevicePersistentTransport: DeveloperTransport {
     }
 
     public func prepare() async throws -> DeviceTransportPreparation {
-        if await state.current() == nil {
+        if let generation = await state.beginPrepare() {
             let session = try await startReadySessionWithBackoff()
-            await state.store(session)
+            guard await state.store(session, generation: generation) else {
+                await session.close()
+                throw ContractError.disconnected
+            }
         }
         return DeviceTransportPreparation(authorizedDevice: true, locationServiceAvailable: true)
     }
@@ -88,8 +124,7 @@ public struct IdevicePersistentTransport: DeveloperTransport {
     }
 
     public func close() async {
-        guard let session = await state.take() else { return }
-        await session.close()
+        await state.invalidate()
     }
 
     private func startReadySessionWithBackoff() async throws -> any PersistentCommandSession {
@@ -123,8 +158,7 @@ public struct IdevicePersistentTransport: DeveloperTransport {
     }
 
     private func invalidateSession() async {
-        guard let session = await state.take() else { return }
-        await session.close()
+        await state.invalidate()
     }
 }
 
@@ -239,9 +273,15 @@ public actor ProcessPersistentCommandSession: PersistentCommandSession {
         process.standardInput = inputPipe
         process.standardOutput = outputPipe
         process.standardError = FileHandle.nullDevice
+        process.terminationHandler = { process in
+            print("location-helper exited status=\(process.terminationStatus)")
+            fflush(stdout)
+        }
         self.process = process
         self.input = inputPipe.fileHandleForWriting
         try process.run()
+        print("location-helper started")
+        fflush(stdout)
         self.pendingOutput = outputPipe.fileHandleForReading
     }
 
@@ -297,22 +337,24 @@ public actor ProcessPersistentCommandSession: PersistentCommandSession {
     }
 
     public func close() async {
-        guard !closed else { return }
-        closed = true
-        if process.isRunning {
-            try? input.write(contentsOf: Data("close\n".utf8))
-            try? input.close()
-            for _ in 0..<20 where process.isRunning {
-                try? await Task.sleep(nanoseconds: 25_000_000)
+        if !closed {
+            closed = true
+            if process.isRunning {
+                try? input.write(contentsOf: Data("close\n".utf8))
             }
-            if process.isRunning { process.terminate() }
-        } else {
             try? input.close()
+        }
+        for _ in 0..<20 where process.isRunning {
+            await Task.detached {
+                try? await Task.sleep(nanoseconds: 25_000_000)
+            }.value
         }
         if process.isRunning {
             process.terminate()
             for _ in 0..<20 where process.isRunning {
-                try? await Task.sleep(nanoseconds: 10_000_000)
+                await Task.detached {
+                    try? await Task.sleep(nanoseconds: 10_000_000)
+                }.value
             }
         }
         if process.isRunning { kill(process.processIdentifier, SIGKILL) }
