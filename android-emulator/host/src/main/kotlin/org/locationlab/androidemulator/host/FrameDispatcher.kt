@@ -94,10 +94,15 @@ class FrameDispatcher(
             if (inFlightJob == null || inFlightJob?.isActive != true) {
                 startDispatchLocked(bundle, now)
             } else {
-                if (pendingBundle != null) {
+                val previousPending = pendingBundle
+                if (previousPending != null) {
                     coalescedCount.incrementAndGet()
                 }
-                pendingBundle = bundle
+                pendingBundle = if (bundle.gps == null && previousPending?.gps != null) {
+                    bundle.copy(gps = previousPending.gps)
+                } else {
+                    bundle
+                }
             }
         }
 

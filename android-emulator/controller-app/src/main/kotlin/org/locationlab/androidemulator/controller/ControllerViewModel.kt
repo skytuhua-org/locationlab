@@ -2,6 +2,7 @@ package org.locationlab.androidemulator.controller
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -63,6 +64,11 @@ enum class MapStyleOption(val label: String, val styleUrl: String?) {
     OFFLINE_GRID("Grid", null),
 }
 
+enum class DriveTapTarget {
+    ORIGIN,
+    DESTINATION,
+}
+
 data class ControllerUiState(
     val selectedMode: SimulationMode = SimulationMode.HOLD,
     val snapshot: SessionSnapshot? = null,
@@ -82,6 +88,7 @@ data class ControllerUiState(
     // Drive mode inputs
     val driveUseCurrentLocation: Boolean = true,
     val driveOriginPin: GeoCoordinate? = null,
+    val driveTapTarget: DriveTapTarget = DriveTapTarget.DESTINATION,
     val driveDestinationQuery: String = "",
     val driveDestinationResults: List<PlaceResult> = emptyList(),
     val driveDestinationPin: GeoCoordinate? = null,
@@ -102,7 +109,7 @@ data class ControllerUiState(
     val motionProfile: MotionProfile = MotionProfile.CAR,
     val deviceMount: DeviceMount = MotionProfile.CAR.defaults.defaultMount,
     val syntheticSensorsEnabled: Boolean = true,
-    val noiseProfile: NoiseProfile = NoiseProfile.DETERMINISTIC,
+    val noiseProfile: NoiseProfile = NoiseProfile.REALISTIC_NOISE,
     val playbackRate: PlaybackRate = PlaybackRate.ONE_X,
     // Sheet & map UI state
     val sheetExpanded: Boolean = true,
@@ -201,6 +208,7 @@ class ControllerViewModel(
 
     private val requestCounter = AtomicLong(0L)
     private var userPickedHoldPin = false
+    private var routePreviewJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -334,8 +342,17 @@ class ControllerViewModel(
                 _uiState.update { it.copy(selectedHoldPin = coordinate, errorMessage = null) }
             }
             SimulationMode.DRIVE -> {
-                if (!current.driveUseCurrentLocation && current.driveOriginPin == null) {
-                    _uiState.update { it.copy(driveOriginPin = coordinate, errorMessage = null) }
+                if (!current.driveUseCurrentLocation &&
+                    (current.driveTapTarget == DriveTapTarget.ORIGIN || current.driveOriginPin == null)
+                ) {
+                    _uiState.update {
+                        it.copy(
+                            driveOriginPin = coordinate,
+                            driveTapTarget = DriveTapTarget.DESTINATION,
+                            errorMessage = null,
+                        )
+                    }
+                    requestRoutePreviewIfReady()
                 } else {
                     _uiState.update { it.copy(driveDestinationPin = coordinate, errorMessage = null) }
                     requestRoutePreviewIfReady()
@@ -380,9 +397,27 @@ class ControllerViewModel(
             it.copy(
                 driveUseCurrentLocation = useCurrent,
                 driveOriginPin = if (useCurrent) null else it.driveOriginPin ?: it.selectedHoldPin,
+                driveTapTarget = if (useCurrent) DriveTapTarget.DESTINATION else DriveTapTarget.ORIGIN,
             )
         }
         requestRoutePreviewIfReady()
+    }
+
+    fun targetDriveOrigin() {
+        if (_uiState.value.arePreparationInputsLocked) return
+        _uiState.update {
+            it.copy(
+                driveUseCurrentLocation = false,
+                driveTapTarget = DriveTapTarget.ORIGIN,
+            )
+        }
+    }
+
+    fun targetDriveDestination() {
+        if (_uiState.value.arePreparationInputsLocked) return
+        _uiState.update {
+            it.copy(driveTapTarget = DriveTapTarget.DESTINATION)
+        }
     }
 
     fun updateDriveDestinationQuery(query: String) {
@@ -418,7 +453,8 @@ class ControllerViewModel(
         val origin = state.driveOriginPin ?: state.observedTelemetry.gps?.coordinate ?: state.selectedHoldPin ?: return
         val dest = state.driveDestinationPin ?: return
         if (!client.isConnected || !state.motionProfile.isMoving) return
-        viewModelScope.launch {
+        routePreviewJob?.cancel()
+        routePreviewJob = viewModelScope.launch {
             val res = dispatch(PreviewRoute(origin = origin, destination = dest, profile = state.motionProfile))
             (res.payload as? RoutePreviewResult)?.let { preview ->
                 _uiState.update { it.copy(routePreview = preview) }
@@ -576,6 +612,13 @@ class ControllerViewModel(
             viewModelScope.launch {
                 dispatch(SetMotionProfile(profile = profile, mount = nextMount))
             }
+        }
+        val updated = _uiState.value
+        if (updated.selectedMode == SimulationMode.DRIVE &&
+            !updated.isSessionActive &&
+            updated.driveDestinationPin != null
+        ) {
+            requestRoutePreviewIfReady()
         }
     }
 

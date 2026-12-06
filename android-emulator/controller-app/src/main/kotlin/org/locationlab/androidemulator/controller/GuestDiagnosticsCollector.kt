@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.update
 import org.locationlab.androidemulator.domain.CoordinateProvenance
 import org.locationlab.androidemulator.domain.GeoCoordinate
 import org.locationlab.androidemulator.domain.SensorChannel
+import kotlin.math.sqrt
 
 data class ObservedGpsSample(
     val coordinate: GeoCoordinate,
@@ -35,7 +36,9 @@ data class ObservedSensorSample(
     val guestElapsedRealtimeNanos: Long,
     val accuracy: Int,
     val sourceLabel: String = CONTROLLER_OBSERVED_LABEL,
-)
+) {
+    fun magnitude(): Double = sqrt(values.sumOf { it * it })
+}
 
 /**
  * Telemetry strictly collected from Android's LocationManager and SensorManager

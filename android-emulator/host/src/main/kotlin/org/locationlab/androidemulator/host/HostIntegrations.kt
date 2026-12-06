@@ -161,6 +161,7 @@ class SimulationCoreHostTimeline(
             frame = frame,
             motion = motion,
             seed = compiledTimeline.seed,
+            deliveryRateHz = SessionCoordinator.SCHEDULER_RATE_HZ,
             previousAttitude = lastAttitude,
         )
         lastAttitude = result.attitudeWorldFromBody

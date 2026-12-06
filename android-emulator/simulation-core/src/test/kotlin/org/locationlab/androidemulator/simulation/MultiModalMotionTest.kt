@@ -40,7 +40,7 @@ class MultiModalMotionTest {
     )
 
     @Test
-    fun `CAR realistic noise adds band-limited road vibration when moving and stays at most 0_003 mps2 RMS when stopped`() {
+    fun `CAR realistic noise adds band-limited road vibration when moving and subtle engine-idle vibration when stopped`() {
         val carNoisy = MotionConfiguration(MotionProfile.CAR, DeviceMount.FLAT, NoiseProfile.REALISTIC_NOISE)
         var movingSumSq = 0.0
         var stoppedSumSq = 0.0
@@ -57,8 +57,8 @@ class MultiModalMotionTest {
         }
         val movingRms = sqrt(movingSumSq / n)
         val stoppedRms = sqrt(stoppedSumSq / n)
-        assertTrue(movingRms in 0.015..0.06, "Expected moving car vibration RMS ~0.03, got $movingRms")
-        assertTrue(stoppedRms <= 0.004, "Expected stopped vibration RMS <= 0.003, got $stoppedRms")
+        assertTrue(movingRms in 0.25..0.65, "Expected moving car vibration RMS in 0.25..0.65, got $movingRms")
+        assertTrue(stoppedRms in 0.06..0.12, "Expected stopped CAR engine-idle vibration RMS in 0.06..0.12, got $stoppedRms")
     }
 
     @Test

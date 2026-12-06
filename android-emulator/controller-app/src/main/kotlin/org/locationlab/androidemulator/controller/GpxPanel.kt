@@ -314,6 +314,8 @@ private fun GpxOptionChip(
                 fontWeight = FontWeight.SemiBold,
                 color = if (selected) LabColors.Orange else LabColors.InkSecondary,
             ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
         )
     }

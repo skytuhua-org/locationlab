@@ -89,6 +89,8 @@ class MainActivity : ComponentActivity() {
                     onSearchHold = viewModel::searchHoldPlaces,
                     onSelectHoldPlace = viewModel::selectHoldPlace,
                     onDriveOriginModeChange = viewModel::setDriveUseCurrentLocation,
+                    onDriveTargetOrigin = viewModel::targetDriveOrigin,
+                    onDriveTargetDestination = viewModel::targetDriveDestination,
                     onDriveDestinationQueryChange = viewModel::updateDriveDestinationQuery,
                     onSearchDriveDestination = viewModel::searchDriveDestination,
                     onSelectDriveDestination = viewModel::selectDriveDestination,

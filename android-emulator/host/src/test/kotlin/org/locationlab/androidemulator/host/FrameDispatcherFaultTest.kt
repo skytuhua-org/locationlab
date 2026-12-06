@@ -181,6 +181,50 @@ class FrameDispatcherFaultTest {
         assertEquals(1L, dispatcher.metrics().stallPauseCount)
     }
 
+    @Test
+    fun `coalescing an IMU-only bundle preserves a pending GPS fix`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val dispatchedGpsSeqs = CopyOnWriteArrayList<Long>()
+        val dispatchedImuSeqs = CopyOnWriteArrayList<Long>()
+
+        val transport = object : StubTransport() {
+            override suspend fun applyGps(frame: FrameIdentity, fix: GpsFix, deadlineMs: Long): ChannelReceipt {
+                if (frame.sequence == 1L) gate.await()
+                dispatchedGpsSeqs += frame.sequence
+                return ChannelReceipt(SensorChannel.GPS, frame, SubmissionOutcome.ACCEPTED, 100L, 200L)
+            }
+
+            override suspend fun applySensors(frame: FrameIdentity, sensors: RawSensorFrame, deadlineMs: Long): List<ChannelReceipt> {
+                dispatchedImuSeqs += frame.sequence
+                return SensorChannel.REQUIRED_RAW.map {
+                    ChannelReceipt(it, frame, SubmissionOutcome.ACCEPTED, 100L, 200L)
+                }
+            }
+        }
+
+        val session = SessionIdentity("s1", "epoch-1", 1L, 1L)
+        val dispatcher = FrameDispatcher(
+            scope = this,
+            transport = transport,
+            currentIdentityProvider = { session },
+            clock = FakeClock(),
+        )
+
+        // Frame 1 (in flight)
+        dispatcher.submit(sampleBundle(session, 1L))
+        delay(10)
+        // Frame 2 has GPS + IMU; Frame 3 is IMU-only (gps == null) and coalesces Frame 2
+        dispatcher.submit(sampleBundle(session, 2L))
+        dispatcher.submit(sampleBundle(session, 3L).copy(gps = null))
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        dispatcher.drainInFlight()
+
+        assertEquals(listOf(1L, 3L), dispatchedImuSeqs.toList())
+        assertEquals(listOf(1L, 3L), dispatchedGpsSeqs.toList())
+    }
+
     private open class StubTransport : EmulatorTransport {
         override suspend fun probe(identity: EmulatorIdentity): EmulatorCapabilities = EmulatorCapabilities(
             emulatorVersion = "37.3.10",

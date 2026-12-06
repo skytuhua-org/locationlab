@@ -20,7 +20,7 @@ import org.locationlab.androidemulator.domain.SensorChannel
 import java.util.Locale
 
 /**
- * Replaces the scrollable sheet body inside the same 45%-capped bottom sheet.
+ * Replaces the scrollable sheet body inside the capped bottom sheet.
  * Strictly separates Planned, Submitted, Emulator Readback, and Controller-Observed values.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -152,6 +152,36 @@ fun DiagnosticsPanel(
             modifier = Modifier.testTag("diag_observed_gps"),
         )
 
+        // Live IMU magnitude tiles (guest-observed via Android SensorManager)
+        val accelSample = observed.sensors[SensorChannel.ACCELEROMETER]
+        val gyroSample = observed.sensors[SensorChannel.GYROSCOPE]
+        val magSample = observed.sensors[SensorChannel.MAGNETOMETER]
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("diag_observed_imu_tiles"),
+        ) {
+            LabMetricTile(
+                label = "Accel",
+                value = accelSample?.let { String.format(Locale.US, "%.2f m/s²", it.magnitude()) } ?: "—",
+                valueTag = "diag_observed_accel_mag",
+                modifier = Modifier.weight(1f),
+            )
+            LabMetricTile(
+                label = "Gyro",
+                value = gyroSample?.let { String.format(Locale.US, "%.2f rad/s", it.magnitude()) } ?: "—",
+                valueTag = "diag_observed_gyro_mag",
+                modifier = Modifier.weight(1f),
+            )
+            LabMetricTile(
+                label = "Mag",
+                value = magSample?.let { String.format(Locale.US, "%.1f µT", it.magnitude()) } ?: "—",
+                valueTag = "diag_observed_mag_mag",
+                modifier = Modifier.weight(1f),
+            )
+        }
+
         listOf(
             SensorChannel.ACCELEROMETER,
             SensorChannel.GYROSCOPE,
@@ -166,7 +196,12 @@ fun DiagnosticsPanel(
             }
             val text = if (sample != null) {
                 val vals = sample.values.joinToString(", ") { String.format(Locale.US, "%.2f", it) }
-                "${channel.name}: [$vals] $unit"
+                val magStr = if (channel == SensorChannel.MAGNETOMETER) {
+                    String.format(Locale.US, "%.1f", sample.magnitude())
+                } else {
+                    String.format(Locale.US, "%.2f", sample.magnitude())
+                }
+                "${channel.name}: |v|=$magStr $unit · [$vals]"
             } else {
                 "${channel.name}: awaiting SensorManager callback"
             }
