@@ -110,10 +110,12 @@ public final class HostRelayServer: @unchecked Sendable {
             return
         }
         print("host-relay connection accepted concurrent=\(admission.count)")
+        fflush(stdout)
         admission.evicted?.cancel()
         await handle(connection: connection)
         let concurrentCount = await registry.remove(connection)
         print("host-relay connection closed concurrent=\(concurrentCount)")
+        fflush(stdout)
     }
 
     private func handle(connection: NWConnection) async {
