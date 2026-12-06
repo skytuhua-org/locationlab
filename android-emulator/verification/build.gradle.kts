@@ -20,3 +20,12 @@ dependencies {
     testImplementation(libs.kotest.property)
     testImplementation(libs.kotlinx.coroutines.test)
 }
+
+tasks.register<JavaExec>("runLiveQualification") {
+    group = "verification"
+    description = "Run live M0/M7 qualification probes against a booted official Android Emulator."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("org.locationlab.androidemulator.verification.LiveEmulatorQualificationMainKt")
+    val outDir = providers.gradleProperty("qualificationOutputDir").orElse("${rootProject.layout.buildDirectory.get().asFile}/evidence")
+    args("--output", outDir.get())
+}
